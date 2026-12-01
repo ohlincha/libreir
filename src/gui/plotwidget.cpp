@@ -7,6 +7,8 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QWheelEvent>
+#include <QKeyEvent>
+#include <QNativeGestureEvent>
 #include <algorithm>
 #include <QPainter>
 #include <QPainterPath>
@@ -16,6 +18,7 @@ using namespace ir;
 
 PlotWidget::PlotWidget(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
+    setFocusPolicy(Qt::ClickFocus);   // + / - / 0 keys
     m_clickTimer = new QTimer(this);   // a single click picks a wavelength unless it turns into a double-click
     m_clickTimer->setSingleShot(true);
     connect(m_clickTimer, &QTimer::timeout, this, [this] { emit wavelengthClicked(m_pendingPick); });
@@ -51,8 +54,30 @@ void PlotWidget::setPicking(bool on) {
     setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
 }
 
+void PlotWidget::mousePressEvent(QMouseEvent* e) {
+    m_press = e->button() == Qt::LeftButton && plotRect().contains(e->position()) && !m_main.isEmpty()
+                  ? e->position() : QPointF(-1, -1);
+    m_dragging = false;
+}
+
 void PlotWidget::mouseReleaseEvent(QMouseEvent* e) {
     const QRectF r = plotRect();
+    if (m_dragging) {   // zoom into the box: x from its sides; y from its top, keeping y = 0 in place
+        m_dragging = false;
+        const QPointF a = m_press, b = e->position();
+        m_press = {-1, -1};
+        const double x0 = fromPx(std::clamp(a.x(), r.left(), r.right())), x1 = fromPx(std::clamp(b.x(), r.left(), r.right()));
+        setX(std::min(x0, x1), std::max(x0, x1));
+        const double top = fromPy(std::clamp(std::min(a.y(), b.y()), r.top(), r.bottom()));
+        if (std::abs(b.y() - a.y()) >= 20 && top > 0 && m_y1 > 0) {   // a flat drag zooms x only
+            m_y0 *= top / m_y1;
+            m_y1 = top;
+            m_zoomY = true;
+        }
+        update();
+        return;
+    }
+    m_press = {-1, -1};
     if (!m_picking || e->button() != Qt::LeftButton || !r.contains(e->position()) || m_main.isEmpty()) return;
     const double w = fromPx(e->position().x());
     m_pendingPick = std::round(w);   // to 1 cm-1
@@ -241,11 +266,19 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setFont(mono);
     }
 
+    if (m_dragging) {
+        QColor fill = th.accent;
+        fill.setAlpha(40);
+        p.setPen(QPen(th.accent, 1, Qt::DashLine));
+        p.setBrush(fill);
+        p.drawRect(QRectF(m_press, m_mouse).normalized().intersected(r));
+        p.setBrush(Qt::NoBrush);
+    }
     if (m_zoomX || m_zoomY) {
         p.setPen(th.faint);
         p.setFont(Theme::ui(11));
         p.drawText(QRectF(r.left() + 6, r.top() + 2, r.width(), 18), Qt::AlignLeft | Qt::AlignTop,
-                   "Zoomed · double-click to show all");
+                   "Zoomed · double-click or 0 to show all");
         p.setFont(mono);
     }
     if (m_main.isEmpty()) {
@@ -279,7 +312,69 @@ void PlotWidget::paintEvent(QPaintEvent*) {
 
 void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     m_mouse = e->position();
+    if (m_press.x() >= 0 && (e->buttons() & Qt::LeftButton) && (m_mouse - m_press).manhattanLength() > 8) {
+        m_dragging = true;
+        m_clickTimer->stop();
+    }
     update();
+}
+
+double PlotWidget::fromPy(double py) const {
+    const QRectF r = plotRect();
+    return m_y0 + (r.bottom() - py) / r.height() * (m_y1 - m_y0);
+}
+
+void PlotWidget::setX(double a, double b) {
+    if (b - a < 5.0) {   // not narrower than this
+        const double c = (a + b) / 2;
+        a = c - 5.0 / 2;
+        b = c + 5.0 / 2;
+    }
+    if (b - a >= m_fx1 - m_fx0) { a = m_fx0; b = m_fx1; m_zoomX = false; }
+    else {
+        if (a < m_fx0) { b += m_fx0 - a; a = m_fx0; }
+        if (b > m_fx1) { a -= b - m_fx1; b = m_fx1; }
+        m_zoomX = true;
+    }
+    m_x0 = a;
+    m_x1 = b;
+}
+
+void PlotWidget::zoomX(double xm, double f) {
+    if ((m_x1 - m_x0) * f < 5.0) return;
+    setX(xm - (xm - m_x0) * f, xm + (m_x1 - xm) * f);
+    update();
+}
+
+void PlotWidget::showAll() {
+    m_zoomX = m_zoomY = false;
+    m_x0 = m_fx0; m_x1 = m_fx1; m_y0 = m_fy0; m_y1 = m_fy1;
+    update();
+}
+
+void PlotWidget::keyPressEvent(QKeyEvent* e) {
+    if (m_main.isEmpty()) return QWidget::keyPressEvent(e);
+    const QRectF r = plotRect();
+    const double xm = r.contains(m_mouse) ? fromPx(m_mouse.x()) : (m_x0 + m_x1) / 2;
+    switch (e->key()) {
+    case Qt::Key_Plus: case Qt::Key_Equal: zoomX(xm, 0.8); break;
+    case Qt::Key_Minus: zoomX(xm, 1.25); break;
+    case Qt::Key_0: showAll(); break;
+    default: return QWidget::keyPressEvent(e);
+    }
+    e->accept();
+}
+
+bool PlotWidget::event(QEvent* e) {   // touchpad pinch zooms the x axis around the fingers
+    if (e->type() == QEvent::NativeGesture) {
+        auto* g = static_cast<QNativeGestureEvent*>(e);
+        if (g->gestureType() == Qt::ZoomNativeGesture && !m_main.isEmpty()) {
+            const QRectF r = plotRect();
+            zoomX(fromPx(std::clamp(g->position().x(), r.left(), r.right())), 1.0 / (1.0 + g->value()));
+            return true;
+        }
+    }
+    return QWidget::event(e);
 }
 
 void PlotWidget::wheelEvent(QWheelEvent* e) {
@@ -289,16 +384,8 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
     const QRectF r = plotRect();
     if (e->modifiers() & Qt::ControlModifier) {   // wavelength axis, around the mouse
         const double xm = fromPx(std::clamp(e->position().x(), r.left(), r.right()));
-        double a = xm - (xm - m_x0) * f, b = xm + (m_x1 - xm) * f;
-        if (b - a < 5.0) return;                           // not narrower than 5 cm-1
-        if (b - a >= m_fx1 - m_fx0) { a = m_fx0; b = m_fx1; m_zoomX = false; }
-        else {
-            if (a < m_fx0) { b += m_fx0 - a; a = m_fx0; }
-            if (b > m_fx1) { a -= b - m_fx1; b = m_fx1; }
-            m_zoomX = true;
-        }
-        m_x0 = a;
-        m_x1 = b;
+        if ((m_x1 - m_x0) * f < 5.0) return;
+        setX(xm - (xm - m_x0) * f, xm + (m_x1 - xm) * f);
     } else {   // y axis: stretched about y = 0, which stays where it is
         if ((m_y1 - m_y0) * f < 1e-4) return;
         m_y0 *= f;
@@ -311,9 +398,9 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
 
 void PlotWidget::mouseDoubleClickEvent(QMouseEvent*) {
     m_clickTimer->stop();
-    m_zoomX = m_zoomY = false;
-    m_x0 = m_fx0; m_x1 = m_fx1; m_y0 = m_fy0; m_y1 = m_fy1;
-    update();
+    m_dragging = false;
+    m_press = {-1, -1};
+    showAll();
 }
 
 void PlotWidget::leaveEvent(QEvent*) {
