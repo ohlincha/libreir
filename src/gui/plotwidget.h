@@ -1,5 +1,5 @@
 #pragma once
-// The spectrum plot (QPainter): the current spectrum in amber, the previous one faint grey, a dashed λmax marker
+// The spectrum plot (QPainter), wavenumber axis high to low as IR convention: the current spectrum in amber, the previous one faint grey, a dashed λmax marker
 // with a readout, horizontal grid lines, and the visible spectrum (380–750 nm) as a colour band under the
 // wavelength axis. The value under the mouse is shown at the top right.
 // Zoom: Ctrl + wheel zooms the wavelength axis around the mouse; the wheel alone stretches the y axis with y = 0
@@ -41,6 +41,8 @@ protected:
 
 private:
     QRectF plotRect() const;
+    double toPx(double wavenumber) const;
+    double fromPx(double px) const;
     void rescale();
     QVector<ir::Spectrum> m_overlay;
     QVector<QColor> m_overlayColours, m_markerColours;

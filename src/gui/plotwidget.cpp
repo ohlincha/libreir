@@ -1,6 +1,5 @@
 #include "gui/plotwidget.h"
 
-#include "core/datastore.h"
 #include "gui/theme.h"
 
 #include <QApplication>
@@ -55,8 +54,8 @@ void PlotWidget::setPicking(bool on) {
 void PlotWidget::mouseReleaseEvent(QMouseEvent* e) {
     const QRectF r = plotRect();
     if (!m_picking || e->button() != Qt::LeftButton || !r.contains(e->position()) || m_main.isEmpty()) return;
-    const double nm = m_x0 + (e->position().x() - r.left()) / r.width() * (m_x1 - m_x0);
-    m_pendingPick = std::round(nm * 2) / 2;   // to 0.5 nm
+    const double w = fromPx(e->position().x());
+    m_pendingPick = std::round(w);   // to 1 cm-1
     m_clickTimer->start(QApplication::doubleClickInterval());
 }
 
@@ -136,14 +135,24 @@ void PlotWidget::rescale() {
     update();
 }
 
-QRectF PlotWidget::plotRect() const { return QRectF(52, 30, width() - 64, height() - 30 - 46); }
+QRectF PlotWidget::plotRect() const { return QRectF(58, 30, width() - 70, height() - 30 - 34); }
+
+// IR convention: wavenumber decreases from left to right
+double PlotWidget::toPx(double x) const {
+    const QRectF r = plotRect();
+    return r.right() - (x - m_x0) / (m_x1 - m_x0) * r.width();
+}
+double PlotWidget::fromPx(double px) const {
+    const QRectF r = plotRect();
+    return m_x0 + (r.right() - px) / r.width() * (m_x1 - m_x0);
+}
 
 void PlotWidget::paintEvent(QPaintEvent*) {
     const Theme& th = Theme::current();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = plotRect();
-    auto X = [&](double x) { return r.left() + (x - m_x0) / (m_x1 - m_x0) * r.width(); };
+    auto X = [&](double x) { return toPx(x); };
     auto Y = [&](double y) { return r.bottom() - (y - m_y0) / (m_y1 - m_y0) * r.height(); };
     const QFont mono = Theme::mono(12);
     p.setFont(mono);
@@ -161,39 +170,23 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     p.save();
     p.setPen(th.faint);
     p.setFont(Theme::ui(12));
-    const QString yl = m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "raw";
+    const QString yl = m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
     p.drawText(QRectF(0, 4, r.left() - 10, 20), Qt::AlignRight | Qt::AlignVCenter, yl);
     p.restore();
 
-    // the visible spectrum under the axis
-    const QRectF band(r.left(), r.bottom() + 8, r.width(), 10);
-    {
-        QImage img(int(std::ceil(band.width())), 1, QImage::Format_ARGB32);
-        for (int i = 0; i < img.width(); ++i) {
-            const double nm = m_x0 + (i + 0.5) / img.width() * (m_x1 - m_x0);
-            QColor c = wavelengthColor(nm);
-            if (c.alpha() == 0) c = th.border2;
-            img.setPixelColor(i, 0, c);
-        }
-        QPainterPath clip;
-        clip.addRoundedRect(band, 5, 5);
-        p.save();
-        p.setClipPath(clip);
-        p.drawImage(band, img);
-        p.restore();
-    }
+    const QRectF band(r.left(), r.bottom() - 2, r.width(), 0);   // (no colour band in the IR)
     // x labels
     const double xs = niceStep(m_x1 - m_x0, 7);
     p.setPen(th.muted);
     double last = NAN;
-    for (double x = std::ceil(m_x0 / xs) * xs; x <= m_x1 + 1e-9; x += xs) last = x;
+    last = std::ceil(m_x0 / xs) * xs;   // the unit goes on the lowest wavenumber, at the right end
     for (double x = std::ceil(m_x0 / xs) * xs; x <= m_x1 + 1e-9; x += xs) {
         QString t = QString::number(x, 'g', 6);
         Qt::Alignment al = Qt::AlignHCenter | Qt::AlignTop;
         QRectF tr(X(x) - 40, band.bottom() + 6, 80, 18);
         if (x == last) {
-            t += " nm";
-            if (X(x) + 40 > width()) { tr = QRectF(width() - 90, band.bottom() + 6, 88, 18); al = Qt::AlignRight | Qt::AlignTop; }
+            t += " cm⁻¹";
+            if (X(x) - 40 < 0) { tr = QRectF(2, band.bottom() + 6, 120, 18); al = Qt::AlignLeft | Qt::AlignTop; }
         }
         p.drawText(tr, al, t);
     }
@@ -228,34 +221,23 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setFont(mono);
     }
 
-    // λmax
+    // the strongest band (absorbance)
     double lm, am;
-    if (m_lambdaMax && !m_main.isEmpty() && m_main.ordinate == kAbs && lambdaMax(m_main, &lm, &am)) {
+    if (m_lambdaMax && !m_main.isEmpty() && m_main.ordinate == kAbs && strongestBand(m_main, &lm, &am, m_x0, m_x1)) {
         QPen dash(th.accent, 1, Qt::CustomDashLine);
         dash.setDashPattern({4, 4});
         p.setPen(dash);
         p.drawLine(QPointF(X(lm), r.top()), QPointF(X(lm), r.bottom()));
-        // "λ" with a subscript "max", then the values
-        const QFont big = Theme::mono(12, QFont::DemiBold), sub = Theme::mono(9, QFont::DemiBold);
-        const QString rest = QStringLiteral(" %1 nm · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
-        const int wl = QFontMetrics(big).horizontalAdvance("λ"), ws = QFontMetrics(sub).horizontalAdvance("max"),
-                  wr = QFontMetrics(big).horizontalAdvance(rest);
-        QRectF tag(X(lm) + 6, r.top() - 26, wl + ws + wr + 16, 22);
+        const QFont big = Theme::mono(12, QFont::DemiBold);
+        const QString t = QStringLiteral("strongest %1 cm⁻¹ · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
+        QRectF tag(X(lm) + 6, r.top() - 26, QFontMetrics(big).horizontalAdvance(t) + 16, 22);
         if (tag.right() > width() - 4) tag.moveRight(X(lm) - 6);
         p.setPen(Qt::NoPen);
         p.setBrush(th.panel2);
         p.drawRoundedRect(tag, 6, 6);
         p.setPen(th.accent);
-        const double base = tag.center().y() + QFontMetrics(big).ascent() / 2.0 - 1;
-        double x = tag.left() + 8;
         p.setFont(big);
-        p.drawText(QPointF(x, base), "λ");
-        x += wl;
-        p.setFont(sub);
-        p.drawText(QPointF(x, base + 3), "max");
-        x += ws;
-        p.setFont(big);
-        p.drawText(QPointF(x, base), rest);
+        p.drawText(tag, Qt::AlignCenter, t);
         p.setFont(mono);
     }
 
@@ -274,7 +256,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     }
     // value under the mouse
     if (r.contains(m_mouse)) {
-        const double x = m_x0 + (m_mouse.x() - r.left()) / r.width() * (m_x1 - m_x0);
+        const double x = fromPx(m_mouse.x());
         int best = -1;
         double bd = INFINITY;
         for (int i = 0; i < m_main.size(); ++i)
@@ -286,8 +268,8 @@ void PlotWidget::paintEvent(QPaintEvent*) {
             p.setPen(QPen(th.accentHover, 2));
             p.setBrush(th.bg);
             p.drawEllipse(q, 4.5, 4.5);
-            const QString t = QStringLiteral("%1 nm   %2 %3").arg(m_main.x[best], 0, 'f', 1)
-                                  .arg(m_main.y[best], 0, 'f', m_main.ordinate == kRaw ? 5 : 3).arg(m_main.ordinate);
+            const QString t = QStringLiteral("%1 cm⁻¹   %2 %3").arg(m_main.x[best], 0, 'f', 1)
+                                  .arg(m_main.y[best], 0, 'f', m_main.ordinate == kSingleChannel ? 5 : 3).arg(m_main.ordinate);
             p.setFont(Theme::mono(12));
             p.setPen(th.text);
             p.drawText(QRectF(r.left(), r.top() - 26, r.width(), 22), Qt::AlignRight | Qt::AlignVCenter, t);
@@ -306,9 +288,9 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
     const double f = std::pow(0.8, steps);   // wheel forward: zoom in
     const QRectF r = plotRect();
     if (e->modifiers() & Qt::ControlModifier) {   // wavelength axis, around the mouse
-        const double xm = m_x0 + std::clamp((e->position().x() - r.left()) / r.width(), 0.0, 1.0) * (m_x1 - m_x0);
+        const double xm = fromPx(std::clamp(e->position().x(), r.left(), r.right()));
         double a = xm - (xm - m_x0) * f, b = xm + (m_x1 - xm) * f;
-        if (b - a < 1.0) return;                           // not narrower than 1 nm
+        if (b - a < 5.0) return;                           // not narrower than 5 cm-1
         if (b - a >= m_fx1 - m_fx0) { a = m_fx0; b = m_fx1; m_zoomX = false; }
         else {
             if (a < m_fx0) { b += m_fx0 - a; a = m_fx0; }

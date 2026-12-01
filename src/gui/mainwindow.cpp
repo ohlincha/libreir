@@ -1,0 +1,683 @@
+#include "gui/mainwindow.h"
+
+#include "core/spectrum.h"
+#include "gui/plotwidget.h"
+#include "gui/theme.h"
+#include "gui/widgets.h"
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QSpinBox>
+#include <QStatusBar>
+#include <QStyle>
+#include <QTabBar>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <cmath>
+
+using namespace ir;
+
+// ---------------------------------------------------------------- small helpers
+
+static QLabel* label(const QString& text, const char* role = nullptr) {
+    auto* l = new QLabel(text);
+    if (role) l->setProperty("role", role);
+    return l;
+}
+static QLabel* section(const QString& text) { return label(text.toUpper(), "section"); }
+static QPushButton* chip(const QString& text) {
+    auto* b = new QPushButton(text);
+    b->setProperty("chip", true);
+    b->setCheckable(true);
+    b->setCursor(Qt::PointingHandCursor);
+    return b;
+}
+static QPushButton* ghost(const QString& text) {
+    auto* b = new QPushButton(text);
+    b->setProperty("ghost", true);
+    b->setCursor(Qt::PointingHandCursor);
+    return b;
+}
+static QFrame* card() {
+    auto* f = new QFrame;
+    f->setProperty("card", true);
+    return f;
+}
+static void repolish(QWidget* w) {
+    w->style()->unpolish(w);
+    w->style()->polish(w);
+}
+static QString esc(const QString& s) { return s.toHtmlEscaped(); }
+static QString human(double s) {
+    if (s < 90) return QStringLiteral("%1 s").arg(int(std::round(s)));
+    return QStringLiteral("%1 min %2 s").arg(int(s) / 60).arg(int(s) % 60);
+}
+
+// ---------------------------------------------------------------- the window
+
+MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, const QString& dataRoot, QWidget* parent)
+    : QMainWindow(parent), m_session(dataRoot), m_api(&m_session) {
+    m_settings = settingsFile.isEmpty() ? new QSettings(this) : new QSettings(settingsFile, QSettings::IniFormat, this);
+    setWindowTitle("LibreIR");
+    QIcon icon(":/icon.png");
+    icon.addFile(":/icon-small.png", QSize(64, 64));
+    setWindowIcon(icon);
+    m_session.setOperator(m_settings->value("gui/operator", "Guest").toString());
+    QString e;
+    m_serverInfo = m_api.listen(serverName, &e) ? "Agent API: " + serverName : "Agent API off: " + e;
+
+    auto* root = new QWidget;
+    root->setObjectName("root");
+    auto* v = new QVBoxLayout(root);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+    v->addWidget(buildHeader());
+    auto* body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    body->addWidget(buildCentre(), 1);
+    body->addWidget(buildPanel());
+    v->addLayout(body, 1);
+    setCentralWidget(root);
+    buildMenus();
+    statusBar()->addWidget(m_saving);
+    auto* untested = label("Untested on real hardware", "warn");
+    untested->setToolTip("The driver follows a recording of OPUS talking to the bench and was tested against a simulator. "
+                         "Only requests OPUS was seen to send are used.");
+    statusBar()->addPermanentWidget(untested);
+
+    connect(&m_session, &Session::stateChanged, this, &MainWindow::refresh);
+    connect(&m_session, &Session::spectrumChanged, this, &MainWindow::showSpectra);
+    connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
+        if (!ok && job == "connect")
+            QMessageBox::warning(this, "Connection failed", err + "\n\nInstrument → Traffic log shows every request.");
+        else if (!ok && err != "stopped") message(job + " failed: " + err, true);
+        else if (ok) message({});
+    });
+    auto* t = new QTimer(this);   // traffic log, ages
+    connect(t, &QTimer::timeout, this, [this] {
+        refresh();
+        if (!m_logDock->isVisible()) {
+            m_logSeq = m_session.log()->lastSeq();
+            return;
+        }
+        const auto entries = m_session.log()->since(m_logSeq, 2000);
+        if (entries.isEmpty()) return;
+        m_logSeq = entries.last().seq;
+        QStringList lines;
+        for (const auto& en : entries) {
+            if (en.kind != "note" && en.text.contains("stat.htm")) continue;   // the idle status polling
+            lines << QDateTime::fromMSecsSinceEpoch(qint64(en.t * 1000)).toString("HH:mm:ss.zzz") + "  " +
+                         (en.kind == "out" ? "→ " : en.kind == "in" ? "← " : "· ") + en.text.left(300);
+        }
+        if (!lines.isEmpty()) m_log->appendPlainText(lines.join('\n'));
+    });
+    t->start(1000);
+    resize(1400, 860);
+    refresh();
+    showSpectra();
+}
+
+QWidget* MainWindow::buildHeader() {
+    auto* h = new QFrame;
+    h->setObjectName("header");
+    auto* row = new QHBoxLayout(h);
+    row->setContentsMargins(16, 6, 16, 6);
+    row->setSpacing(18);
+    auto* brand = new QWidget;
+    auto* bl = new QHBoxLayout(brand);
+    bl->setContentsMargins(0, 0, 0, 0);
+    bl->setSpacing(10);
+    bl->addWidget(new LogoMark);
+    bl->addWidget(label("LibreIR", "brand"));
+    row->addWidget(brand);
+    auto* pill = new ClickFrame;
+    pill->setObjectName("pill");
+    pill->setCursor(Qt::PointingHandCursor);
+    pill->setToolTip("The bench: click to connect or disconnect");
+    auto* pl = new QHBoxLayout(pill);
+    pl->setContentsMargins(12, 4, 14, 4);
+    pl->setSpacing(8);
+    m_dot = new Dot;
+    m_pillName = new QLabel;
+    m_pillName->setObjectName("pillName");
+    m_pillModel = new QLabel;
+    m_pillModel->setObjectName("pillModel");
+    pl->addWidget(m_dot);
+    pl->addWidget(m_pillName);
+    pl->addWidget(m_pillModel);
+    connect(pill, &ClickFrame::clicked, this, &MainWindow::connectDialog);
+    row->addWidget(pill);
+    auto* vac = new ClickFrame;
+    vac->setObjectName("lampBox");
+    vac->setCursor(Qt::PointingHandCursor);
+    vac->setToolTip("The vacuum of the bench (optics) and the sample room. Click to vent or evacuate.");
+    auto* vl = new QHBoxLayout(vac);
+    vl->setContentsMargins(6, 2, 6, 2);
+    m_vacLabel = label("", "info");
+    vl->addWidget(m_vacLabel);
+    connect(vac, &ClickFrame::clicked, this, [this] {
+        QMenu m(this);
+        vacuumMenu(&m);
+        m.exec(QCursor::pos());
+    });
+    row->addWidget(vac);
+    m_bgLabel = label("", "info");
+    row->addWidget(m_bgLabel);
+    m_saving = label("", "info");
+    m_saving->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    row->addStretch(1);
+    row->addWidget(label("Operator", "muted"));
+    m_operator = new QComboBox;
+    m_operator->setEditable(true);
+    m_operator->setMinimumWidth(140);
+    m_operator->setToolTip("Who is measuring. Files go to a folder per person and day.");
+    m_operator->addItems(m_settings->value("gui/operators", QStringList{"Guest"}).toStringList());
+    m_operator->setCurrentText(m_session.operatorName());
+    connect(m_operator, &QComboBox::currentTextChanged, this, [this](const QString& t) {
+        if (t.trimmed().isEmpty()) return;
+        run({{"cmd", "operator"}, {"name", t}});
+        m_settings->setValue("gui/operator", t);
+        QStringList ops = m_settings->value("gui/operators", QStringList{"Guest"}).toStringList();
+        if (!ops.contains(t)) {
+            ops << t;
+            m_settings->setValue("gui/operators", ops);
+        }
+    });
+    row->addWidget(m_operator);
+    return h;
+}
+
+QWidget* MainWindow::buildCentre() {
+    auto* w = new QWidget;
+    auto* v = new QVBoxLayout(w);
+    v->setContentsMargins(16, 12, 16, 12);
+    v->setSpacing(10);
+    m_message = label("", "warn");
+    m_message->setWordWrap(true);
+    m_message->setVisible(false);
+    v->addWidget(m_message);
+    m_progress = new QProgressBar;
+    m_progress->setTextVisible(false);
+    m_progress->setVisible(false);
+    v->addWidget(m_progress);
+    auto* c = card();
+    auto* cv = new QVBoxLayout(c);
+    cv->setContentsMargins(18, 12, 18, 10);
+    cv->setSpacing(6);
+    auto* head = new QHBoxLayout;
+    m_title = label("No measurement yet", "title");
+    m_readout = new QLabel;
+    m_readout->setProperty("role", "mono");
+    m_readout->setTextFormat(Qt::RichText);
+    head->addWidget(m_title);
+    head->addStretch(1);
+    head->addWidget(m_readout);
+    cv->addLayout(head);
+    auto* tr = new QHBoxLayout;
+    m_tabs = new QTabBar;
+    m_tabs->setObjectName("viewTabs");
+    m_tabs->setExpanding(false);
+    m_tabs->setDrawBase(false);
+    m_tabs->addTab("Result");
+    m_tabs->addTab("Single channels");
+    m_tabs->setTabToolTip(0, "The sample against the background: absorbance or transmittance");
+    m_tabs->setTabToolTip(1, "The two single-channel spectra (background and sample) as the bench measured them");
+    connect(m_tabs, &QTabBar::currentChanged, this, &MainWindow::showSpectra);
+    tr->addWidget(m_tabs);
+    tr->addStretch(1);
+    m_ordA = chip("A");
+    m_ordT = chip("%T");
+    for (QPushButton* b : {m_ordA, m_ordT}) {
+        b->setProperty("small", true);
+        tr->addWidget(b);
+    }
+    m_ordA->setToolTip("Absorbance, -log10(sample / background)");
+    m_ordT->setToolTip("Transmittance, 100 × sample / background");
+    connect(m_ordA, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "A"}}); m_tabs->setCurrentIndex(0); });
+    connect(m_ordT, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "%T"}}); m_tabs->setCurrentIndex(0); });
+    cv->addLayout(tr);
+    m_plot = new PlotWidget;
+    m_plot->setPlaceholder("Not connected. Click the bench at the top left (or Instrument → Connect).");
+    cv->addWidget(m_plot, 1);
+    v->addWidget(c, 1);
+    return w;
+}
+
+QWidget* MainWindow::buildPanel() {
+    auto* area = new QScrollArea;
+    area->setObjectName("sideScrollRight");
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFixedWidth(330);
+    auto* w = new QWidget;
+    w->setObjectName("sidePanel");
+    auto* v = new QVBoxLayout(w);
+    v->setContentsMargins(16, 14, 16, 14);
+    v->setSpacing(10);
+
+    v->addWidget(section("Sample"));
+    auto* box = new QFrame;
+    box->setObjectName("sampleBox");
+    auto* sb = new QHBoxLayout(box);
+    sb->setContentsMargins(12, 0, 12, 0);
+    m_sample = new QLineEdit(m_session.sampleName());
+    m_sample->setObjectName("sampleName");
+    m_sample->setToolTip("Each measurement is saved as this name plus a number (film_001, film_002, …). Nothing is "
+                         "ever overwritten.");
+    m_sampleNo = new QLabel;
+    m_sampleNo->setObjectName("sampleNumber");
+    sb->addWidget(m_sample, 1);
+    sb->addWidget(m_sampleNo);
+    connect(m_sample, &QLineEdit::editingFinished, this, [this] { run({{"cmd", "sample"}, {"name", m_sample->text()}}); });
+    v->addWidget(box);
+    m_measure = new QPushButton("Measure");
+    m_measure->setObjectName("measure");
+    m_measure->setCursor(Qt::PointingHandCursor);
+    connect(m_measure, &QPushButton::clicked, this, [this] {
+        run({{"cmd", "sample"}, {"name", m_sample->text()}});
+        run({{"cmd", "measure"}});
+    });
+    auto* clear = new QPushButton("Clear");
+    clear->setObjectName("clear");
+    clear->setCursor(Qt::PointingHandCursor);
+    clear->setToolTip("Empty the plot. Saved measurements are not touched.");
+    connect(clear, &QPushButton::clicked, this, [this] {
+        m_plot->setSpectra({}, {});
+        m_title->setText("No measurement shown");
+        m_readout->clear();
+    });
+    m_stop = new QPushButton("Stop");
+    m_stop->setObjectName("stop");
+    m_stop->setCursor(Qt::PointingHandCursor);
+    m_stop->setToolTip("Stop the measurement now (as OPUS's Stop).");
+    connect(m_stop, &QPushButton::clicked, this, [this] { run({{"cmd", "stop"}}); });
+    auto* mrow = new QHBoxLayout;
+    mrow->setSpacing(8);
+    mrow->addWidget(m_measure, 2);
+    mrow->addWidget(clear, 1);
+    mrow->addWidget(m_stop, 1);
+    v->addLayout(mrow);
+
+    v->addSpacing(6);
+    v->addWidget(section("Scan settings · VERTEX 80v"));
+    auto* f = new QFormLayout;
+    f->setContentsMargins(0, 0, 0, 0);
+    f->setHorizontalSpacing(10);
+    f->setVerticalSpacing(6);
+    m_res = new QComboBox;
+    m_res->addItem("4 cm⁻¹", 4.0);
+    m_res->addItem("2 cm⁻¹", 2.0);
+    m_res->setToolTip("Spectral resolution. 2 cm⁻¹ shows narrower bands but takes twice as long and is noisier.");
+    m_scans = new QSpinBox;
+    m_scans->setRange(1, 1000);
+    m_scans->setValue(10);
+    m_scans->setKeyboardTracking(false);
+    m_scans->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_scans->setToolTip("How many scans are averaged. Four times the scans halves the noise.");
+    m_apt = new QComboBox;
+    m_apt->addItem("8 mm", 8000);
+    m_apt->addItem("4 mm", 4000);
+    m_apt->setToolTip("The aperture. 8 mm gives more light; 4 mm is needed at high resolution or if the detector saturates.");
+    m_low = new QDoubleSpinBox;
+    m_high = new QDoubleSpinBox;
+    for (QDoubleSpinBox* s : {m_low, m_high}) {
+        s->setRange(350, 7900);
+        s->setDecimals(0);
+        s->setKeyboardTracking(false);
+        s->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        s->setToolTip("The range shown and saved (the bench always measures everything).");
+    }
+    m_low->setValue(400);
+    m_high->setValue(4000);
+    auto* range = new QHBoxLayout;
+    range->setSpacing(6);
+    range->addWidget(m_high, 1);
+    range->addWidget(label("→", "muted"));
+    range->addWidget(m_low, 1);
+    f->addRow(label("Resolution", "muted"), m_res);
+    f->addRow(label("Scans", "muted"), m_scans);
+    f->addRow(label("Aperture", "muted"), m_apt);
+    f->addRow(label("Range, cm⁻¹", "muted"), range);
+    m_estimate = label("", "muted");
+    m_estimate->setWordWrap(true);
+    f->addRow(new QLabel, m_estimate);
+    v->addLayout(f);
+    connect(m_res, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
+    connect(m_apt, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
+    for (QAbstractSpinBox* s : QList<QAbstractSpinBox*>{m_scans, m_low, m_high})
+        connect(s, &QAbstractSpinBox::editingFinished, this, &MainWindow::applySettings);
+
+    v->addSpacing(6);
+    v->addWidget(section("Background"));
+    m_bgState = label("", "muted");
+    m_bgState->setWordWrap(true);
+    m_bgState->setTextFormat(Qt::RichText);
+    v->addWidget(m_bgState);
+    m_newBg = ghost("Measure background");
+    m_newBg->setToolTip("Measure the empty beam (no sample). Needed first, and again whenever the settings change.");
+    connect(m_newBg, &QPushButton::clicked, this, [this] { run({{"cmd", "background"}}); });
+    v->addWidget(m_newBg);
+
+    v->addSpacing(6);
+    v->addWidget(section("Vacuum"));
+    auto vacRow = [&](const QString& name, QLabel** state, QPushButton** vent, QPushButton** evac, const QString& part) {
+        auto* g = new QGridLayout;
+        g->setHorizontalSpacing(6);
+        g->setVerticalSpacing(4);
+        *state = new QLabel;
+        (*state)->setTextFormat(Qt::RichText);
+        g->addWidget(label(name, "muted"), 0, 0);
+        g->addWidget(*state, 0, 1, 1, 2);
+        *vent = ghost("Vent");
+        *evac = ghost("Evacuate");
+        connect(*vent, &QPushButton::clicked, this, [this, part, name] {
+            if (QMessageBox::question(this, "Vent", "Let air into the " + name.toLower() + "?") == QMessageBox::Yes)
+                run({{"cmd", "vacuum"}, {"part", part}, {"action", "vent"}});
+        });
+        connect(*evac, &QPushButton::clicked, this, [this, part] { run({{"cmd", "vacuum"}, {"part", part}, {"action", "evacuate"}}); });
+        g->addWidget(*vent, 1, 1);
+        g->addWidget(*evac, 1, 2);
+        g->setColumnStretch(1, 1);
+        g->setColumnStretch(2, 1);
+        v->addLayout(g);
+    };
+    vacRow("Sample room", &m_vacSample, &m_ventS, &m_evacS, "sample");
+    vacRow("Bench", &m_vacBench, &m_ventB, &m_evacB, "bench");
+    m_ventB->setToolTip("Vent the whole bench (optics). Rarely needed: evacuating it again takes about two minutes.");
+    m_ventS->setToolTip("Vent the sample room to change the sample (about 25 s).");
+    m_evacS->setToolTip("Evacuate the sample room after closing it (about 35 s).");
+    v->addStretch(1);
+    for (QWidget* x : w->findChildren<QWidget*>())
+        if (qobject_cast<QAbstractSpinBox*>(x) || qobject_cast<QComboBox*>(x) || qobject_cast<QLineEdit*>(x))
+            x->setMinimumWidth(40);
+    area->setWidget(w);
+    return area;
+}
+
+void MainWindow::buildMenus() {
+    auto* file = menuBar()->addMenu("&File");
+    file->addAction("&Open a spectrum… (OPUS, CSV)", QKeySequence::Open, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, "Open a spectrum", m_session.folder(), "Spectra (*)");
+        if (!f.isEmpty()) {
+            run({{"cmd", "open"}, {"path", f}});
+            m_tabs->setCurrentIndex(0);
+        }
+    });
+    file->addAction("Save the shown spectrum &as…", QKeySequence::SaveAs, this, [this] {
+        QString f = QFileDialog::getSaveFileName(this, "Save the spectrum", m_session.folder(), "CSV (*.csv);;JCAMP-DX (*.jdx *.dx)");
+        if (f.isEmpty()) return;
+        if (QFileInfo(f).suffix().isEmpty()) f += ".csv";
+        if (run({{"cmd", "save"}, {"path", f}})["ok"].toBool()) message("Saved " + f);
+    });
+    file->addAction("Open the data &folder", this, [this] {
+        QDir().mkpath(m_session.folder());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_session.folder()));
+    });
+    file->addSeparator();
+    file->addAction("&Quit", QKeySequence::Quit, this, &QWidget::close);
+
+    auto* meas = menuBar()->addMenu("&Measure");
+    meas->addAction("&Measure", m_measure, &QPushButton::click);
+    meas->addAction("Measure &background", m_newBg, &QPushButton::click);
+    meas->addAction("&Stop", QKeySequence(Qt::Key_Escape), m_stop, &QPushButton::click);
+
+    auto* inst = menuBar()->addMenu("&Instrument");
+    inst->addAction("&Connect…", this, &MainWindow::connectDialog);
+    inst->addAction("&Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
+    auto* vac = inst->addMenu("&Vacuum");
+    connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
+    inst->addSeparator();
+    m_logDock = new QDockWidget("Traffic log: every request to the bench (idle status polling left out)", this);
+    m_logDock->setObjectName("log");
+    m_log = new QPlainTextEdit;
+    m_log->setObjectName("trafficLog");
+    m_log->setReadOnly(true);
+    m_log->setMaximumBlockCount(5000);
+    m_logDock->setWidget(m_log);
+    addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
+    m_logDock->hide();
+    QAction* tl = m_logDock->toggleViewAction();
+    tl->setText("&Traffic log");
+    inst->addAction(tl);
+
+    auto* settings = menuBar()->addMenu("&Settings");
+    auto* look = settings->addMenu("&Appearance");
+    auto* looks = new QActionGroup(this);
+    const QString cur = m_settings->value("gui/theme", "dark").toString();
+    for (const auto& [id, text] : {std::pair<QString, QString>{"light", "&Light"}, {"dark", "&Dark"}, {"system", "Follow the &desktop"}}) {
+        QAction* a = look->addAction(text, this, [this, id = id] { setTheme(id, true); });
+        a->setCheckable(true);
+        a->setChecked(id == cur);
+        looks->addAction(a);
+    }
+    settings->addAction("&Data folder…", this, [this] {
+        const QString d = QFileDialog::getExistingDirectory(this, "Where measurements are saved", m_session.dataRoot());
+        if (!d.isEmpty()) QMessageBox::information(this, "Data folder", "Start LibreIR with --data-root " + d + " to use it (a setting will follow).");
+    });
+
+    auto* help = menuBar()->addMenu("&Help");
+    help->addAction("About LibreIR", this, [this] {
+        QMessageBox::about(this, "About LibreIR",
+                           "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for Bruker FTIR spectrometers "
+                           "(VERTEX 80v).<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
+                           "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
+                           "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
+                           "<b>Untested on real hardware.</b><br><br>"
+                           "AI agents can drive this window's session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
+                           "<br><br>" + m_serverInfo + "<br><br>Not affiliated with Bruker. OPUS is a trademark of Bruker.");
+    });
+}
+
+void MainWindow::vacuumMenu(QMenu* m) {
+    m->clear();
+    if (!m_session.isConnected()) {
+        m->addAction("Connect first")->setEnabled(false);
+        return;
+    }
+    m->addAction("Vent the sample room", m_ventS, &QPushButton::click);
+    m->addAction("Evacuate the sample room", m_evacS, &QPushButton::click);
+    m->addSeparator();
+    m->addAction("Vent the bench", m_ventB, &QPushButton::click);
+    m->addAction("Evacuate the bench", m_evacB, &QPushButton::click);
+}
+
+void MainWindow::connectDialog() {
+    if (m_session.isConnected()) {
+        QMenu m(this);
+        m.addAction("Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
+        m.addAction("Traffic log", this, [this] { m_logDock->show(); });
+        m.exec(QCursor::pos());
+        return;
+    }
+    QDialog d(this);
+    d.setWindowTitle("Connect");
+    auto* v = new QVBoxLayout(&d);
+    auto* f = new QFormLayout;
+    auto* host = new QLineEdit(m_settings->value("gui/host", "10.10.0.1").toString());
+    host->setToolTip("The bench's address on its own network (OPUS used 10.10.0.1)");
+    auto* sim = new QCheckBox("Simulator (no instrument)");
+    sim->setChecked(m_settings->value("gui/sim", false).toBool());
+    f->addRow("VERTEX 80v at", host);
+    f->addRow("", sim);
+    v->addLayout(f);
+    auto* note = new QLabel("This computer must be on the bench's network, and OPUS must not be running at the same time.");
+    note->setWordWrap(true);
+    note->setProperty("role", "muted");
+    v->addWidget(note);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    v->addWidget(bb);
+    if (d.exec() != QDialog::Accepted) return;
+    m_settings->setValue("gui/host", host->text());
+    m_settings->setValue("gui/sim", sim->isChecked());
+    run({{"cmd", "connect"}, {"host", sim->isChecked() ? QStringLiteral("sim") : host->text().trimmed()}});
+}
+
+void MainWindow::applySettings() {
+    run({{"cmd", "set"}, {"resolution", m_res->currentData().toDouble()}, {"scans", m_scans->value()},
+         {"aperture_um", m_apt->currentData().toInt()}, {"low", m_low->value()}, {"high", m_high->value()}});
+}
+
+QJsonObject MainWindow::run(QJsonObject request, bool showError) {
+    const QJsonObject r = m_session.handle(request);
+    if (!r["ok"].toBool() && showError) message(r["error"].toString(), true);
+    refresh();
+    return r;
+}
+
+void MainWindow::message(const QString& text, bool error) {
+    m_message->setText(text);
+    m_message->setProperty("role", error ? "warn" : "muted");
+    repolish(m_message);
+    m_message->setVisible(!text.isEmpty());
+}
+
+void MainWindow::setTheme(const QString& name, bool save) {
+    if (save) m_settings->setValue("gui/theme", name);
+    Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), name);
+    for (QWidget* w : findChildren<QWidget*>()) w->update();
+    refresh();
+    showSpectra();
+}
+
+void MainWindow::refresh() {
+    const Theme& th = Theme::current();
+    const QJsonObject st = m_session.state();
+    const bool connected = st["connected"].toBool(), busy = st["busy"].toBool();
+    const QJsonObject bench = st["status"].toObject(), id = st["identity"].toObject();
+    const QString job = st["job"].toString();
+    // pill
+    m_pillName->setText(connected ? QStringLiteral("Harry") : QStringLiteral("VERTEX 80v"));
+    QString what = !connected ? QStringLiteral("not connected")
+                              : busy ? (job == "measure" ? "measuring" : job == "background" ? "background" : job)
+                                     : bench["state"].toString() == "IDL" ? QStringLiteral("ready") : bench["state"].toString().toLower();
+    if (connected && st["simulated"].toBool()) what += " · simulator";
+    m_pillModel->setText((connected ? id["instrument"].toString() + " SN " + id["serial"].toString() + " · " : QString()) + what);
+    m_dot->setColor(!connected ? th.faint : busy ? th.accent : th.green);
+    // vacuum
+    auto vac = [&](const QString& state, const QJsonValue& p) {
+        const QString pr = p.isDouble() ? QStringLiteral(" (%1 hPa)").arg(p.toDouble(), 0, 'f', 0) : QString();
+        const bool changing = state.endsWith("ing");
+        return QStringLiteral("<b style='color:%1'>%2</b>%3").arg(changing ? th.accentHover.name() : th.text.name(), state, pr);
+    };
+    m_vacLabel->parentWidget()->setVisible(connected);
+    m_vacLabel->setText("Sample room: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
+                        " · bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
+    m_vacSample->setText(vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]));
+    m_vacBench->setText(vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]));
+    for (QPushButton* b : {m_ventS, m_evacS, m_ventB, m_evacB}) b->setEnabled(connected && !busy);
+    // background
+    const QJsonObject bg = st["background"].toObject();
+    m_bgLabel->setVisible(connected);
+    QString bgText = "none yet";
+    if (bg["valid"].toBool()) {
+        const double age = bg["age_min"].toDouble();
+        bgText = esc(bg["name"].toString()) + ", " + (age < 1 ? QStringLiteral("just now") : QStringLiteral("%1 min ago").arg(int(age)));
+        if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
+    }
+    m_bgLabel->setText("Background: <b>" + bgText + "</b>");
+    m_bgState->setText(!bg["valid"].toBool() ? QStringLiteral("No background yet. Measure it with the empty beam before the first sample.")
+                       : bg["matches_settings"].toBool() ? "Current: <b>" + bgText + "</b>"
+                       : QStringLiteral("<span style='color:%1'>The settings changed: measure a new background.</span>").arg(th.accentHover.name()));
+    // buttons
+    const bool bgOk = bg["valid"].toBool() && bg["matches_settings"].toBool();
+    m_measure->setEnabled(connected && !busy && bgOk);
+    m_measure->setText(busy && job == "measure" ? QStringLiteral("Measuring…") : QStringLiteral("Measure"));
+    m_measure->setToolTip(!connected ? QStringLiteral("Connect first") : !bgOk ? QStringLiteral("Measure a background first")
+                                                                              : QStringLiteral("Measure the sample"));
+    m_newBg->setEnabled(connected && !busy);
+    m_stop->setEnabled(busy && (job == "measure" || job == "background"));
+    // settings and estimate (recorded: 8.41 s for 10 scans at 4 cm-1)
+    const QJsonObject s = st["settings"].toObject();
+    if (!m_res->hasFocus()) m_res->setCurrentIndex(std::max(0, m_res->findData(s["resolution"].toDouble())));
+    if (!m_apt->hasFocus()) m_apt->setCurrentIndex(std::max(0, m_apt->findData(s["aperture_um"].toInt())));
+    if (!m_scans->hasFocus()) m_scans->setValue(s["scans"].toInt(10));
+    if (!m_low->hasFocus()) m_low->setValue(s["low"].toDouble(400));
+    if (!m_high->hasFocus()) m_high->setValue(s["high"].toDouble(4000));
+    const double secs = 2 + s["scans"].toInt(10) * 0.841 * (s["resolution"].toDouble(4) < 4 ? 1.97 : 1.0);
+    m_estimate->setText(QStringLiteral("Measurement time about %1").arg(human(secs)));
+    m_ordA->setChecked(st["ordinate"].toString() == "A");
+    m_ordT->setChecked(st["ordinate"].toString() == "%T");
+    // progress
+    const QJsonObject pr = st["progress"].toObject();
+    m_progress->setVisible(busy && pr["total"].toInt() > 0);
+    m_progress->setRange(0, std::max(1, pr["total"].toInt()));
+    m_progress->setValue(pr["done"].toInt());
+    if (busy && pr["total"].toInt() > 0)
+        m_readout->setText(QStringLiteral("scan %1 of %2").arg(pr["done"].toInt()).arg(pr["total"].toInt()));
+    m_sampleNo->setText("");
+    m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
+                                     : "Not connected. Click the bench at the top left (or Instrument → Connect).");
+    const QString folder = st["folder"].toString(), rootDir = st["data_root"].toString();
+    m_saving->setText(QStringLiteral("Saving to <span style='font-family:\"%1\"; color:%2'>%3/</span>")
+                          .arg(Theme::mono(13).family(), th.text.name(),
+                               esc(folder.startsWith(rootDir) ? QFileInfo(rootDir).fileName() + folder.mid(rootDir.size()) : folder)));
+}
+
+void MainWindow::showSpectra() {
+    const Theme& th = Theme::current();
+    if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
+        const Spectrum bg = m_session.background(), sc = m_session.sampleChannel();
+        m_plot->setShowLambdaMax(false);
+        m_plot->setSpectra(sc.isEmpty() ? bg : sc, sc.isEmpty() ? Spectrum() : bg);
+        m_title->setText(sc.isEmpty() ? (bg.isEmpty() ? QStringLiteral("No single channels yet") : bg.title)
+                                      : sc.title + "  ·  background " + bg.title);
+        m_readout->setText(sc.isEmpty() ? QString() : QStringLiteral("<span style='color:%1'>—</span> sample  "
+                                                                     "<span style='color:%2'>—</span> background")
+                                                          .arg(th.accent.name(), th.faint.name()));
+        return;
+    }
+    const Spectrum s = m_session.shown();
+    m_plot->setShowLambdaMax(true);
+    m_plot->setSpectra(s, {});
+    if (s.isEmpty()) {
+        m_title->setText("No measurement yet");
+        m_readout->clear();
+        return;
+    }
+    m_title->setText(s.title);
+    m_readout->setText(s.ordinate == kSingleChannel ? QStringLiteral("single channel") :
+                       QStringLiteral("%1 · %2 scans · %3 cm⁻¹").arg(s.ordinate).arg(s.meta["scans"].toInt())
+                           .arg(s.meta["resolution"].toDouble()));
+}
+
+void MainWindow::runDemo() {
+    m_session.setSimTimeScale(0.05);
+    m_session.handle({{"cmd", "connect"}, {"host", "sim"}});
+    m_session.waitIdle(30000);
+    m_session.handle({{"cmd", "background"}});
+    m_session.waitIdle(60000);
+    m_session.handle({{"cmd", "sim"}, {"sample", true}});
+    m_session.handle({{"cmd", "sample"}, {"name", "polystyrene"}});
+    m_sample->setText("polystyrene");
+    m_session.handle({{"cmd", "measure"}});
+    m_session.waitIdle(60000);
+    refresh();
+    showSpectra();
+}
