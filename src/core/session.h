@@ -1,0 +1,93 @@
+#pragma once
+// One LibreIR session: the connection to a bench (or the simulator), the scan settings, the background, the last
+// sample, autosave and the day log. The GUI, the command line and the local API (agents) all drive it through
+// handle() with the same JSON, so an agent sees exactly what the operator sees.
+//
+// Instrument work runs on a worker thread (one job at a time); the status is polled while idle, as OPUS does.
+#include "core/spectrum.h"
+#include "core/trafficlog.h"
+#include "core/vertex.h"
+
+#include <QJsonObject>
+#include <QMutex>
+#include <QObject>
+#include <atomic>
+#include <functional>
+#include <memory>
+
+class QThread;
+class QTimer;
+
+namespace ir {
+
+class Session : public QObject {
+    Q_OBJECT
+public:
+    explicit Session(const QString& dataRoot = {}, QObject* parent = nullptr);
+    ~Session() override;
+
+    QJsonObject handle(const QJsonObject& request);
+    static QJsonObject commandHelp();
+    QJsonObject state() const;
+    bool isActive() const { return m_busy; }
+    bool isConnected() const;
+    TrafficLog* log() { return &m_log; }
+    Spectrum shown() const;          // what the plot shows (sample in the chosen ordinate, or a single channel)
+    Spectrum background() const;
+    Spectrum sampleChannel() const;
+    void setSimTimeScale(double s) { m_simScale = s; }
+    void setPollInterval(int ms) { m_pollMs = ms; }
+    bool waitIdle(int timeoutMs);
+    QString dataRoot() const { return m_root; }
+    QString folder() const;          // <root>/<yyyy-mm-dd>/<operator>
+    QString operatorName() const { return m_operator; }
+    void setOperator(const QString& n);
+    QString sampleName() const { return m_sampleName; }
+    void setSampleName(const QString& n) { m_sampleName = n; }
+
+signals:
+    void stateChanged();
+    void spectrumChanged();
+    void jobFinished(const QString& job, bool ok, const QString& error);
+    void idle();
+
+private:
+    QJsonObject cmdConnect(const QJsonObject& r);
+    QJsonObject cmdMeasure(const QJsonObject& r, bool background);
+    QJsonObject cmdVacuum(const QJsonObject& r);
+    QJsonObject cmdSet(const QJsonObject& r);
+    QJsonObject cmdOpen(const QJsonObject& r);
+    QJsonObject cmdSave(const QJsonObject& r);
+    void startJob(const QString& job, std::function<bool(QString*)> work);
+    void pollStatus();
+    bool save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
+              const Spectrum& result, QJsonObject* row, QString* error);
+    QString nextName(const QString& name) const;
+
+    mutable QMutex m_mutex;
+    TrafficLog m_log;
+    QThread* m_worker = nullptr;
+    QObject* m_workerObj = nullptr;
+    QTimer* m_pollTimer = nullptr;
+    std::unique_ptr<HttpTransport> m_io;
+    std::unique_ptr<VertexDriver> m_driver;
+    std::shared_ptr<VertexSimulator> m_sim;
+    std::atomic_bool m_busy{false}, m_stop{false};
+    bool m_connected = false;
+    QString m_host, m_job, m_lastJob, m_lastError;
+    bool m_lastOk = true;
+    QJsonObject m_identity;
+    BenchStatus m_status;
+    double m_statusTime = 0;
+    int m_done = 0, m_total = 0;
+    ScanSettings m_settings;
+    Spectrum m_background, m_sampleSc, m_result;
+    QString m_ordinate = kAbs;   // A or %T for samples
+    QString m_shownKind;         // "sample", "background", "file"
+    Spectrum m_file;
+    QString m_root, m_operator = "Guest", m_sampleName = "sample";
+    double m_simScale = 1;
+    int m_pollMs = 2500;
+};
+
+}  // namespace ir
