@@ -103,7 +103,7 @@ QJsonObject Session::commandHelp() {
 QJsonObject Session::state() const {
     QMutexLocker l(&m_mutex);
     QJsonObject o{{"version", LIBREIR_VERSION}, {"connected", m_connected}, {"host", m_host},
-                  {"simulated", m_io && m_io->isSimulated()}, {"identity", m_identity}, {"busy", bool(m_busy)},
+                  {"simulated", m_io && m_io->isSimulated()}, {"sim_sample", m_sim ? m_sim->sampleIn() : false}, {"identity", m_identity}, {"busy", bool(m_busy)},
                   {"job", m_job}, {"last_job", m_lastJob}, {"last_ok", m_lastOk}, {"last_error", m_lastError},
                   {"progress", QJsonObject{{"done", m_done}, {"total", m_total}}}, {"settings", m_settings.toJson()},
                   {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},

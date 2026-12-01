@@ -8,6 +8,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
@@ -295,6 +296,12 @@ QWidget* MainWindow::buildPanel() {
     sb->addWidget(m_sampleNo);
     connect(m_sample, &QLineEdit::editingFinished, this, [this] { run({{"cmd", "sample"}, {"name", m_sample->text()}}); });
     v->addWidget(box);
+    m_simFilm = new QCheckBox("Simulator: test film in the beam");
+    m_simFilm->setToolTip("The simulator has a polystyrene film you can put in or take out. Take it out for the "
+                          "background, put it in for the sample.");
+    connect(m_simFilm, &QCheckBox::toggled, this, [this](bool on) { run({{"cmd", "sim"}, {"sample", on}}, false); });
+    m_simFilm->hide();
+    v->addWidget(m_simFilm);
     m_measure = new QPushButton("Measure");
     m_measure->setObjectName("measure");
     m_measure->setCursor(Qt::PointingHandCursor);
@@ -385,14 +392,18 @@ QWidget* MainWindow::buildPanel() {
 
     v->addSpacing(6);
     v->addWidget(section("Vacuum"));
+    auto* g = new QGridLayout;
+    g->setHorizontalSpacing(6);
+    g->setVerticalSpacing(4);
+    g->setColumnStretch(1, 1);
+    g->setColumnStretch(2, 1);
+    v->addLayout(g);
+    int vr = 0;
     auto vacRow = [&](const QString& name, QLabel** state, QPushButton** vent, QPushButton** evac, const QString& part) {
-        auto* g = new QGridLayout;
-        g->setHorizontalSpacing(6);
-        g->setVerticalSpacing(4);
         *state = new QLabel;
         (*state)->setTextFormat(Qt::RichText);
-        g->addWidget(label(name, "muted"), 0, 0);
-        g->addWidget(*state, 0, 1, 1, 2);
+        g->addWidget(label(name, "muted"), vr, 0);
+        g->addWidget(*state, vr, 1, 1, 2);
         *vent = ghost("Vent");
         *evac = ghost("Evacuate");
         connect(*vent, &QPushButton::clicked, this, [this, part, name] {
@@ -400,11 +411,9 @@ QWidget* MainWindow::buildPanel() {
                 run({{"cmd", "vacuum"}, {"part", part}, {"action", "vent"}});
         });
         connect(*evac, &QPushButton::clicked, this, [this, part] { run({{"cmd", "vacuum"}, {"part", part}, {"action", "evacuate"}}); });
-        g->addWidget(*vent, 1, 1);
-        g->addWidget(*evac, 1, 2);
-        g->setColumnStretch(1, 1);
-        g->setColumnStretch(2, 1);
-        v->addLayout(g);
+        g->addWidget(*vent, vr + 1, 1);
+        g->addWidget(*evac, vr + 1, 2);
+        vr += 2;
     };
     vacRow("Sample room", &m_vacSample, &m_ventS, &m_evacS, "sample");
     vacRow("Bench", &m_vacBench, &m_ventB, &m_evacB, "bench");
@@ -448,6 +457,10 @@ void MainWindow::buildMenus() {
 
     auto* inst = menuBar()->addMenu("&Instrument");
     inst->addAction("&Connect…", this, &MainWindow::connectDialog);
+    inst->addAction("Use the &simulator (no instrument)", this, [this] {
+        if (m_session.isConnected()) run({{"cmd", "disconnect"}});
+        run({{"cmd", "connect"}, {"host", "sim"}});
+    });
     inst->addAction("&Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
@@ -572,6 +585,11 @@ void MainWindow::refresh() {
     const bool connected = st["connected"].toBool(), busy = st["busy"].toBool();
     const QJsonObject bench = st["status"].toObject(), id = st["identity"].toObject();
     const QString job = st["job"].toString();
+    m_simFilm->setVisible(connected && st["simulated"].toBool());
+    {
+        QSignalBlocker b(m_simFilm);
+        m_simFilm->setChecked(st["sim_sample"].toBool());
+    }
     // pill
     m_pillName->setText(connected ? QStringLiteral("Harry") : QStringLiteral("VERTEX 80v"));
     QString what = !connected ? QStringLiteral("not connected")
