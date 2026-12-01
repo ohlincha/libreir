@@ -153,7 +153,9 @@ bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error) {
         const QVariant csf = f.param("CSF", (f.data(opus::kSampleIfg) ? opus::kSampleIfg : opus::kBackgroundIfg) | 0x10);
         if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
         const double lfq = f.param("LFQ", opus::kFt).toDouble(), hfq = f.param("HFQ", opus::kFt).toDouble();
-        if (lfq > 0 && hfq > 0) { p.low = std::min(lfq, hfq); p.high = std::max(lfq, hfq); }   // OPUS: LFQ is the top
+        // OPUS's own processing block: LFQ is the top (400 / 4000). The bench's files carry its preview set-up there
+        // instead (BX, PW, LFQ 50 < HFQ 262): keep the default range then.
+        if (lfq > hfq && hfq > 0) { p.low = hfq; p.high = lfq; }
         if (!singleChannel(*ifg, p, &s, error)) return false;
         s.title = QFileInfo(path).fileName();
         s.meta["source"] = "computed by LibreIR from the interferogram";

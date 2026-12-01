@@ -1,7 +1,14 @@
-// LibreIRCLI: LibreIR as JSON on stdout (grows with the program).
+// LibreIRCLI: everything LibreIR does, as JSON on stdout, for people and AI agents.
+//   LibreIRCLI help
+//   LibreIRCLI <command> [--key value ...]            in this process (--host 10.10.0.1|sim connects first)
+//   LibreIRCLI --remote <command> [--key value ...]   the running program's session (GUI or serve)
+//   LibreIRCLI serve [--name N]                        a headless session for agents
+#include "core/api.h"
+#include "core/session.h"
 #include "core/spectrum.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <cstdio>
 
@@ -11,37 +18,152 @@ static void print(const QJsonObject& o) {
     const QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
     fwrite(b.constData(), 1, b.size(), stdout);
     fputc('\n', stdout);
+    fflush(stdout);
 }
+static int fail(const QString& m, int code = 1) {
+    print({{"ok", false}, {"error", m}});
+    return code;
+}
+
+static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTEX 80v). C. André Ohlin, Umeå University\n"
+R"(UNTESTED ON REAL HARDWARE. Output: one JSON object per line.
+
+  help                          this text and the session commands
+  open FILE [--csv]             an OPUS (.0, .1, ...) or CSV file as a spectrum
+  convert IN OUT                OPUS/CSV -> .csv or .jdx
+  serve [--name N] [--data-root DIR]
+                                a headless session on a local socket (as the GUI has)
+Session commands (state, connect, set, background, measure, stop, vacuum, spectrum, save, ...):
+  in this process:  LibreIRCLI measure --host sim --name film --out film.csv
+                    (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
+  in the program:   LibreIRCLI --remote measure --name film
+)";
+
+static QJsonValue parseValue(const QString& s) {
+    if (s == "true") return true;
+    if (s == "false") return false;
+    bool okNum = false;
+    const double d = s.toDouble(&okNum);
+    return okNum ? QJsonValue(d) : QJsonValue(s);
+}
+
+static QJsonObject parseArgs(const QStringList& a, int from) {
+    QJsonObject o;
+    for (int i = from; i < a.size(); ++i) {
+        if (!a[i].startsWith("--")) continue;
+        QString key = a[i].mid(2);
+        key.replace('-', '_');
+        if (i + 1 < a.size() && !a[i + 1].startsWith("--")) o[key] = parseValue(a[++i]);
+        else o[key] = true;
+    }
+    return o;
+}
+
+static const QSet<QString> kJobs = {"connect", "background", "measure", "vacuum"};
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    QCoreApplication::setApplicationName("LibreIR");
     QStringList a = app.arguments();
     a.removeFirst();
-    if (a.isEmpty() || a[0] == "help") {
-        fputs("LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTEX 80v). C. André Ohlin, Umeå University\n"
-              "  open FILE [--csv]     an OPUS or CSV file as a spectrum (OPUS: computed from its interferogram)\n"
-              "  convert IN OUT        to .csv or .jdx\n", stdout);
+    bool remote = false;
+    QString server = defaultServerName();
+    for (int i = 0; i < a.size();) {
+        if (a[i] == "--remote") { remote = true; a.removeAt(i); }
+        else if (a[i] == "--server" && i + 1 < a.size()) { server = a[i + 1]; remote = true; a.remove(i, 2); }
+        else ++i;
+    }
+    if (a.isEmpty() || a[0] == "--help" || a[0] == "-h") {
+        fputs(kUsage, stdout);
         return a.isEmpty() ? 2 : 0;
     }
-    if (a[0] == "version" || a[0] == "--version") {
+    const QString cmd = a[0];
+    const QJsonObject args = parseArgs(a, 1);
+    QStringList pos;
+    for (int i = 1; i < a.size(); ++i) {
+        if (a[i].startsWith("--")) { if (i + 1 < a.size() && !a[i + 1].startsWith("--")) ++i; continue; }
+        pos << a[i];
+    }
+    if (cmd == "version" || cmd == "--version") {
         print({{"ok", true}, {"version", LIBREIR_VERSION}, {"author", "C. André Ohlin, Umeå University"}});
         return 0;
     }
-    if (a[0] == "open" && a.size() > 1) {
-        Spectrum s;
-        QString e;
-        if (!readSpectrumFile(a[1], &s, &e)) { print({{"ok", false}, {"error", e}}); return 1; }
-        if (a.contains("--csv")) { const QByteArray b = toCsv(s); fwrite(b.constData(), 1, b.size(), stdout); return 0; }
-        print({{"ok", true}, {"spectrum", s.toJson(false)}});
+    if (cmd == "help") {
+        fputs(kUsage, stdout);
+        print({{"ok", true}, {"commands", Session::commandHelp()}});
         return 0;
     }
-    if (a[0] == "convert" && a.size() > 2) {
+    if (cmd == "open" && !remote) {
+        if (pos.isEmpty()) return fail("open FILE", 2);
         Spectrum s;
         QString e;
-        if (!readSpectrumFile(a[1], &s, &e) || !saveSpectrumFile(s, a[2], &e)) { print({{"ok", false}, {"error", e}}); return 1; }
-        print({{"ok", true}, {"path", a[2]}, {"points", s.size()}});
+        if (!readSpectrumFile(pos[0], &s, &e)) return fail(e);
+        if (args["csv"].toBool()) {
+            const QByteArray b = toCsv(s);
+            fwrite(b.constData(), 1, b.size(), stdout);
+            return 0;
+        }
+        print({{"ok", true}, {"spectrum", s.toJson(args["points"].toBool(false))}});
         return 0;
     }
-    print({{"ok", false}, {"error", "unknown command " + a[0]}});
-    return 2;
+    if (cmd == "convert") {
+        if (pos.size() < 2) return fail("convert IN OUT", 2);
+        Spectrum s;
+        QString e;
+        if (!readSpectrumFile(pos[0], &s, &e) || !saveSpectrumFile(s, pos[1], &e)) return fail(e);
+        print({{"ok", true}, {"path", pos[1]}, {"points", s.size()}});
+        return 0;
+    }
+    if (cmd == "serve") {
+        Session s(args["data_root"].toString());
+        ApiServer api(&s);
+        QString e;
+        const QString name = args["name"].toString(defaultServerName());
+        if (!api.listen(name, &e)) return fail(e);
+        print({{"ok", true}, {"serving", name}, {"note", "drive it with LibreIRCLI --server " + name + " <command>"}});
+        return app.exec();
+    }
+    QJsonObject req = args;
+    req["cmd"] = cmd;
+    if (remote) {
+        ApiClient c(server);
+        QJsonObject resp;
+        QString e;
+        if (kJobs.contains(cmd) && !args.contains("wait")) req["wait"] = true;
+        if (!c.request(req, &resp, &e, 600000)) return fail(e + " (is LibreIR running? or: LibreIRCLI serve)");
+        print(resp);
+        return resp["ok"].toBool() ? 0 : 1;
+    }
+    // in this process: connect first if asked, run, wait for the job, optionally save
+    Session s(args["data_root"].toString());
+    s.setPollInterval(0);
+    if (args.contains("time_scale")) s.setSimTimeScale(args["time_scale"].toDouble(1));
+    if (args.contains("host") && cmd != "connect") {
+        QJsonObject r = s.handle({{"cmd", "connect"}, {"host", args["host"].toString()}});
+        if (!r["ok"].toBool()) return fail(r["error"].toString());
+        s.waitIdle(60000);
+        if (!s.isConnected()) return fail("connect: " + s.state()["last_error"].toString());
+        if (args.contains("sample_in")) s.handle({{"cmd", "sim"}, {"sample", args["sample_in"].toBool()}});
+    }
+    if (cmd == "measure" && args.contains("host") && !args["no_background"].toBool()) {   // one-shot: background first
+        s.handle({{"cmd", "sim"}, {"sample", false}});
+        s.handle({{"cmd", "background"}});
+        s.waitIdle(600000);
+        if (!s.state()["last_ok"].toBool()) return fail("background: " + s.state()["last_error"].toString());
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+    }
+    QJsonObject r = s.handle(req);
+    if (r["ok"].toBool() && kJobs.contains(cmd)) {
+        s.waitIdle(600000);
+        const QJsonObject st = s.state();
+        r = {{"ok", st["last_ok"].toBool()}, {"job", cmd}, {"state", st}};
+        if (!st["last_ok"].toBool()) r["error"] = st["last_error"];
+    }
+    if (r["ok"].toBool() && args.contains("out")) {
+        QString e;
+        if (!saveSpectrumFile(s.shown(), args["out"].toString(), &e)) return fail(e);
+        r["out"] = args["out"].toString();
+    }
+    print(r);
+    return r["ok"].toBool() ? 0 : 1;
 }
