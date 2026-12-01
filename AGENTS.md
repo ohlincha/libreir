@@ -1,0 +1,145 @@
+# LibreUVVis for AI agents
+
+Everything LibreUVVis does can be driven and read as JSON by `LibreUVVisCLI` (installed next to `LibreUVVis`; on
+macOS inside `LibreUVVis.app/Contents/MacOS/`). Use it to troubleshoot an instrument together with the operator: see
+the status, the traffic (every byte both ways), run scans, compare with the vendor software's traffic.
+
+**LibreUVVis is untested on real hardware.** Treat every result from a real instrument as a first test, and say so.
+
+## Rules
+
+1. **Never connect to a real instrument without the operator's OK.** In the GUI, the operator is asked before the
+   first byte is sent; you can't bypass that. Headless (`serve`, or the CLI in-process), `connect` to a real port needs
+   `yes=true`, which means "the operator has agreed": only pass it after asking them in so many words, and tell them
+   what will be sent (`plan action=connect`).
+2. Try things with a **simulator** (`port=sim`) or a **dry run** (`dry_run=true`) first.
+3. LibreUVVis sends only command forms the vendor software was seen to send; everything else is refused before it
+   reaches the port (and logged). Don't try to work around this. Lamps are switched only on the operator's explicit request (`lamp`); never on your own.
+4. Before a scan on a real instrument, the operator should confirm the sample compartment is closed and the vendor
+   software is not running (it would hold the port).
+
+## Attach to the operator's session (GUI running)
+
+The GUI serves its session on a local socket (`libreuvvis-<user>`; the status bar shows the name). An agent drives
+and observes the **same** session the operator sees:
+
+```
+LibreUVVisCLI --remote state                       # connection, instrument status, job, progress, parameters
+LibreUVVisCLI --remote log --tail 50               # the last 50 traffic entries (both directions + notes)
+LibreUVVisCLI --remote log --since 1234            # entries after sequence number 1234 (poll with last_seq)
+LibreUVVisCLI --remote set --start 800 --end 400 --step 1
+LibreUVVisCLI --remote scan                        # waits until done (add --no-wait, then: wait --timeout 600)
+LibreUVVisCLI --remote spectrum --ordinate A       # the points; --points false for a summary
+LibreUVVisCLI --remote save --path result.csv      # .csv or .jdx (JCAMP-DX)
+LibreUVVisCLI --remote stop
+```
+
+`--server NAME` picks another socket name. Without a GUI, start a headless session: `LibreUVVisCLI serve`
+(traffic logs go to the program's data folder, `logs/<date>-<instrument>/events.jsonl`).
+
+## One-shot, in-process
+
+```
+LibreUVVisCLI ports
+LibreUVVisCLI instruments                          # serial settings, what can be set, what is unknown
+LibreUVVisCLI scan --instrument uv2101pc --port sim --start 800 --end 400 --out sim.csv
+LibreUVVisCLI scan --instrument lambda750 --dry-run --start 800 --end 700 --step 1   # "would_send": every line
+LibreUVVisCLI plan --action scan --instrument lambda750 --start 800 --end 400 --step 1
+LibreUVVisCLI batch steps.json                     # a JSON array of {"cmd": ...}; jobs are waited for
+LibreUVVisCLI spc FILE.SPC                         # read a UV-2101PC file
+LibreUVVisCLI check-recording SESSION --instrument lambda750|uv2101pc [--compare FILE.SPC]
+```
+
+Every command prints one JSON object per line with `"ok": true|false` (and `"error"`), exit code 0 or 1.
+`LibreUVVisCLI help` lists the session commands.
+
+## Session commands
+
+| command | arguments | notes |
+|---|---|---|
+| `state` | | `connected`, `instrument`, `status` (phase, wavelength, live reading, age), `warm_up` (what the instrument reports), `busy`, `job`, `progress`, `last_job`/`last_ok`/`last_error`, `params`, `capabilities` (incl. `notes`: what is unknown), `log_file`, `workflow` |
+| `connect` | `instrument` (`lambda750`, `uv2101pc`), `port` (or `sim`), `dry_run`, `yes` | a job |
+| `disconnect` | | |
+| `set` | `start`, `end`, `step`, `slit`, `integration` | nm, nm, nm, nm, s; `null` = leave as it is. Scans run downward (start > end) |
+| `scan` | the same, optional | a job. UV-2101PC: absorbance. Lambda: raw energy, or A if a matching background exists |
+| `baseline` | | UV-2101PC: the instrument's own baseline. Lambda: a background scan (blank in the beam), kept for A |
+| `autozero` | | a job |
+| `goto` | `nm` | a job |
+| `calib_set` | `nm`, `path_cm`, `unit` (mM, uM, M, mg/L), `through_zero`, `by` (reading, scan) | the calibration's set-up |
+| `calib_standard` | `conc` [`name`] | measure a standard (asks for the blank like `measure`) |
+| `calib_unknown` | [`name`] | measure an unknown; concentration from the line |
+| `calib_use` / `calib_remove` / `calib_new` / `calib_status` | `index`, `use` / `kind`, `index` | edit, start again, read the fit (slope, intercept, R², absorptivity) |
+| `instrument` | settings from `state.capabilities.settings` (UV-2101PC: `detector` pm/aux/auto, `detector_change_nm`, `source_change_nm`, `sr_exchange` normal/inverse) | without values: the list and `sent`; with values: a job. Advanced: change only when the operator asks |
+| `stop` | | Lambda: SYST:STOP as the vendor's Stop button. UV-2101PC: ESC ENQ in place of the next ACK, as UVPC's Stop; the scan keeps the points so far |
+| `wait` | `timeout` (s) | until the job is done; its result |
+| `spectrum` | `which` (current, background), `ordinate` (A, %T, raw), `points` | |
+| `save` / `open` | `path` | save .csv/.jdx; open .SPC/.csv |
+| `log` | `tail` or `since`, `max` | `entries`: `seq`, `time`, `kind` (out, in, note, error), `hex`, `text` (control bytes as `<ENQ>`, `<ACK>`, `\n`) |
+| `log_file` | `path` | also append the log there (LibreTap session format) |
+| `plan` | `action` (connect, scan), `instrument` | what would be sent |
+| `sim` | `key` (`sample`, `time_scale`, `kinetics` (τ, s), `unplugged`, UV-2101PC: `power_on`), `value` | simulator only |
+| `read_at` | `nm` (a number or a list) | a job: go to each wavelength, read; result in `readings` |
+| `poll` | `interval_ms` | idle status polling (default 1500; 0 = off) |
+
+## Measuring (the workflow the operator uses)
+
+These are what the GUI's buttons send; an agent can use them too (on the operator's session, they show up on screen).
+Every measurement is autosaved to `<data root>/<yyyy-mm-dd>/<operator>/<name>_NNN.csv` (+ `.jdx`, `.json` sidecar) and
+appended to that folder's `log.csv`. Two-word commands can be typed as two words (`series start`) or with `_`.
+
+```
+LibreUVVisCLI --remote preset set --name vis           # vis 800→400, uvvis 800→200, custom --start --end
+LibreUVVisCLI --remote operator set --name "Guest"
+LibreUVVisCLI --remote blank --name water              # the blank is in the beam: measure it now
+LibreUVVisCLI --remote measure --name caffeine         # waits until scanned and saved: caffeine_001
+LibreUVVisCLI --remote read --nm 260,280               # A at single wavelengths (+ ratio), saved too
+LibreUVVisCLI --remote log today                       # today's log (this operator; --all true for everyone)
+LibreUVVisCLI --remote export day                      # one CSV: wavelength + a column per spectrum
+LibreUVVisCLI --remote series start --every 30s --for 2h --wavelengths 273,350 [--start 15:30]
+LibreUVVisCLI --remote series status                   # progress, next_in_s, data; series stop
+LibreUVVisCLI --remote queue set --text "a,b,c"        # then: queue run, and queue next after each cuvette
+LibreUVVisCLI --remote workflow                        # all of it: blank (age, needed, reason), prompt, series, queue
+```
+
+| command | arguments | notes |
+|---|---|---|
+| `measure` | `name`, `prompt` (true) | No blank, or a stale one: answers `waiting: "blank"` with a `prompt`; the operator puts the blank in, then `continue` measures it and asks for the sample, `continue` again measures. `prompt=false`: an error instead |
+| `blank` | `name` (water), `prompt` (false) | measures the blank now (Lambda: background scan; UV-2101PC: baseline, then auto zero with the blank in) |
+| `continue` (`next`, `queue_next`) | `blank` (its name) | answers the current prompt: the operator pressed Enter. Only after the operator has done what the prompt says |
+| `cancel` | | drops the prompt; stops a waiting queue |
+| `read` | `nm` (260,280), `name`, `save` (true) | goes to each wavelength and reads (`read_at`); A (Lambda: from the blank) |
+| `sample` | `name` | the next file's name |
+| `series_start` | `every`, `for` or `count`, `wavelengths` or `scan=true`, `start`, `name` | runs in the session; points at missed times are skipped and counted; a dropped connection is retried (reconnect) |
+| `series_stop` / `series_status` | `data` (true) | |
+| `queue_set` / `queue_run` / `queue_skip` / `queue_status` | `names` or `text`, `fresh` | unchanged names keep their status |
+| `log_today` | `date`, `all`, `operator` | the day log, newest first |
+| `export_day` | `date`, `operator` | writes `<date>_all_spectra.csv` in the folder |
+| `operator_set` / `operators` | `name` | a new name is added to the list |
+| `preset_set` / `presets` | `name`, `start`, `end`, `step` | `sphere` (%R) is refused: not recorded yet |
+| `settings` | `data_root`, `blank_max_age_min`, `autozero_each`, `nickname_lambda750`, `nickname_uv2101pc`, `operators` | |
+| `reconnect` | | connects as last time; a real port only if the operator approved it in this session |
+
+Don't `continue` a prompt on your own: it means "the operator has put the cuvette in". Ask them, or let them press
+Enter. In-process (`LibreUVVisCLI measure ...` without `--remote`) uses a fresh session, so use `batch` for a blank and
+a measurement together; `--settings FILE --data-root DIR` keep it away from the operator's settings and data.
+
+## Troubleshooting recipes
+
+- **No answer at all:** `log --tail 30`. Only `out` entries → wrong port, cable, or settings
+  (Lambda 9600 8N1; UV-2101PC 9600 **7O1**: the driver sets this), or the instrument is off / still self-testing
+  (UV-2101PC: `I…` frames take ~270 s after Photometer On; the driver waits). The vendor program must be closed.
+- **UV-2101PC frames:** `<ENQ>` `payload` checksum `<NUL>`; a "bad checksum" note means line noise or wrong
+  parity. `protocols/shimadzu-uv-2101pc.md` has the whole conversation.
+- **Lambda:** `:EN` lines can take 20 s without an answer: normal. `ERROR: 110` while polling data is normal.
+  Values ≤ 0 in a scan: no light or a saturated detector (the result says so in `meta.warning`).
+- **Compare with the vendor software:** record it with LibreTap/Tick, then `check-recording` lists every command it
+  sent (and whether LibreUVVis may send that form) and the scans it ran; `--compare FILE.SPC` checks a scan against
+  the vendor's file.
+- Our own logs are LibreTap sessions too: `check-recording <log folder> --instrument …` works on them.
+
+## Files
+
+- CSV: `#` comment lines (instrument, time, settings), then `wavelength_nm,absorbance|transmittance_percent|raw_signal`.
+- JCAMP-DX 4.24, `##XYPOINTS=(XY..XY)`.
+- The traffic log: `events.jsonl`, one JSON per line: `{"t": epoch s, "kind": "data", "dir": "out"|"in", "hex": …}`
+  or `{"kind": "status"|"error", "text": …}`.

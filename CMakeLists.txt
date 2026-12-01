@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.21)
+project(LibreIR VERSION 0.1.0 LANGUAGES CXX)
+
+# LibreIR: one program for the lab's Bruker FTIR benches (VERTEX 80v now; IFS 66v/S later).
+# Layout:  src/core  library: OPUS files, the FT, the VERTEX driver and simulator, session, local API (Qt Core, Network)
+#          src/cli   libreir-cli (LibreIRCLI): JSON command line, also a client of a running program
+#          src/gui   Qt Widgets program
+#          tests     QtTest unit and end-to-end tests (simulators, synthetic fixtures only)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+option(LIBREIR_GUI "Build the graphical program" ON)
+option(LIBREIR_TESTS "Build the tests" ON)
+
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network)
+
+add_compile_definitions(LIBREIR_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+  add_compile_options(/W4 /permissive- /utf-8)
+  add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
+
+# ---- library
+file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h)
+add_library(libreir_core STATIC ${CORE_SOURCES})
+target_include_directories(libreir_core PUBLIC src)
+target_link_libraries(libreir_core PUBLIC Qt6::Core Qt6::Network)
+
+# ---- command line
+add_executable(libreir-cli src/cli/main.cpp)
+target_link_libraries(libreir-cli PRIVATE libreir_core)
+set_target_properties(libreir-cli PROPERTIES OUTPUT_NAME LibreIRCLI)
+
+# ---- GUI
+if(LIBREIR_GUI)
+  find_package(Qt6 REQUIRED COMPONENTS Gui Widgets)
+  file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h)
+  qt_add_executable(libreir-gui WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
+  # the icon, the stylesheet, and the bundled fonts (Inter, JetBrains Mono: SIL Open Font License 1.1)
+  qt_add_resources(libreir-gui icon PREFIX "/" BASE resources FILES resources/icon.png resources/icon-small.png resources/theme.qss
+                   resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
+                   resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf
+                   resources/fonts/JetBrainsMono-SemiBold.ttf resources/fonts/Inter-OFL.txt
+                   resources/fonts/JetBrainsMono-OFL.txt)
+  target_link_libraries(libreir-gui PRIVATE libreir_core Qt6::Gui Qt6::Widgets)
+  set_target_properties(libreir-gui PROPERTIES OUTPUT_NAME LibreIR)
+endif()
+
+include(cmake/Install.cmake)
+
+# ---- tests
+if(LIBREIR_TESTS)
+  enable_testing()
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/test_*.cpp)
+  foreach(src ${TEST_SOURCES})
+    get_filename_component(name ${src} NAME_WE)
+    add_executable(${name} ${src})
+    target_link_libraries(${name} PRIVATE libreir_core Qt6::Test)
+    target_compile_definitions(${name} PRIVATE TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+                               CLI_PATH="$<TARGET_FILE:libreir-cli>")
+    add_dependencies(${name} libreir-cli)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endforeach()
+endif()

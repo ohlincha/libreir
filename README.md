@@ -1,0 +1,133 @@
+# LibreUVVis
+
+Open software for the lab's UV/Vis spectrophotometers, one program for both instruments, replacing the vendor
+software over their RS-232 ports:
+
+| Instrument | Protocol | Driver |
+|---|---|---|
+| PerkinElmer **Lambda 750** UV/Vis/NIR (very likely also the Lambda 900, whose firmware it shares) | [protocols/perkinelmer-lambda-750.md](protocols/perkinelmer-lambda-750.md) | status, scan (start, end, data interval, UV/Vis slit, response time), background and absorbance, auto zero (0 %T), go to wavelength, stop |
+| Shimadzu **UV-2101PC** | [protocols/shimadzu-uv-2101pc.md](protocols/shimadzu-uv-2101pc.md) | status, Photometer On if needed, scan (start, end, data interval, slit, speed), stop, the instrument's baseline, auto zero, go to wavelength, lamp state (read only); reads the vendor's `.SPC` files (Abs, %T, %R, Energy) |
+
+> **Untested on real hardware.** The protocols were worked out by listening to the vendor software (a passive
+> serial tap and [LibreTap](https://github.com/ohlincha/libretap)'s Tick recorder on the instrument PCs); the drivers
+> were tested only against simulators that answer as the instruments did in those recordings, and the parsers against
+> the recordings themselves. Try it with the operator watching.
+
+## Safety
+
+- LibreUVVis sends **only command forms the vendor software was seen to send**, with parameters inside the seen
+  forms. Every outgoing command is checked against an allowlist right before it is written; anything else is refused
+  and logged.
+- **Lamps only on the operator's command**: the UV-2101PC's lamps are switched only when the operator asks
+  (click the lamp status, or Instrument → Lamps), with a confirmation before switching one off; their state is read
+  only after the photometer is initialised, because the query hangs an uninitialised one. The Lambda's lamps are
+  not switched. No Energy mode (UVPC switches the other lamp off in it). No raw I²C (Lambda `SERV:IICB`), no clock setting, no changes to the Lambda's grating,
+  detector, filter, gain or attenuator tables.
+- The program **asks the operator before the first byte** goes to an instrument (headless use needs an explicit
+  `yes`). **Dry run** shows what would be sent, with a simulator answering. If the connection drops during a time
+  series or a queue, the program connects again to the same port by itself; that reuses the operator's approval for
+  that port in the same session (nothing else is sent than at the first connect).
+- The time series, the queue and the blank handling only string together the jobs above (scan, baseline, auto zero,
+  go to wavelength and read); they add no command.
+- **Reflectance (%R) with the Lambda's integrating sphere is not supported** until the vendor software has been
+  recorded doing it (the range chip shows "%R (sphere): not yet recorded").
+
+## What it does
+
+Made for drive-by users: walk up, choose who you are, type a sample name, press **Measure**. No method files, no
+logging by hand.
+
+- **Measure**: the sample name shows the next number (`caffeine` → `caffeine_004`); a range chip (Vis 400–800,
+  UV–Vis 200–800, or Custom… for start, end, data interval, slit, response time); the plot shows the
+  spectrum in amber with the previous one faint behind it, a λmax marker, and the visible spectrum under the axis.
+- **Blank**: asked for on the first Measure (put the blank in, press Enter; then the sample, press Enter). It is
+  reused until the range or settings change, or it is older than an hour (configurable); then it is asked for again.
+  "New blank" any time. Lambda 750: the blank is a background scan kept by the program (A = log10(blank/sample)) and
+  auto zero (0 %T) runs before each scan, as the vendor software does. UV-2101PC: the blank is the instrument's own
+  baseline, and auto zero (which zeroes whatever is in the beam) runs right after it, with the blank in.
+- **Everything is saved and logged automatically** (below), and listed under **Today**; click an entry to show it
+  again. "Export all as one sheet" writes one CSV with a wavelength column and one column per spectrum.
+- **A at λ / ratio**: absorbance at one or two wavelengths (e.g. 260 and 280 nm) and their ratio, from the shown
+  spectrum or measured at those wavelengths ("Read now", saved like a measurement).
+- **Time series**: every 30 s for 2 h (or N points), at fixed wavelengths or full scans, starting now or at a time;
+  progress, the next point's countdown, A(t) live; each point is saved as it comes in. A dropped connection is
+  reported, the program connects again and goes on; missed points are counted.
+- **Queue**: a list of sample names (type or paste from a spreadsheet); the program asks for each cuvette in turn
+  ("insert cuvette, press Enter") and saves each under its own name.
+- **Header**: the instrument (nickname, model, ready/busy; "Banshee" is the Lambda 750, "Frankie" the UV-2101PC,
+  renamable in Settings), the warm-up state the instrument reports (UV-2101PC self-test after power-on), the blank
+  and its age, where files go, and who is measuring.
+- The traffic log (Instrument → Traffic log) still shows every byte both ways. Dark theme; fonts Inter and
+  JetBrains Mono are bundled (SIL Open Font License, `resources/fonts/`).
+- **Command line for people and AI agents** (`LibreUVVisCLI`): every action and every piece of state as JSON
+  (including measure, blank, series, queue, the day log and the export); it can also attach to the running GUI over a
+  local socket, so an agent drives and observes the same session the operator sees. See [AGENTS.md](AGENTS.md).
+- **Simulators** for both instruments (`--port sim`, or `LibreUVVisCLI simulate` behind a pseudo-terminal).
+- **Traffic logs** in the LibreTap session format; `LibreUVVisCLI check-recording` checks any LibreTap/Tick
+  recording of the vendor software with the same parsers and allowlists.
+
+## Where the data goes
+
+```
+~/LibreUVVis/                          (Settings → Data folder)
+  2026-12-01/
+    guest/                             one folder per person ("Who is measuring")
+      log.csv                          one line per measurement, appended automatically
+      blank_water_001.json             the blank (Lambda: also .csv/.jdx, the background scan)
+      caffeine_001.csv  .jdx  .json    spectrum (CSV, JCAMP-DX) and a JSON sidecar: settings, instrument,
+      caffeine_002.csv  ...            operator, the blank used, timestamps, software version
+      kin_001_series.csv  kin_001.json a time series (one row per point)
+      2026-12-01_all_spectra.csv       "export all as one sheet"
+```
+
+Files are never overwritten: the number continues from the files already in the folder.
+
+**Who is measuring:** the list lives in the program's settings file (Settings shows where; e.g.
+`~/.config/LibreUVVis/LibreUVVis/settings.ini` on Linux) and is edited in Settings. It starts with "Guest" only.
+To give a lab its list without typing it on each PC, put an `operators.txt` (one name per line, `#` for comments)
+next to that settings file.
+
+What is not known yet (per instrument) is listed in the program (`LibreUVVisCLI instruments`) and in the protocol
+files.
+
+## Install
+
+Installers for Windows, macOS and Linux (.deb) are on the [releases page](https://github.com/ohlincha/libreuvvis/releases).
+They are meant to work straight away: the instruments are plain RS-232 devices, so there is no instrument driver to
+install, only access to the serial port.
+
+- **Linux (.deb):** the package installs `/usr/lib/udev/rules.d/70-libreuvvis.rules`, which gives the person logged in
+  at the desktop (`uaccess`) access to USB-to-serial adapters and the PC's own serial ports, and keeps ModemManager off
+  the usual adapter chips. No group change and no logging out. Installing from source instead: copy
+  `packaging/linux/70-libreuvvis.rules` to `/etc/udev/rules.d` and run
+  `sudo udevadm control --reload && sudo udevadm trigger --action=change --subsystem-match=tty`. On a system without
+  `uaccess`, `sudo usermod -aG dialout $USER` and log out and in works too.
+- **Windows:** nothing to install for the instrument. A USB-to-serial adapter needs its own chip driver (FTDI, Prolific,
+  Silicon Labs, CH340); Windows fetches it by itself when the PC is online, and the adapter then shows up under
+  *Ports (COM & LPT)* in Device Manager. A real COM port on the PC needs nothing.
+- **macOS:** nothing to install; USB-to-serial adapters appear as `/dev/cu.*`.
+
+If a port will not open, the program says what to do.
+
+## Build
+
+C++17, Qt 6.2+ (Core, Gui, Widgets, SerialPort, Network, Test), CMake 3.21+.
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Screenshots with a simulator, without a display: `QT_QPA_PLATFORM=offscreen LIBREUVVIS_SHOT=single.png,12
+LibreUVVis --demo uv2101pc --mode single --settings /tmp/s.ini --data-root /tmp/data` (modes: single, series, queue).
+
+`tools/make_fixtures.py BUILD_DIR` regenerates the synthetic test fixtures. Real recordings and vendor files are
+never committed (they belong to the lab and its users).
+
+Not affiliated with PerkinElmer or Shimadzu; their product names are used only to say which instruments this is
+for. No vendor software or files are included.
+
+Author: C. André Ohlin, Umeå University.
+
+License: MIT. The bundled fonts (Inter, JetBrains Mono) are under the SIL Open Font License 1.1.
