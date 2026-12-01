@@ -477,7 +477,7 @@ QWidget* MainWindow::buildPanel() {
 
 void MainWindow::buildMenus() {
     auto* file = menuBar()->addMenu("&File");
-    file->addAction("&Open a spectrum… (OPUS, CSV)", QKeySequence::Open, this, [this] {
+    file->addAction("&Open a spectrum… (OPUS, JCAMP-DX, CSV)", QKeySequence::Open, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, "Open a spectrum", m_session.folder(), "Spectra (*)");
         if (!f.isEmpty()) {
             run({{"cmd", "open"}, {"path", f}});

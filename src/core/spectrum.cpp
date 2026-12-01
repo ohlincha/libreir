@@ -1,4 +1,6 @@
 #include "core/spectrum.h"
+#include <cctype>
+#include <QMap>
 
 #include "core/ft.h"
 #include "core/opus.h"
@@ -145,7 +147,16 @@ bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error) {
     if (!fromBlock(opus::kAbsorbance, opus::kAbsorbance | 0x10, kAbs)) {
         const QVector<float>* ifg = f.data(opus::kSampleIfg);
         if (!ifg) ifg = f.data(opus::kBackgroundIfg);
-        if (!ifg) return fail(error, "no absorbance or interferogram in " + path);
+        if (!ifg) {   // OPUS's single channel (sample, else background) as it is
+            if (fromBlock(opus::kSampleSc, opus::kSampleSc | 0x10, kSingleChannel) ||
+                fromBlock(opus::kBackgroundSc, opus::kBackgroundSc | 0x10, kSingleChannel)) {
+                s.title = QFileInfo(path).fileName();
+                *out = s;
+                return true;
+            }
+            return fail(error, "no absorbance, single channel or interferogram in " + path +
+                                   " (other OPUS data blocks are not read yet)");
+        }
         FtParams p;
         const double lwn = f.param("LWN").toDouble();
         if (lwn > 0) p.laserWavenumber = lwn;
@@ -168,12 +179,174 @@ bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
+// ---- JCAMP-DX
+namespace {
+QString jLabel(QString l) {
+    l = l.toUpper();
+    l.remove(' ').remove('-').remove('/').remove('_');
+    return l;
+}
+// One line of X++(Y..Y) in ASDF: the abscissa, then ordinates (absolute, SQZ, DIF, with DUP repeats).
+// *endsInDif: the line's last value was a difference (then the next line starts with a check value).
+bool asdfLine(const QByteArray& line, QVector<double>* ys, bool* endsInDif) {
+    struct Tok { char kind; double v; };   // 'a' absolute, 'd' difference, 'u' repeat count
+    QVector<Tok> toks;
+    int i = 0;
+    const int n = line.size();
+    auto digits = [&](QByteArray& s) {
+        while (i < n && (std::isdigit(uchar(line[i])) || line[i] == '.')) s += line[i++];
+    };
+    while (i < n) {
+        const char c = line[i];
+        if (c == ' ' || c == ',' || c == '\t' || c == ';') { ++i; continue; }
+        QByteArray s;
+        if (std::isdigit(uchar(c)) || c == '.' || c == '+' || c == '-') {
+            s += c;
+            ++i;
+            digits(s);
+            if (i + 1 < n && (line[i] == 'E' || line[i] == 'e') && (line[i + 1] == '+' || line[i + 1] == '-')) {
+                s += line[i++];
+                s += line[i++];
+                digits(s);
+            }
+            toks.append({'a', s.toDouble()});
+        } else if (c == '@' || (c >= 'A' && c <= 'I') || (c >= 'a' && c <= 'i')) {
+            const int d = c == '@' ? 0 : c <= 'I' ? c - 'A' + 1 : -(c - 'a' + 1);
+            ++i;
+            digits(s);
+            const double rest = s.isEmpty() ? 0 : s.toDouble();
+            const double mag = s.isEmpty() ? std::abs(d) : std::abs(d) * std::pow(10.0, s.size()) + rest;
+            toks.append({'a', d < 0 ? -mag : mag});
+        } else if (c == '%' || (c >= 'J' && c <= 'R') || (c >= 'j' && c <= 'r')) {
+            const int d = c == '%' ? 0 : c <= 'R' ? c - 'J' + 1 : -(c - 'j' + 1);
+            ++i;
+            digits(s);
+            const double rest = s.isEmpty() ? 0 : s.toDouble();
+            const double mag = s.isEmpty() ? std::abs(d) : std::abs(d) * std::pow(10.0, s.size()) + rest;
+            toks.append({'d', d < 0 ? -mag : mag});
+        } else if ((c >= 'S' && c <= 'Z') || c == 's') {
+            const int d = c == 's' ? 9 : c - 'S' + 1;
+            ++i;
+            digits(s);
+            toks.append({'u', s.isEmpty() ? double(d) : d * std::pow(10.0, s.size()) + s.toDouble()});
+        } else if (c == '?') {   // a missing value
+            ++i;
+            toks.append({'a', NAN});
+        } else {
+            return false;
+        }
+    }
+    if (toks.isEmpty() || toks[0].kind != 'a') return false;   // the abscissa
+    char last = 'a';
+    double lastDif = 0;
+    for (int k = 1; k < toks.size(); ++k) {
+        const Tok& tk = toks[k];
+        if (tk.kind == 'a') { ys->append(tk.v); last = 'a'; }
+        else if (tk.kind == 'd') {
+            if (ys->isEmpty()) return false;
+            ys->append(ys->last() + tk.v);
+            lastDif = tk.v;
+            last = 'd';
+        } else {
+            if (ys->isEmpty()) return false;
+            for (int r = 1; r < int(tk.v); ++r) ys->append(last == 'd' ? ys->last() + lastDif : ys->last());
+        }
+    }
+    *endsInDif = last == 'd';
+    return true;
+}
+}  // namespace
+
+bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
+    const QList<QByteArray> lines = text.split('\n');
+    QMap<QString, QString> lab;
+    QVector<double> xs, ys;
+    QString mode;   // XYDATA, XYPOINTS
+    bool prevDif = false;
+    int blocksDone = 0;
+    for (QByteArray raw : lines) {
+        raw = raw.trimmed();
+        const int cmt = raw.indexOf("$$");
+        if (cmt >= 0) raw = raw.left(cmt).trimmed();
+        if (raw.isEmpty()) continue;
+        if (raw.startsWith("##")) {
+            const int eq = raw.indexOf('=');
+            const QString key = jLabel(QString::fromLatin1(raw.mid(2, eq < 0 ? -1 : eq - 2)));
+            const QString val = eq < 0 ? QString() : QString::fromLatin1(raw.mid(eq + 1)).trimmed();
+            mode.clear();
+            if (key == "END") {
+                if (!ys.isEmpty() || !xs.isEmpty()) { ++blocksDone; break; }   // the first block with data
+                continue;
+            }
+            const QString form = QString(val).remove(' ').toUpper();
+            if (key == "XYDATA" && form.startsWith("(X++(Y..Y))")) mode = "XYDATA";
+            else if ((key == "XYPOINTS" || key == "PEAKTABLE") && form.startsWith("(XY..XY)")) mode = "XYPOINTS";
+            else if (key == "XYDATA" || key == "XYPOINTS") return fail(error, "JCAMP-DX: data form " + val + " not supported");
+            if (!lab.contains(key)) lab[key] = val;
+            continue;
+        }
+        if (mode == "XYDATA") {
+            QVector<double> v;
+            bool dif = false;
+            if (!asdfLine(raw, &v, &dif)) return fail(error, "JCAMP-DX: can't read the line \"" + QString::fromLatin1(raw.left(40)) + "\"");
+            if (prevDif && !v.isEmpty()) v.removeFirst();   // the Y check value repeats the last ordinate
+            ys += v;
+            prevDif = dif;
+        } else if (mode == "XYPOINTS") {
+            const QList<QByteArray> parts = QByteArray(raw).replace(';', ' ').replace(',', ' ').simplified().split(' ');
+            for (int k = 0; k + 1 < parts.size(); k += 2) {
+                xs << parts[k].toDouble();
+                ys << (parts[k + 1] == "?" ? NAN : parts[k + 1].toDouble());
+            }
+        }
+    }
+    Q_UNUSED(blocksDone);
+    if (ys.isEmpty()) return fail(error, "JCAMP-DX: no spectrum data (XYDATA or XYPOINTS)");
+    const double xf = lab.value("XFACTOR", "1").toDouble(), yf = lab.value("YFACTOR", "1").toDouble();
+    Spectrum s;
+    if (xs.isEmpty()) {
+        const double fx = lab.value("FIRSTX").toDouble(), lx = lab.value("LASTX").toDouble();
+        const int np = lab.value("NPOINTS", QString::number(ys.size())).toInt();
+        if (np != ys.size() && np > 1) ys.resize(std::min<qsizetype>(ys.size(), np));
+        const int m = int(ys.size());
+        for (int k = 0; k < m; ++k) s.x << (m > 1 ? fx + (lx - fx) * k / (m - 1) : fx);
+    } else {
+        for (double x : xs) s.x << x * (xf ? xf : 1);
+    }
+    for (double y : ys) s.y << y * (yf ? yf : 1);
+    const QString xu = lab.value("XUNITS").toUpper();
+    if (xu.contains("MICRO")) for (double& x : s.x) x = 1e4 / x;
+    else if (xu.contains("NANO")) for (double& x : s.x) x = 1e7 / x;
+    const QString yu = lab.value("YUNITS").toUpper();
+    if (yu.contains("ABSORB")) s.ordinate = kAbs;
+    else if (yu.contains("TRANSM")) {
+        s.ordinate = kPercentT;
+        double mx = 0;
+        for (double y : s.y) if (std::isfinite(y)) mx = std::max(mx, y);
+        if (mx <= 2) for (double& y : s.y) y *= 100;   // a fraction, shown as %
+    } else s.ordinate = kSingleChannel;
+    s.title = lab.value("TITLE");
+    s.meta["source"] = "JCAMP-DX";
+    if (lab.contains("ORIGIN")) s.meta["origin"] = lab.value("ORIGIN");
+    *out = s;
+    return true;
+}
+
+bool readJcamp(const QString& path, Spectrum* out, QString* error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
+    if (!parseJcamp(f.readAll(), out, error)) return false;
+    if (out->title.isEmpty()) out->title = QFileInfo(path).completeBaseName();
+    return true;
+}
+
 bool readSpectrumFile(const QString& path, Spectrum* out, QString* error) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     const QByteArray head = f.read(4);
     f.close();
     if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readOpusSpectrum(path, out, error);
+    if (head.startsWith("##")) return readJcamp(path, out, error);
     return readCsv(path, out, error);
 }
 

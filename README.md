@@ -2,7 +2,7 @@
 
 Open software for Bruker FTIR spectrometers. It drives a **VERTEX 80v** over its Ethernet link, measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way OPUS does), shows
-absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS files.
+absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS, JCAMP-DX and CSV files.
 
 **Untested on real hardware.** The driver follows a recording of OPUS talking to the bench and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
