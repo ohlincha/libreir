@@ -37,6 +37,9 @@ public:
     Spectrum shownRaw() const;       // the same without baseline correction
     Spectrum shownBaseline() const;  // the baseline under shownRaw(), empty if none
     Baseline baseline() const;
+    // Compare: spectra side by side, each in the chosen ordinate (A or %T) with the baseline applied, offset if asked
+    QVector<Spectrum> compared() const;
+    bool compareOffset() const { return m_cmpOffset; }
     Spectrum background() const;
     Spectrum sampleChannel() const;
     void setSimTimeScale(double s) { m_simScale = s; }
@@ -63,6 +66,7 @@ private:
     QJsonObject cmdOpen(const QJsonObject& r);
     QJsonObject cmdSave(const QJsonObject& r);
     QJsonObject cmdBaseline(const QJsonObject& r);
+    QJsonObject cmdCompare(const QJsonObject& r);
     void startJob(const QString& job, std::function<bool(QString*)> work);
     void pollStatus();
     bool save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
@@ -91,6 +95,8 @@ private:
     QString m_shownKind;         // "sample", "background", "file"
     Spectrum m_file;
     Baseline m_baseline;
+    QVector<Spectrum> m_cmp;   // as opened or measured (raw)
+    bool m_cmpOffset = false;
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
     double m_simScale = 1;
     int m_pollMs = 2500;

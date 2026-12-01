@@ -62,6 +62,10 @@ private:
     class QAction *m_blNone = nullptr, *m_blRubber = nullptr, *m_blPoints = nullptr, *m_blShow = nullptr;
     bool m_showBaseline = false;   // the raw spectrum with its baseline (to place points) instead of the corrected one
     PlotWidget* m_plot = nullptr;
+    QWidget* m_cmpBar = nullptr;           // Compare tab: one chip per spectrum, add, offset, save
+    class QHBoxLayout* m_cmpChips = nullptr;
+    QPushButton* m_cmpOffset = nullptr;
+    void rebuildCompareChips();
     QProgressBar* m_progress = nullptr;
     // panel
     QLineEdit* m_sample = nullptr;

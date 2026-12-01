@@ -52,6 +52,25 @@ private slots:
         r = s.handle({{"cmd", "set"}, {"ordinate", "%T"}});
         QVERIFY(r["ok"].toBool());
         QCOMPARE(s.shown().ordinate, kPercentT);
+        // compare: the result twice, offset, saved; shown in the chosen ordinate
+        QVERIFY(s.handle({{"cmd", "compare"}, {"add", "result"}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "compare"}, {"add", f + "/polystyrene_001.jdx"}})["ok"].toBool());
+        QVERIFY(!s.handle({{"cmd", "compare"}, {"add", f + "/polystyrene_001_single_channel.csv"}})["ok"].toBool());
+        QCOMPARE(s.compared().size(), 2);
+        QCOMPARE(s.compared()[1].ordinate, kPercentT);   // the file is A, shown as %T
+        QVERIFY(std::abs(s.compared()[0].y[100] - s.compared()[1].y[100]) < 2);   // %T; two measurements (noise)
+        QVERIFY(s.handle({{"cmd", "compare"}, {"offset", true}, {"save", f + "/cmp.csv"}})["ok"].toBool());
+        QVERIFY(QFile::exists(f + "/cmp.csv"));
+        QVERIFY(s.handle({{"cmd", "compare"}, {"remove", 0}})["ok"].toBool());
+        QCOMPARE(s.compared().size(), 1);
+        // baseline: rubberband leaves the minimum at 0 (A)
+        s.handle({{"cmd", "set"}, {"ordinate", "A"}});
+        QVERIFY(s.handle({{"cmd", "baseline"}, {"method", "rubberband"}})["ok"].toBool());
+        double mn = 1e9;
+        for (double v : s.shown().y) mn = std::min(mn, v);
+        QVERIFY(std::abs(mn) < 1e-9);
+        s.handle({{"cmd", "baseline"}, {"method", "none"}});
+        s.handle({{"cmd", "set"}, {"ordinate", "%T"}});
         // changed settings need a new background
         r = s.handle({{"cmd", "set"}, {"resolution", 2}});
         QVERIFY(r["ok"].toBool());

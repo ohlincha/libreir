@@ -245,9 +245,11 @@ QWidget* MainWindow::buildCentre() {
     m_tabs->setDrawBase(false);
     m_tabs->addTab("Result");
     m_tabs->addTab("Single channels");
+    m_tabs->addTab("Compare");
+    m_tabs->setTabToolTip(2, "Several spectra on one plot: results and files");
     m_tabs->setTabToolTip(0, "The sample against the background: absorbance or transmittance");
     m_tabs->setTabToolTip(1, "The two single-channel spectra (background and sample) as the bench measured them");
-    connect(m_tabs, &QTabBar::currentChanged, this, &MainWindow::showSpectra);
+    connect(m_tabs, &QTabBar::currentChanged, this, [this] { refresh(); showSpectra(); });
     tr->addWidget(m_tabs);
     tr->addStretch(1);
     m_ordA = chip("A");
@@ -258,8 +260,8 @@ QWidget* MainWindow::buildCentre() {
     }
     m_ordA->setToolTip("Absorbance, -log10(sample / background)");
     m_ordT->setToolTip("Transmittance, 100 × sample / background");
-    connect(m_ordA, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "A"}}); m_tabs->setCurrentIndex(0); });
-    connect(m_ordT, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "%T"}}); m_tabs->setCurrentIndex(0); });
+    connect(m_ordA, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "A"}}); if (m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0); });
+    connect(m_ordT, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "%T"}}); if (m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0); });
     tr->addSpacing(10);
     m_baselineBtn = chip("Baseline: none");
     m_baselineBtn->setProperty("small", true);
@@ -283,11 +285,11 @@ QWidget* MainWindow::buildCentre() {
     QAction* clearPts = bm->addAction("Remove all points");
     connect(m_blNone, &QAction::triggered, this, [this] { m_showBaseline = false; run({{"cmd", "baseline"}, {"method", "none"}}); });
     connect(m_blRubber, &QAction::triggered, this, [this] { m_showBaseline = false; run({{"cmd", "baseline"}, {"method", "rubberband"}}); });
-    connect(m_blPoints, &QAction::triggered, this, [this] { m_showBaseline = true; run({{"cmd", "baseline"}, {"method", "points"}}); });
+    connect(m_blPoints, &QAction::triggered, this, [this] { m_showBaseline = true; m_tabs->setCurrentIndex(0); run({{"cmd", "baseline"}, {"method", "points"}}); });
     connect(m_blShow, &QAction::toggled, this, [this](bool on) { m_showBaseline = on; refresh(); showSpectra(); });
     connect(clearPts, &QAction::triggered, this, [this] { run({{"cmd", "baseline"}, {"clear", true}}); });
     connect(m_baselineBtn, &QPushButton::clicked, this, [this, bm] {
-        m_tabs->setCurrentIndex(0);
+        if (m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
         bm->exec(m_baselineBtn->mapToGlobal(QPoint(0, m_baselineBtn->height())));
     });
     tr->addWidget(m_baselineBtn);
@@ -299,6 +301,47 @@ QWidget* MainWindow::buildCentre() {
     connect(m_blDone, &QPushButton::clicked, this, [this] { m_showBaseline = false; refresh(); showSpectra(); });
     tr->addWidget(m_blDone);
     cv->addLayout(tr);
+    // Compare bar
+    m_cmpBar = new QWidget;
+    auto* cb = new QHBoxLayout(m_cmpBar);
+    cb->setContentsMargins(0, 0, 0, 0);
+    cb->setSpacing(6);
+    m_cmpChips = new QHBoxLayout;
+    m_cmpChips->setSpacing(6);
+    cb->addLayout(m_cmpChips);
+    auto* addRes = chip("+ Add the result");
+    auto* addFiles = chip("+ Open files…");
+    for (QPushButton* b : {addRes, addFiles}) {
+        b->setCheckable(false);
+        b->setProperty("small", true);
+        b->setProperty("add", true);
+        cb->addWidget(b);
+    }
+    addRes->setToolTip("Add the spectrum on the Result tab (the last measurement or opened file)");
+    addFiles->setToolTip("OPUS, JCAMP-DX or CSV files; several at once");
+    connect(addRes, &QPushButton::clicked, this, [this] { run({{"cmd", "compare"}, {"add", "result"}}); });
+    connect(addFiles, &QPushButton::clicked, this, [this] {
+        const QStringList fs = QFileDialog::getOpenFileNames(this, "Add spectra to compare", m_session.folder(), "Spectra (*)");
+        for (const QString& f : fs) run({{"cmd", "compare"}, {"add", f}});
+    });
+    cb->addStretch(1);
+    m_cmpOffset = chip("Offset");
+    m_cmpOffset->setProperty("small", true);
+    m_cmpOffset->setToolTip("Stack the spectra apart so they don't overlap");
+    connect(m_cmpOffset, &QPushButton::toggled, this, [this](bool on) {
+        if (on != m_session.compareOffset()) run({{"cmd", "compare"}, {"offset", on}});
+    });
+    cb->addWidget(m_cmpOffset);
+    auto* saveAll = chip("Save all as CSV");
+    saveAll->setCheckable(false);
+    saveAll->setProperty("small", true);
+    connect(saveAll, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getSaveFileName(this, "Save the comparison", m_session.folder() + "/comparison.csv", "CSV (*.csv)");
+        if (!f.isEmpty()) run({{"cmd", "compare"}, {"save", f}});
+    });
+    cb->addWidget(saveAll);
+    m_cmpBar->hide();
+    cv->addWidget(m_cmpBar);
     m_plot = new PlotWidget;
     m_plot->setPlaceholder("Not connected. Click the bench at the top left (or Instrument → Connect).");
     connect(m_plot, &PlotWidget::wavelengthClicked, this, [this](double x) {   // baseline points: add, or remove the one clicked
@@ -690,6 +733,10 @@ void MainWindow::refresh() {
     m_ordA->setChecked(st["ordinate"].toString() == "A");
     m_ordT->setChecked(st["ordinate"].toString() == "%T");
     {
+        QSignalBlocker ob(m_cmpOffset);
+        m_cmpOffset->setChecked(st["compare"].toObject()["offset"].toBool());
+    }
+    {
         const QJsonObject bl = st["baseline"].toObject();
         const QString method = bl["method"].toString("none");
         const int n = int(bl["points"].toArray().size());
@@ -705,7 +752,7 @@ void MainWindow::refresh() {
                                                       : QStringLiteral("Baseline: none"));
         m_baselineBtn->setProperty("active", method != "none");
         repolish(m_baselineBtn);
-        const bool picking = method == "points" && m_showBaseline;
+        const bool picking = method == "points" && m_showBaseline && m_tabs->currentIndex() == 0;
         m_plot->setPicking(picking);
         m_blDone->setVisible(m_showBaseline && method != "none");
         if (picking)
@@ -721,7 +768,8 @@ void MainWindow::refresh() {
     if (busy && pr["total"].toInt() > 0)
         m_readout->setText(QStringLiteral("scan %1 of %2").arg(pr["done"].toInt()).arg(pr["total"].toInt()));
     m_sampleNo->setText("");
-    m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
+    if (m_tabs->currentIndex() != 2)
+        m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
                                      : "Not connected. Click the bench at the top left (or Instrument → Connect).");
     const QString folder = st["folder"].toString(), rootDir = st["data_root"].toString();
     m_saving->setText(QStringLiteral("Saving to <span style='font-family:\"%1\"; color:%2'>%3/</span>")
@@ -729,8 +777,46 @@ void MainWindow::refresh() {
                                esc(folder.startsWith(rootDir) ? QFileInfo(rootDir).fileName() + folder.mid(rootDir.size()) : folder)));
 }
 
+void MainWindow::rebuildCompareChips() {
+    while (QLayoutItem* it = m_cmpChips->takeAt(0)) {
+        delete it->widget();
+        delete it;
+    }
+    const Theme& th = Theme::current();
+    const QJsonArray list = m_session.state()["compare"].toObject()["spectra"].toArray();
+    for (int i = 0; i < list.size(); ++i) {
+        auto* b = new QPushButton(QStringLiteral("●  %1   ✕").arg(list[i].toObject()["title"].toString()));
+        b->setProperty("chip", true);
+        b->setProperty("small", true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip("Remove from the comparison (the file is not touched)");
+        b->setStyleSheet(QStringLiteral("QPushButton { color: %1; }").arg(th.series(i).name()));
+        connect(b, &QPushButton::clicked, this, [this, i] { run({{"cmd", "compare"}, {"remove", i}}); });
+        m_cmpChips->addWidget(b);
+    }
+}
+
 void MainWindow::showSpectra() {
     const Theme& th = Theme::current();
+    m_cmpBar->setVisible(m_tabs->currentIndex() == 2);
+    if (m_tabs->currentIndex() == 2) {
+        rebuildCompareChips();
+        const QVector<Spectrum> c = m_session.compared();
+        m_plot->setShowLambdaMax(false);
+        m_plot->setAnchors({}, {});
+        m_plot->setMarkers({}, {});
+        QVector<QColor> cols;
+        for (int i = 1; i < c.size(); ++i) cols << th.series(i);
+        m_plot->setMainColour(th.series(0));
+        m_plot->setOverlay(c.size() > 1 ? c.mid(1) : QVector<Spectrum>{}, cols);
+        m_plot->setSpectra(c.isEmpty() ? Spectrum() : c.first(), {});
+        if (c.isEmpty()) m_plot->setPlaceholder("Nothing to compare yet. Add the result, or open files.");
+        m_title->setText(QStringLiteral("Compare · %1 spectr%2").arg(c.size()).arg(c.size() == 1 ? "um" : "a"));
+        m_readout->setText(c.isEmpty() ? QString() : c.first().ordinate + (m_session.compareOffset() ? " · offset" : ""));
+        return;
+    }
+    m_plot->setMainColour({});
+    m_plot->setOverlay({}, {});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
         const Spectrum bg = m_session.background(), sc = m_session.sampleChannel();
         m_plot->setShowLambdaMax(false);

@@ -103,6 +103,8 @@ QJsonObject Session::commandHelp() {
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: an OPUS (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
+        {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | save=PATH.csv: spectra side by side "
+                    "(the Compare tab)"},
         {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
                      "correction of what is shown (A and %T; the raw data are kept)"},
         {"operator", "name=: who is measuring (files go to <data>/<date>/<operator>)"},
@@ -122,6 +124,11 @@ QJsonObject Session::state() const {
                   {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
                   {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind},
                   {"baseline", m_baseline.toJson()}};
+    {
+        QJsonArray c;
+        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}});
+        o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}};
+    }
     QJsonObject st = m_status.toJson();
     if (m_statusTime > 0) st["age_s"] = std::round((nowEpoch() - m_statusTime) * 10) / 10;
     o["status"] = st;
@@ -169,6 +176,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "open") return cmdOpen(r);
     if (cmd == "save") return cmdSave(r);
     if (cmd == "baseline") return cmdBaseline(r);
+    if (cmd == "compare") return cmdCompare(r);
     if (cmd == "operator") {
         if (r.contains("name")) setOperator(r["name"].toString());
         return ok({{"operator", m_operator}, {"folder", folder()}});
@@ -497,6 +505,98 @@ QJsonObject Session::cmdBaseline(const QJsonObject& r) {
     emit stateChanged();
     emit spectrumChanged();
     return ok({{"baseline", b.toJson()}});
+}
+
+static Spectrum toOrdinate(Spectrum s, const QString& ord) {
+    if (s.ordinate == ord || (s.ordinate != kAbs && s.ordinate != kPercentT)) return s;
+    for (double& y : s.y) y = ord == kPercentT ? 100.0 * std::pow(10.0, -y) : (y > 0 ? -std::log10(y / 100.0) : NAN);
+    s.ordinate = ord;
+    return s;
+}
+
+QVector<Spectrum> Session::compared() const {
+    QVector<Spectrum> raw;
+    QString ord;
+    bool offset;
+    {
+        QMutexLocker l(&m_mutex);
+        raw = m_cmp;
+        ord = m_ordinate;
+        offset = m_cmpOffset;
+    }
+    const Baseline b = baseline();
+    QVector<Spectrum> out;
+    double lo = INFINITY, hi = -INFINITY;
+    for (const Spectrum& s : raw) {
+        Spectrum c = correctBaseline(toOrdinate(s, ord), b);
+        for (double y : c.y)
+            if (std::isfinite(y)) { lo = std::min(lo, y); hi = std::max(hi, y); }
+        out << c;
+    }
+    if (offset && out.size() > 1 && hi > lo) {   // stacked: the first at the bottom (A) or top (%T)
+        const double step = 0.6 * (hi - lo);
+        for (int i = 0; i < out.size(); ++i)
+            for (double& y : out[i].y) y += (ord == kPercentT ? -1 : 1) * step * i;
+    }
+    return out;
+}
+
+QJsonObject Session::cmdCompare(const QJsonObject& r) {
+    if (r.contains("add")) {
+        Spectrum s;
+        const QString what = r["add"].toString();
+        if (what == "result") {
+            s = shownRaw();
+            if (s.isEmpty()) return err("nothing measured or opened yet");
+        } else {
+            QString e;
+            if (!readSpectrumFile(what, &s, &e)) return err(e);
+        }
+        if (s.ordinate == kSingleChannel) return err(s.title + " is a single channel; compare takes absorbance or %T");
+        QMutexLocker l(&m_mutex);
+        m_cmp << s;
+    }
+    if (r.contains("remove")) {
+        const int i = r["remove"].toInt(-1);
+        QMutexLocker l(&m_mutex);
+        if (i < 0 || i >= m_cmp.size()) return err("compare remove: no spectrum " + QString::number(i));
+        m_cmp.removeAt(i);
+    }
+    if (r["clear"].toBool()) {
+        QMutexLocker l(&m_mutex);
+        m_cmp.clear();
+    }
+    if (r.contains("offset")) m_cmpOffset = r["offset"].toBool();
+    if (r.contains("save")) {   // one CSV: a wavenumber and a value column per spectrum
+        const QVector<Spectrum> c = compared();
+        if (c.isEmpty()) return err("nothing to save");
+        QByteArray b = "# LibreIR " LIBREIR_VERSION " comparison";
+        b += m_cmpOffset ? " (offset applied)\n" : "\n";
+        int rows = 0;
+        for (int k = 0; k < c.size(); ++k) {
+            QString t = c[k].title;
+            t.replace(',', ' ');
+            b += (k ? "," : "") + (t + " cm-1," + t + " " + c[k].ordinate).toUtf8();
+            rows = std::max(rows, c[k].size());
+        }
+        b += "\n";
+        for (int i = 0; i < rows; ++i) {
+            for (int k = 0; k < c.size(); ++k) {
+                if (k) b += ",";
+                if (i < c[k].size())
+                    b += QByteArray::number(c[k].x[i], 'f', 4) + "," +
+                         (std::isfinite(c[k].y[i]) ? QByteArray::number(c[k].y[i], 'g', 8) : QByteArray());
+                else b += ",";
+            }
+            b += "\n";
+        }
+        QFile f(r["save"].toString());
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(b) != b.size())
+            return err("can't write " + r["save"].toString());
+    }
+    emit stateChanged();
+    emit spectrumChanged();
+    return ok({{"compare", state()["compare"]}});
 }
 
 }  // namespace ir

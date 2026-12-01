@@ -23,6 +23,9 @@ take it out for the background, put it in for the sample (*Simulator: test film 
 where the spectrum should be zero; Done shows the result). The raw data are always kept; with a baseline chosen, each
 measurement is also saved corrected (`_baseline_corrected.csv`).
 
+**Compare** (third tab): add the result or open files (OPUS, JCAMP-DX, CSV; several at once); one chip per spectrum
+(✕ removes it); *Offset* stacks them apart; *Save all as CSV*. A / %T and the baseline apply to all.
+
 **Zoom:** drag a box; Ctrl+wheel or + / − for the cm⁻¹ axis; the wheel stretches the y axis (0 stays put); a touchpad
 pinch; double-click or 0 shows everything.
 
