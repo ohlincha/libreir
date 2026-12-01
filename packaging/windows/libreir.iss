@@ -5,7 +5,7 @@
 #endif
 
 [Setup]
-AppId={{AF7D83C0-5737-422C-AFCE-B7ED2539E0E7}
+AppId={{8C8697B8-1737-435A-B253-AE5C7D444342}
 AppName=LibreIR
 AppVersion={#AppVersion}
 AppPublisher=LibreIR contributors
@@ -35,5 +35,5 @@ Source: "..\..\dist\LibreIR\*"; DestDir: "{app}"; Flags: ignoreversion recursesu
 
 [Icons]
 Name: "{group}\LibreIR"; Filename: "{app}\LibreIR.exe"
-Name: "{group}\LibreIR (simulated Shimadzu UV-2101PC)"; Filename: "{app}\LibreIR.exe"; Parameters: "--demo uv2101pc"
+Name: "{group}\LibreIR (simulator, no instrument)"; Filename: "{app}\LibreIR.exe"; Parameters: "--demo"
 Name: "{autodesktop}\LibreIR"; Filename: "{app}\LibreIR.exe"; Tasks: desktopicon

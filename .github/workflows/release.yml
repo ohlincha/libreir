@@ -27,7 +27,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git cmake ninja-build g++ dpkg-dev file \
-            qt6-base-dev libgl1-mesa-dev && (apt-get install -y -qq qt6-serialport-dev || apt-get install -y -qq libqt6serialport6-dev)
+            qt6-base-dev libgl1-mesa-dev
       - uses: actions/checkout@v4
       - name: Version
         run: |
@@ -52,9 +52,9 @@ jobs:
                    /usr/share/icons/hicolor/256x256/apps/io.github.ohlincha.libreir.png /usr/share/doc/libreir/copyright; do
             test -e "$f" || { echo "missing: $f"; exit 1; }
           done
-          LibreIRCLI scan --instrument uv2101pc --port sim --time-scale 0.01 --start 800 --end 400 --step 0.5 --out s.csv | tee scan.txt
-          grep -q '"points":801' scan.txt
-          QT_QPA_PLATFORM=offscreen LIBREIR_SHOT=shot.png,6 LibreIR --demo uv2101pc
+          LibreIRCLI measure --host sim --time-scale 0.02 --name film --out s.csv --data-root data | tee scan.txt
+          grep -q "\"ok\":true" scan.txt && test $(wc -l < s.csv) -gt 1800
+          QT_QPA_PLATFORM=offscreen LIBREIR_SHOT=shot.png,8 LibreIR --demo --data-root data
           test -s shot.png
       - uses: actions/upload-artifact@v4
         with: { name: "deb-${{ matrix.tag }}", path: dist/*.deb, if-no-files-found: error }
@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2022_64, modules: qtserialport, cache: true }
+        with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2022_64, cache: true }
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Version
         shell: bash
@@ -90,11 +90,10 @@ jobs:
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           Remove-Item env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
-          dist\LibreIR\LibreIRCLI.exe scan --instrument uv2101pc --port sim --time-scale 0.01 --start 800 --end 400 --step 0.5 --out s.csv | Tee-Object scan.txt
-          if (-not (Select-String -Quiet '"points":801' scan.txt)) { throw "simulated scan failed" }
-          dist\LibreIR\LibreIRCLI.exe ports
-          $env:LIBREIR_SHOT = "shot.png,6"
-          $p = Start-Process dist\LibreIR\LibreIR.exe -ArgumentList "--demo uv2101pc" -Wait -PassThru -NoNewWindow
+          dist\LibreIR\LibreIRCLI.exe measure --host sim --time-scale 0.02 --name film --out s.csv --data-root data | Tee-Object scan.txt
+          if (-not (Select-String -Quiet '"ok":true' scan.txt)) { throw "simulated measurement failed" }
+          $env:LIBREIR_SHOT = "shot.png,8"
+          $p = Start-Process dist\LibreIR\LibreIR.exe -ArgumentList "--demo --data-root data" -Wait -PassThru -NoNewWindow
           if (-not (Test-Path shot.png)) { throw "GUI did not run ($($p.ExitCode))" }
       - name: Installer (Inno Setup)
         run: |
@@ -113,8 +112,8 @@ jobs:
                  "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=$app", "/LOG=setup.log"
           if ($p.ExitCode -ne 0) { Get-Content setup.log; throw "setup failed ($($p.ExitCode))" }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
-          & "$app\LibreIRCLI.exe" scan --instrument lambda750 --port sim --time-scale 0.01 --start 800 --end 700 --step 1 | Tee-Object scan2.txt
-          if (-not (Select-String -Quiet '"points":101' scan2.txt)) { throw "installed simulated scan failed" }
+          & "$app\LibreIRCLI.exe" measure --host sim --time-scale 0.02 --name film --data-root data2 | Tee-Object scan2.txt
+          if (-not (Select-String -Quiet '"ok":true' scan2.txt)) { throw "installed simulated measurement failed" }
       - uses: actions/upload-artifact@v4
         with: { name: windows-setup, path: "dist/LibreIR-*-Windows-x64-Setup.exe", if-no-files-found: error }
 
@@ -127,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "${{ env.QT_VERSION }}", modules: qtserialport, cache: true }
+        with: { version: "${{ env.QT_VERSION }}", cache: true }
       - run: brew install ninja
       - name: Version
         run: echo "LUV_VERSION=$(packaging/version.sh)" >> "$GITHUB_ENV"
@@ -147,9 +146,9 @@ jobs:
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           lipo -archs "$APP/Contents/MacOS/LibreIR"
-          env -u QT_PLUGIN_PATH "$APP/Contents/MacOS/LibreIRCLI" scan --instrument uv2101pc --port sim --time-scale 0.01 --start 800 --end 400 --step 0.5 | tee scan.txt
-          grep -q '"points":801' scan.txt
-          env -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen LIBREIR_SHOT=shot.png,6 "$APP/Contents/MacOS/LibreIR" --demo uv2101pc
+          env -u QT_PLUGIN_PATH "$APP/Contents/MacOS/LibreIRCLI" measure --host sim --time-scale 0.02 --name film --data-root data | tee scan.txt
+          grep -q '"ok":true' scan.txt
+          env -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen LIBREIR_SHOT=shot.png,8 "$APP/Contents/MacOS/LibreIR" --demo --data-root data
           test -s shot.png
       - name: dmg
         run: |
