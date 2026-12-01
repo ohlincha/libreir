@@ -58,7 +58,9 @@ private:
     // centre
     QLabel *m_title = nullptr, *m_readout = nullptr, *m_message = nullptr;
     QTabBar* m_tabs = nullptr;
-    QPushButton *m_ordA = nullptr, *m_ordT = nullptr;
+    QPushButton *m_ordA = nullptr, *m_ordT = nullptr, *m_baselineBtn = nullptr, *m_blDone = nullptr;
+    class QAction *m_blNone = nullptr, *m_blRubber = nullptr, *m_blPoints = nullptr, *m_blShow = nullptr;
+    bool m_showBaseline = false;   // the raw spectrum with its baseline (to place points) instead of the corrected one
     PlotWidget* m_plot = nullptr;
     QProgressBar* m_progress = nullptr;
     // panel

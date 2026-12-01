@@ -20,7 +20,8 @@ public:
     void setMainColour(const QColor& c);       // invalid: the theme's accent
     // Picked wavelengths, drawn as vertical lines in their colours.
     void setMarkers(const QVector<double>& nm, const QVector<QColor>& colours);
-    void setPicking(bool on);                  // a single click emits wavelengthClicked
+    void setPicking(bool on);
+    void setAnchors(const QVector<QPointF>& points, const QColor& colour);   // dots (baseline points)                  // a single click emits wavelengthClicked
     static QColor timeColour(double f);        // 0 = first (red) … 1 = last (blue), through magenta
 
     QSize sizeHint() const override { return {900, 400}; }
@@ -54,6 +55,8 @@ private:
     QVector<ir::Spectrum> m_overlay;
     QVector<QColor> m_overlayColours, m_markerColours;
     QVector<double> m_markers;
+    QVector<QPointF> m_anchors;
+    QColor m_anchorColour;
     QColor m_mainColour;
     bool m_picking = false;
     class QTimer* m_clickTimer = nullptr;

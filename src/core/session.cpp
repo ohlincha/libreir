@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 
 namespace ir {
@@ -64,11 +65,21 @@ void Session::setOperator(const QString& n) {
     emit stateChanged();
 }
 
-Spectrum Session::shown() const {
+Spectrum Session::shownRaw() const {
     QMutexLocker l(&m_mutex);
     if (m_shownKind == "file") return m_file;
     if (m_shownKind == "background") return m_background;
     return m_result;
+}
+Spectrum Session::shown() const { return correctBaseline(shownRaw(), baseline()); }
+Spectrum Session::shownBaseline() const {
+    Spectrum curve;
+    correctBaseline(shownRaw(), baseline(), &curve);
+    return curve;
+}
+Baseline Session::baseline() const {
+    QMutexLocker l(&m_mutex);
+    return m_baseline;
 }
 Spectrum Session::background() const {
     QMutexLocker l(&m_mutex);
@@ -92,6 +103,8 @@ QJsonObject Session::commandHelp() {
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: an OPUS (.0, .1 ...) or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
+        {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
+                     "correction of what is shown (A and %T; the raw data are kept)"},
         {"operator", "name=: who is measuring (files go to <data>/<date>/<operator>)"},
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
         {"sim", "sample=true|false: put the simulator's test film in or out"},
@@ -107,7 +120,8 @@ QJsonObject Session::state() const {
                   {"job", m_job}, {"last_job", m_lastJob}, {"last_ok", m_lastOk}, {"last_error", m_lastError},
                   {"progress", QJsonObject{{"done", m_done}, {"total", m_total}}}, {"settings", m_settings.toJson()},
                   {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
-                  {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind}};
+                  {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind},
+                  {"baseline", m_baseline.toJson()}};
     QJsonObject st = m_status.toJson();
     if (m_statusTime > 0) st["age_s"] = std::round((nowEpoch() - m_statusTime) * 10) / 10;
     o["status"] = st;
@@ -154,6 +168,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "spectrum") return ok({{"spectrum", shown().toJson(r["points"].toBool(true))}});
     if (cmd == "open") return cmdOpen(r);
     if (cmd == "save") return cmdSave(r);
+    if (cmd == "baseline") return cmdBaseline(r);
     if (cmd == "operator") {
         if (r.contains("name")) setOperator(r["name"].toString());
         return ok({{"operator", m_operator}, {"folder", folder()}});
@@ -335,10 +350,16 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& o
     const Spectrum& data = result.isEmpty() ? sc : result;
     if (!writeCsv(data, base + ".csv", error) || !writeJcamp(data, base + ".jdx", error)) return false;
     if (!result.isEmpty() && !writeCsv(sc, base + "_single_channel.csv", error)) return false;
+    const Baseline bl = baseline();
+    if (!result.isEmpty() && bl.isActive()) {   // the raw result stays in .csv/.jdx; the corrected one next to it
+        const Spectrum c = correctBaseline(result, bl);
+        if (!writeCsv(c, base + "_baseline_corrected.csv", error)) return false;
+    }
     QJsonObject side{{"name", name}, {"kind", kind}, {"time", data.time.toString(Qt::ISODate)}, {"operator", m_operator},
                      {"instrument", m_identity}, {"settings", m_settings.toJson()}, {"meta", sc.meta},
                      {"software", "LibreIR " LIBREIR_VERSION}};
     if (!result.isEmpty()) side["background"] = m_background.title;
+    if (!result.isEmpty() && bl.isActive()) side["baseline"] = bl.toJson();
     QFile j(base + ".json");
     if (j.open(QIODevice::WriteOnly)) j.write(QJsonDocument(side).toJson());
     // the day log
@@ -451,6 +472,31 @@ QJsonObject Session::cmdSave(const QJsonObject& r) {
     QString e;
     if (!saveSpectrumFile(s, r["path"].toString(), &e)) return err(e);
     return ok({{"path", r["path"].toString()}});
+}
+
+QJsonObject Session::cmdBaseline(const QJsonObject& r) {
+    Baseline b = baseline();
+    QString e;
+    if (!Baseline::fromJson(r, &b, &e)) return err(e);
+    if (r["clear"].toBool()) b.points.clear();
+    if (r.contains("add")) {
+        if (b.method == "none" || b.method == "rubberband") b.method = "points";
+        b.points << r["add"].toDouble();
+    }
+    if (r.contains("remove")) {   // the point nearest to this
+        int best = -1;
+        for (int i = 0; i < b.points.size(); ++i)
+            if (best < 0 || std::abs(b.points[i] - r["remove"].toDouble()) < std::abs(b.points[best] - r["remove"].toDouble())) best = i;
+        if (best >= 0) b.points.removeAt(best);
+    }
+    std::sort(b.points.begin(), b.points.end());
+    {
+        QMutexLocker l(&m_mutex);
+        m_baseline = b;
+    }
+    emit stateChanged();
+    emit spectrumChanged();
+    return ok({{"baseline", b.toJson()}});
 }
 
 }  // namespace ir

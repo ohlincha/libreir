@@ -4,6 +4,7 @@
 // handle() with the same JSON, so an agent sees exactly what the operator sees.
 //
 // Instrument work runs on a worker thread (one job at a time); the status is polled while idle, as OPUS does.
+#include "core/baseline.h"
 #include "core/spectrum.h"
 #include "core/trafficlog.h"
 #include "core/vertex.h"
@@ -32,7 +33,10 @@ public:
     bool isActive() const { return m_busy; }
     bool isConnected() const;
     TrafficLog* log() { return &m_log; }
-    Spectrum shown() const;          // what the plot shows (sample in the chosen ordinate, or a single channel)
+    Spectrum shown() const;          // what the plot shows: the sample (baseline-corrected if chosen), or a single channel
+    Spectrum shownRaw() const;       // the same without baseline correction
+    Spectrum shownBaseline() const;  // the baseline under shownRaw(), empty if none
+    Baseline baseline() const;
     Spectrum background() const;
     Spectrum sampleChannel() const;
     void setSimTimeScale(double s) { m_simScale = s; }
@@ -58,6 +62,7 @@ private:
     QJsonObject cmdSet(const QJsonObject& r);
     QJsonObject cmdOpen(const QJsonObject& r);
     QJsonObject cmdSave(const QJsonObject& r);
+    QJsonObject cmdBaseline(const QJsonObject& r);
     void startJob(const QString& job, std::function<bool(QString*)> work);
     void pollStatus();
     bool save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
@@ -85,6 +90,7 @@ private:
     QString m_ordinate = kAbs;   // A or %T for samples
     QString m_shownKind;         // "sample", "background", "file"
     Spectrum m_file;
+    Baseline m_baseline;
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
     double m_simScale = 1;
     int m_pollMs = 2500;

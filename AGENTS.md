@@ -28,7 +28,8 @@ LibreIRCLI convert run.0 run.jdx
 | `measure` | [`name`] | the sample against the background; a job; autosaved as `<name>_NNN` |
 | `stop` | | OPUS's Stop |
 | `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job |
-| `spectrum` | [`points`] | what is shown |
+| `baseline` | `method` (none, rubberband, points), [`points` (list or "3800,1800")], [`add`], [`remove`], [`clear`] | corrects what is shown (A, %T); raw data kept; with a baseline set, measurements also save `_baseline_corrected.csv` |
+| `spectrum` | [`points`] | what is shown (baseline-corrected if set) |
 | `open` / `save` | `path` | OPUS or CSV / CSV or JCAMP-DX |
 | `operator`, `sample` | `name` | |
 | `sim` | `sample` (true/false) | the simulator's test film in or out |
