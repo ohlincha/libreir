@@ -1,0 +1,44 @@
+#pragma once
+// An IR spectrum: wavenumber axis (cm-1, highest first as OPUS stores it) and one ordinate, plus metadata.
+#include <QDateTime>
+#include <QJsonObject>
+#include <QString>
+#include <QVector>
+
+namespace ir {
+
+inline const QString kSingleChannel = QStringLiteral("SC");   // the FT of one interferogram (sample or background)
+inline const QString kAbs = QStringLiteral("A");              // -log10(sample / background)
+inline const QString kPercentT = QStringLiteral("%T");        // 100 * sample / background
+
+struct Spectrum {
+    QVector<double> x;   // cm-1
+    QVector<double> y;
+    QString ordinate = kAbs;
+    QString title;
+    QDateTime time;
+    QJsonObject meta;
+
+    bool isEmpty() const { return x.isEmpty(); }
+    int size() const { return int(x.size()); }
+    QJsonObject toJson(bool withPoints = true) const;
+};
+
+// sample / background on the same axis: A = -log10(S/B) (OPUS block 0x100f), or %T = 100 S/B.
+bool ratio(const Spectrum& sample, const Spectrum& background, const QString& ordinate, Spectrum* out, QString* error);
+
+bool writeCsv(const Spectrum& s, const QString& path, QString* error);
+bool writeJcamp(const Spectrum& s, const QString& path, QString* error);
+QByteArray toCsv(const Spectrum& s);
+QByteArray toJcamp(const Spectrum& s);
+bool readCsv(const QString& path, Spectrum* out, QString* error);
+// An OPUS file: its absorbance if OPUS computed one, else the spectrum LibreIR computes from its interferogram.
+bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error);
+bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // CSV or OPUS (by content)
+bool saveSpectrumFile(const Spectrum& s, const QString& path, QString* error);   // .jdx/.dx: JCAMP-DX, else CSV
+
+// The band maximum within [lo, hi] cm-1 (for A: the strongest band), NaN if none.
+bool strongestBand(const Spectrum& s, double* x, double* y, double lo = 0, double hi = 1e9);
+double valueAt(const Spectrum& s, double wavenumber);   // linear interpolation, NaN outside
+
+}  // namespace ir

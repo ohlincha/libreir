@@ -1,0 +1,74 @@
+// LibreIR: the graphical program.
+//   LibreIR [--server NAME] [--settings FILE] [--data-root DIR] [--theme dark|light]
+//              [--demo lambda750|uv2101pc [--mode single|series|queue]] [FILE.SPC|FILE.csv]
+// Environment: LIBREIR_SHOT=file.png[,seconds] saves a picture of the window and quits (tests, documentation).
+#include "gui/mainwindow.h"
+#include "gui/theme.h"
+
+#include <QApplication>
+#include <QHelpEvent>
+#include <QTextDocument>
+#include <QToolTip>
+#include <QCommandLineParser>
+#include <QStyleFactory>
+#include <QTimer>
+
+// Every tooltip: wrapped to a readable width and shown for 30 s (Qt's default is one line, a few seconds).
+class ToolTips : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* o, QEvent* e) override {
+        if (e->type() != QEvent::ToolTip) return false;
+        auto* w = qobject_cast<QWidget*>(o);
+        if (!w || w->toolTip().isEmpty()) return false;
+        QString t = w->toolTip();
+        if (!Qt::mightBeRichText(t)) t = t.toHtmlEscaped().replace('\n', "<br>");
+        t = "<table width=380><tr><td>" + t + "</td></tr></table>";
+        QToolTip::showText(static_cast<QHelpEvent*>(e)->globalPos(), t, w, {}, 30000);
+        return true;
+    }
+};
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QApplication::setApplicationName("LibreIR");
+    QApplication::setOrganizationName("LibreIR");
+    QApplication::setApplicationVersion(LIBREIR_VERSION);
+    QCommandLineParser cl;
+    cl.setApplicationDescription("UV/Vis spectrophotometers: PerkinElmer Lambda 750/900, Shimadzu UV-2101PC");
+    cl.addHelpOption();
+    cl.addVersionOption();
+    QCommandLineOption server("server", "Local API name for agents (default libreir-<user>).", "name",
+                              ir::defaultServerName());
+    QCommandLineOption settings("settings", "Settings file (default: the program's settings.ini).", "file");
+    QCommandLineOption dataRoot("data-root", "Where measurements are saved (default: the setting, ~/LibreIR).", "dir");
+    QCommandLineOption theme("theme", "dark, light or system (default: as chosen in Settings → Appearance).", "name");
+    QCommandLineOption demo("demo", "Connect to a simulator, measure a blank and samples (lambda750 or uv2101pc).",
+                            "instrument");
+    QCommandLineOption mode("mode", "With --demo: single, series, spectra, spectra-split, queue or calibration.", "mode", "single");
+    for (const auto& o : {server, settings, dataRoot, theme, demo, mode}) cl.addOption(o);
+    cl.addPositionalArgument("file", "A spectrum to open (.SPC, .csv).");
+    cl.process(app);
+
+    QApplication::setStyle(QStyleFactory::create("Fusion"));
+    app.installEventFilter(new ToolTips(&app));
+    Theme::apply(&app, cl.isSet(theme) ? cl.value(theme) : QStringLiteral("dark"));
+    MainWindow w(cl.value(server), cl.value(settings), cl.value(dataRoot));
+    if (!cl.isSet(theme)) w.setTheme(w.workflow()->settings().value("gui/theme", "dark").toString(), false);
+    w.show();
+    if (!cl.positionalArguments().isEmpty())
+        w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
+    if (cl.isSet(demo))
+        QTimer::singleShot(100, &w, [&w, k = cl.value(demo), m = cl.value(mode)] { w.runDemo(k, m); });
+
+    const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
+    if (!shot.isEmpty()) {
+        const QStringList p = shot.split(',');
+        const int ms = int((p.size() > 1 ? p[1].toDouble() : 3) * 1000);
+        QTimer::singleShot(ms, &w, [&w, p] {
+            w.grab().save(p[0]);
+            QApplication::quit();
+        });
+    }
+    return app.exec();
+}
