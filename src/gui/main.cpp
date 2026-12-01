@@ -1,6 +1,5 @@
 // LibreIR: the graphical program.
-//   LibreIR [--server NAME] [--settings FILE] [--data-root DIR] [--theme dark|light]
-//              [--demo lambda750|uv2101pc [--mode single|series|queue]] [FILE.SPC|FILE.csv]
+//   LibreIR [--server NAME] [--settings FILE] [--data-root DIR] [--theme dark|light|system] [--demo] [FILE]
 // Environment: LIBREIR_SHOT=file.png[,seconds] saves a picture of the window and quits (tests, documentation).
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -35,7 +34,7 @@ int main(int argc, char** argv) {
     QApplication::setOrganizationName("LibreIR");
     QApplication::setApplicationVersion(LIBREIR_VERSION);
     QCommandLineParser cl;
-    cl.setApplicationDescription("UV/Vis spectrophotometers: PerkinElmer Lambda 750/900, Shimadzu UV-2101PC");
+    cl.setApplicationDescription("Bruker FTIR spectrometers (VERTEX 80v). C. André Ohlin, Umeå University");
     cl.addHelpOption();
     cl.addVersionOption();
     QCommandLineOption server("server", "Local API name for agents (default libreir-<user>).", "name",
@@ -43,23 +42,21 @@ int main(int argc, char** argv) {
     QCommandLineOption settings("settings", "Settings file (default: the program's settings.ini).", "file");
     QCommandLineOption dataRoot("data-root", "Where measurements are saved (default: the setting, ~/LibreIR).", "dir");
     QCommandLineOption theme("theme", "dark, light or system (default: as chosen in Settings → Appearance).", "name");
-    QCommandLineOption demo("demo", "Connect to a simulator, measure a blank and samples (lambda750 or uv2101pc).",
-                            "instrument");
-    QCommandLineOption mode("mode", "With --demo: single, series, spectra, spectra-split, queue or calibration.", "mode", "single");
-    for (const auto& o : {server, settings, dataRoot, theme, demo, mode}) cl.addOption(o);
-    cl.addPositionalArgument("file", "A spectrum to open (.SPC, .csv).");
+    QCommandLineOption demo("demo", "Connect to the simulator and measure a background and a sample.");
+    for (const auto& o : {server, settings, dataRoot, theme, demo}) cl.addOption(o);
+    cl.addPositionalArgument("file", "A spectrum to open (OPUS or CSV).");
     cl.process(app);
 
     QApplication::setStyle(QStyleFactory::create("Fusion"));
     app.installEventFilter(new ToolTips(&app));
     Theme::apply(&app, cl.isSet(theme) ? cl.value(theme) : QStringLiteral("dark"));
     MainWindow w(cl.value(server), cl.value(settings), cl.value(dataRoot));
-    if (!cl.isSet(theme)) w.setTheme(w.workflow()->settings().value("gui/theme", "dark").toString(), false);
+    if (!cl.isSet(theme)) w.setTheme(w.setting("gui/theme", "dark").toString(), false);
     w.show();
     if (!cl.positionalArguments().isEmpty())
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
     if (cl.isSet(demo))
-        QTimer::singleShot(100, &w, [&w, k = cl.value(demo), m = cl.value(mode)] { w.runDemo(k, m); });
+        QTimer::singleShot(100, &w, [&w] { w.runDemo(); });
 
     const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
     if (!shot.isEmpty()) {
