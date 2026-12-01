@@ -9,3 +9,8 @@ Terminal=false
 Categories=Science;Chemistry;Physics;
 Keywords=FTIR;infrared;IR;spectrometer;absorbance;OPUS;Bruker;Vertex;
 StartupWMClass=LibreIR
+Actions=simulator;
+
+[Desktop Action simulator]
+Name=LibreIR (simulator, no instrument)
+Exec=LibreIR --demo

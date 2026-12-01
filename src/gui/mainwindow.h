@@ -8,6 +8,7 @@
 #include <QMainWindow>
 #include <QSettings>
 
+class QCheckBox;
 class QComboBox;
 class QDockWidget;
 class QDoubleSpinBox;
@@ -63,6 +64,7 @@ private:
     // panel
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
+    QCheckBox* m_simFilm = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr;
     QSpinBox* m_scans = nullptr;

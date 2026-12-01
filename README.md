@@ -10,7 +10,11 @@ built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded fi
 ## Using it
 
 1. Connect this computer to the bench's network (OPUS used 10.10.0.1 for the bench). Close OPUS.
-2. Click the bench at the top left and connect (or tick *Simulator* to try it without an instrument).
+2. Click the bench at the top left and connect.
+
+**Without an instrument:** *Instrument → Use the simulator*, or start *LibreIR (simulator, no instrument)*
+(`LibreIR --demo`). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
+take it out for the background, put it in for the sample (*Simulator: test film in the beam*).
 3. Measure a background with the empty beam, then put the sample in and press **Measure**.
 4. Everything is saved in `~/LibreIR/<date>/<operator>/`: the bench's own file (`.opus`, opens in OPUS), the spectrum
    as CSV and JCAMP-DX, the single channel, and a sidecar with all settings; a `log.csv` lists the day.
