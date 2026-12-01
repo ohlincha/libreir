@@ -29,8 +29,8 @@ static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTE
 R"(UNTESTED ON REAL HARDWARE. Output: one JSON object per line.
 
   help                          this text and the session commands
-  open FILE [--csv]             an OPUS (.0, .1, ...) or CSV file as a spectrum
-  convert IN OUT                OPUS/CSV -> .csv or .jdx
+  open FILE [--csv]             an OPUS (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
+  convert IN OUT                OPUS/JCAMP-DX/CSV -> .csv or .jdx
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
 Session commands (state, connect, set, background, measure, stop, vacuum, spectrum, save, ...):

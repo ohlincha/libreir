@@ -101,7 +101,7 @@ QJsonObject Session::commandHelp() {
         {"stop", "stop the measurement (OPUS's Stop)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
-        {"open", "path=FILE: an OPUS (.0, .1 ...) or CSV file"},
+        {"open", "path=FILE: an OPUS (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
         {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
                      "correction of what is shown (A and %T; the raw data are kept)"},

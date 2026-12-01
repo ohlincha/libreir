@@ -34,7 +34,10 @@ QByteArray toJcamp(const Spectrum& s);
 bool readCsv(const QString& path, Spectrum* out, QString* error);
 // An OPUS file: its absorbance if OPUS computed one, else the spectrum LibreIR computes from its interferogram.
 bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error);
-bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // CSV or OPUS (by content)
+// JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as OPUS exports.
+bool readJcamp(const QString& path, Spectrum* out, QString* error);
+bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error);
+bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // OPUS, JCAMP-DX or CSV (by content)
 bool saveSpectrumFile(const Spectrum& s, const QString& path, QString* error);   // .jdx/.dx: JCAMP-DX, else CSV
 
 // The band maximum within [lo, hi] cm-1 (for A: the strongest band), NaN if none.
