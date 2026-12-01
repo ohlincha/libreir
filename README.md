@@ -19,6 +19,13 @@ take it out for the background, put it in for the sample (*Simulator: test film 
 4. Everything is saved in `~/LibreIR/<date>/<operator>/`: the bench's own file (`.opus`, opens in OPUS), the spectrum
    as CSV and JCAMP-DX, the single channel, and a sidecar with all settings; a `log.csv` lists the day.
 
+**Baseline** (next to A / %T): *Rubberband* (automatic, stretched under the spectrum) or *Your own points* (click
+where the spectrum should be zero; Done shows the result). The raw data are always kept; with a baseline chosen, each
+measurement is also saved corrected (`_baseline_corrected.csv`).
+
+**Zoom:** drag a box; Ctrl+wheel or + / − for the cm⁻¹ axis; the wheel stretches the y axis (0 stays put); a touchpad
+pinch; double-click or 0 shows everything.
+
 Settings: resolution 4 or 2 cm⁻¹, scans 1–1000, aperture 8 or 4 mm (the values OPUS was seen to use), and the range
 shown. Vacuum: vent or evacuate the sample room or the bench (click the vacuum status in the top bar).
 

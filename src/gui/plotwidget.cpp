@@ -49,6 +49,12 @@ void PlotWidget::setMarkers(const QVector<double>& nm, const QVector<QColor>& co
     update();
 }
 
+void PlotWidget::setAnchors(const QVector<QPointF>& points, const QColor& colour) {
+    m_anchors = points;
+    m_anchorColour = colour;
+    update();
+}
+
 void PlotWidget::setPicking(bool on) {
     m_picking = on;
     setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
@@ -236,6 +242,13 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         curve(m_overlay[i], i < m_overlayColours.size() ? m_overlayColours[i] : th.faint, 1.4);
     curve(m_main, m_mainColour.isValid() ? m_mainColour : th.accent, m_overlay.isEmpty() ? 2.5 : 2.2);
     p.restore();
+    for (const QPointF& a : m_anchors) {   // baseline points
+        if (a.x() < m_x0 || a.x() > m_x1 || !std::isfinite(a.y())) continue;
+        p.setPen(QPen(m_anchorColour, 2));
+        p.setBrush(th.bg);
+        p.drawEllipse(QPointF(X(a.x()), Y(a.y())), 5, 5);
+        p.setBrush(Qt::NoBrush);
+    }
     for (int i = 0; i < m_markers.size(); ++i) {   // picked wavelengths
         if (m_markers[i] < m_x0 || m_markers[i] > m_x1) continue;
         const QColor c = i < m_markerColours.size() ? m_markerColours[i] : th.blue;
@@ -257,12 +270,14 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         const QString t = QStringLiteral("strongest %1 cm⁻¹ · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
         QRectF tag(X(lm) + 6, r.top() - 26, QFontMetrics(big).horizontalAdvance(t) + 16, 22);
         if (tag.right() > width() - 4) tag.moveRight(X(lm) - 6);
-        p.setPen(Qt::NoPen);
-        p.setBrush(th.panel2);
-        p.drawRoundedRect(tag, 6, 6);
-        p.setPen(th.accent);
-        p.setFont(big);
-        p.drawText(tag, Qt::AlignCenter, t);
+        if (!plotRect().contains(m_mouse)) {   // the hover readout uses this strip
+            p.setPen(Qt::NoPen);
+            p.setBrush(th.panel2);
+            p.drawRoundedRect(tag, 6, 6);
+            p.setPen(th.accent);
+            p.setFont(big);
+            p.drawText(tag, Qt::AlignCenter, t);
+        }
         p.setFont(mono);
     }
 

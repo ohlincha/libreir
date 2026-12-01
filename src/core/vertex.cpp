@@ -424,7 +424,7 @@ static double simAbsorbance(double w) {
     static const B bands[] = {{3082, .12, 7}, {3060, .25, 7}, {3026, .38, 7}, {2923, .48, 12}, {2850, .2, 10},
                               {1601, .22, 4}, {1583, .08, 4}, {1493, .55, 5}, {1452, .5, 6}, {1069, .1, 5},
                               {1028, .18, 4}, {906, .08, 5}, {757, .65, 6}, {698, .95, 7}, {540, .3, 8}};
-    double a = 0.02;
+    double a = 0.02 + 0.08 * std::pow(w / 4000, 2);   // scattering: a baseline rising to high wavenumber, as films have
     for (const B& b : bands) a += b.a / (1 + std::pow((w - b.c) / b.hw, 2));
     return a;
 }

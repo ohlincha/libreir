@@ -260,9 +260,56 @@ QWidget* MainWindow::buildCentre() {
     m_ordT->setToolTip("Transmittance, 100 × sample / background");
     connect(m_ordA, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "A"}}); m_tabs->setCurrentIndex(0); });
     connect(m_ordT, &QPushButton::clicked, this, [this] { run({{"cmd", "set"}, {"ordinate", "%T"}}); m_tabs->setCurrentIndex(0); });
+    tr->addSpacing(10);
+    m_baselineBtn = chip("Baseline: none");
+    m_baselineBtn->setProperty("small", true);
+    m_baselineBtn->setCheckable(false);
+    m_baselineBtn->setToolTip("Baseline correction of the result. The raw data are kept; with a baseline chosen, each "
+                              "measurement is also saved corrected (_baseline_corrected.csv).");
+    auto* bm = new QMenu(m_baselineBtn);
+    auto* group = new QActionGroup(bm);
+    m_blNone = bm->addAction("None");
+    m_blRubber = bm->addAction("Rubberband (automatic)");
+    m_blPoints = bm->addAction("Your own points (click on the plot)");
+    for (QAction* a : {m_blNone, m_blRubber, m_blPoints}) {
+        a->setCheckable(true);
+        group->addAction(a);
+    }
+    m_blRubber->setToolTip("Stretched under the spectrum like a rubber band. Works for most solid and film spectra.");
+    bm->setToolTipsVisible(true);
+    bm->addSeparator();
+    m_blShow = bm->addAction("Show the raw spectrum and the baseline");
+    m_blShow->setCheckable(true);
+    QAction* clearPts = bm->addAction("Remove all points");
+    connect(m_blNone, &QAction::triggered, this, [this] { m_showBaseline = false; run({{"cmd", "baseline"}, {"method", "none"}}); });
+    connect(m_blRubber, &QAction::triggered, this, [this] { m_showBaseline = false; run({{"cmd", "baseline"}, {"method", "rubberband"}}); });
+    connect(m_blPoints, &QAction::triggered, this, [this] { m_showBaseline = true; run({{"cmd", "baseline"}, {"method", "points"}}); });
+    connect(m_blShow, &QAction::toggled, this, [this](bool on) { m_showBaseline = on; refresh(); showSpectra(); });
+    connect(clearPts, &QAction::triggered, this, [this] { run({{"cmd", "baseline"}, {"clear", true}}); });
+    connect(m_baselineBtn, &QPushButton::clicked, this, [this, bm] {
+        m_tabs->setCurrentIndex(0);
+        bm->exec(m_baselineBtn->mapToGlobal(QPoint(0, m_baselineBtn->height())));
+    });
+    tr->addWidget(m_baselineBtn);
+    m_blDone = chip("Done");
+    m_blDone->setProperty("small", true);
+    m_blDone->setCheckable(false);
+    m_blDone->setToolTip("Show the corrected spectrum (Baseline → Show the raw spectrum and the baseline brings the points back)");
+    m_blDone->hide();
+    connect(m_blDone, &QPushButton::clicked, this, [this] { m_showBaseline = false; refresh(); showSpectra(); });
+    tr->addWidget(m_blDone);
     cv->addLayout(tr);
     m_plot = new PlotWidget;
     m_plot->setPlaceholder("Not connected. Click the bench at the top left (or Instrument → Connect).");
+    connect(m_plot, &PlotWidget::wavelengthClicked, this, [this](double x) {   // baseline points: add, or remove the one clicked
+        const Baseline b = m_session.baseline();
+        const Spectrum s = m_session.shownRaw();
+        double span = 0;
+        for (double v : s.x) span = std::max(span, std::abs(v - s.x.value(0)));
+        for (double p : b.points)
+            if (std::abs(p - x) < 0.012 * span) return void(run({{"cmd", "baseline"}, {"remove", p}}));
+        run({{"cmd", "baseline"}, {"add", x}});
+    });
     cv->addWidget(m_plot, 1);
     v->addWidget(c, 1);
     return w;
@@ -642,6 +689,30 @@ void MainWindow::refresh() {
     m_estimate->setText(QStringLiteral("Measurement time about %1").arg(human(secs)));
     m_ordA->setChecked(st["ordinate"].toString() == "A");
     m_ordT->setChecked(st["ordinate"].toString() == "%T");
+    {
+        const QJsonObject bl = st["baseline"].toObject();
+        const QString method = bl["method"].toString("none");
+        const int n = int(bl["points"].toArray().size());
+        m_blNone->setChecked(method == "none");
+        m_blRubber->setChecked(method == "rubberband");
+        m_blPoints->setChecked(method == "points");
+        if (method == "none") m_showBaseline = false;
+        QSignalBlocker sb(m_blShow);
+        m_blShow->setChecked(m_showBaseline);
+        m_blShow->setEnabled(method != "none");
+        m_baselineBtn->setText(method == "rubberband" ? QStringLiteral("Baseline: rubberband")
+                               : method == "points"   ? QStringLiteral("Baseline: %1 point%2").arg(n).arg(n == 1 ? "" : "s")
+                                                      : QStringLiteral("Baseline: none"));
+        m_baselineBtn->setProperty("active", method != "none");
+        repolish(m_baselineBtn);
+        const bool picking = method == "points" && m_showBaseline;
+        m_plot->setPicking(picking);
+        m_blDone->setVisible(m_showBaseline && method != "none");
+        if (picking)
+            message(n == 0 ? "Click on the plot where the spectrum should be zero, at least two places either side of the bands."
+                           : "Click to add a point, click a point to remove it. Done shows the result.");
+        else if (m_message->text().startsWith("Click ")) message({});   // only the hint above
+    }
     // progress
     const QJsonObject pr = st["progress"].toObject();
     m_progress->setVisible(busy && pr["total"].toInt() > 0);
@@ -671,9 +742,22 @@ void MainWindow::showSpectra() {
                                                           .arg(th.accent.name(), th.faint.name()));
         return;
     }
-    const Spectrum s = m_session.shown();
+    const Baseline bl = m_session.baseline();
+    const bool raw = m_showBaseline && bl.method != "none";
+    const Spectrum s = raw ? m_session.shownRaw() : m_session.shown();
     m_plot->setShowLambdaMax(true);
     m_plot->setSpectra(s, {});
+    if (raw) {
+        const Spectrum curve = m_session.shownBaseline();
+        m_plot->setOverlay(curve.isEmpty() ? QVector<Spectrum>{} : QVector<Spectrum>{curve}, {th.blue});
+        QVector<QPointF> dots;
+        if (bl.method == "points")
+            for (double p : bl.points) dots << QPointF(p, valueAt(curve, p));
+        m_plot->setAnchors(dots, th.blue);
+    } else {
+        m_plot->setOverlay({}, {});
+        m_plot->setAnchors({}, {});
+    }
     if (s.isEmpty()) {
         m_title->setText("No measurement yet");
         m_readout->clear();
@@ -682,7 +766,9 @@ void MainWindow::showSpectra() {
     m_title->setText(s.title);
     m_readout->setText(s.ordinate == kSingleChannel ? QStringLiteral("single channel") :
                        QStringLiteral("%1 · %2 scans · %3 cm⁻¹").arg(s.ordinate).arg(s.meta["scans"].toInt())
-                           .arg(s.meta["resolution"].toDouble()));
+                           .arg(s.meta["resolution"].toDouble()) +
+                           (raw ? QStringLiteral(" · raw, baseline in blue")
+                                : s.meta.contains("baseline") ? QStringLiteral(" · baseline corrected") : QString()));
 }
 
 void MainWindow::runDemo() {
