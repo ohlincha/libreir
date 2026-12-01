@@ -1,7 +1,7 @@
 # LibreIR
 
 One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
-("Sally", Bruker interface card) later. C++17/Qt6 (0.1.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+("Sally", Bruker interface card) later. C++17/Qt6 (0.2.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
 with its allowlist and simulator, Session, local API), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
