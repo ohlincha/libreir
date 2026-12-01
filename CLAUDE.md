@@ -1,26 +1,15 @@
-# LibreUVVis
+# LibreIR
 
-One open program for the lab's two UV/Vis spectrophotometers: PerkinElmer Lambda 750 (firmware says Lambda 900;
-Windows 7 PC, RS-232 DB-25 → DB-9) and Shimadzu UV-2101PC (Windows 2000 PC, RS-232 9600 7O1; earlier thought to be
-a UV-2100). C++17/Qt6 app (0.6.0): `src/core` (drivers, simulators, traffic log, Session, local API; `workflow` = measure/blank/
-series/queue/operators/presets as the Session's extension, `datastore` = autosave, day log, export), `src/cli`
-(LibreUVVisCLI, JSON), `src/gui` (dark QSS theme in `resources/theme.qss` with {{tokens}}, bundled OFL fonts;
-design: drive-by users, one big Measure button). Protocols in `protocols/<instrument>.md`; agent usage in `AGENTS.md`.
+One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
+("Sally", Bruker interface card) later. C++17/Qt6 (0.1.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+with its allowlist and simulator, Session, local API), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
+LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
-- Design rule from the user: one program per kind of instrument (UV/Vis here; the two Bruker IR benches get one
-  program too, LibreIR, see `../ftir/`). Shared UI and data model, one driver per instrument.
-- Build/test: `source ~/opt/libreraman-env.sh`, `cmake -S . -B ~/opt/build-libreuvvis -G Ninja`,
-  `cmake --build ~/opt/build-libreuvvis`, `ctest --test-dir ~/opt/build-libreuvvis`. CI builds .exe/.dmg/.deb on
-  `vX.Y.Z` tags (version in CMakeLists.txt).
-- Shared lab facts: `../knowledge/lab/perkinelmer-lambda-750.md`, `../knowledge/lab/shimadzu-uv-2100.md`. Capture
-  tools: `../libretap/` (and the capture laptop's `~/tmp/sniffer`).
-- `notes/` is gitignored: the original Lambda session write-up (local paths, serial number). Raw recordings stay
-  private (niobium `~/LibreTap-from-laptop/`); never publish them or vendor files. Tests use synthetic fixtures only
-  (`tools/make_fixtures.py`); check parsers against the real recordings locally with
-  `LibreUVVisCLI check-recording <session> --instrument … [--compare FILE.SPC]`.
-- Screenshots: `QT_QPA_PLATFORM=offscreen LIBREUVVIS_SHOT=x.png,12 LibreUVVis --demo uv2101pc --mode single|series|queue
-  --settings S --data-root D` (always pass --settings/--data-root so the user's own are untouched).
-- Don't hard-code real people's names (operators come from settings or `operators.txt`).
-- Protocol files mark what is seen and what is inferred; keep that. Never write code that sends a command the
-  vendor software has not been seen to send (the allowlists `lambda::checkLine`, `shimadzu::checkPayload` enforce
-  it), never a lamp command, and none without the operator's OK. Untested on real hardware: say so.
+- Build/test: `source ~/opt/libreraman-env.sh`, `cmake -S . -B ~/opt/build-libreir -G Ninja`,
+  `cmake --build ~/opt/build-libreir`, `ctest --test-dir ~/opt/build-libreir`. `test_ft` checks the FT against the
+  private OPUS files when they are on this machine (`LIBREIR_OPUS_FILES`), and skips otherwise.
+- Never send a request OPUS was not seen to send (`vertex::checkRequest`); never BRK=1 (Abort crashed OPUS); nothing
+  without the operator's action. Untested on the real bench: say so.
+- Raw captures and OPUS files stay private (niobium `~/LibreTap-from-laptop/`); never publish them or Bruker's documents.
+- Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12 LibreIR --demo --settings S --data-root D` under xvfb.
+- Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
