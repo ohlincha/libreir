@@ -75,6 +75,16 @@ OPUS's single channel to 5.6e-5 RMS of its maximum, 4e-4 at worst):
 - Absorbance = −log10(sample / background), exactly as OPUS's block 0x100f.
 - The bench's own FT block in w-files (BX, PW, LFQ 50, HFQ 262) is its preview set-up, not OPUS's processing.
 
+## Components (`opt_comp.htm`, seen)
+
+The bench's beam-path definition lists 60 entries (name, type, address). Some addresses appear twice with different
+types (e.g. 0x4020 as MCT and as DTGS), so the list holds alternatives, not only what is fitted. Settings OPUS sends
+are these addresses: DTC=0x4020 = "Detector 1" (DTGS, used), 0x4040 "Detector 2" (DTGS or MCT), 0x4240 external
+detector, 0x4300 bolometer; sources Globar and tungsten lamp (0x5020/0x5000, swapped between entries), external
+sources (SRC_200, SRC_201); SRC=103 in requests is a separate code (MIR). Also an aperture wheel, a filter wheel (OPF),
+channel mirrors (CHN_3, CHN_4), ports IN 1-2 and OUT 1-5. Other pages: `rep.htm` (report), `DCntrl01.htm` (option
+window), `datafile.htm` (result files); OPUS was not seen to request them.
+
 ## Not known yet
 
 - Codes for other sources, beamsplitters and detectors; what DDM, AMD, UWN, CMA, COR mean.
