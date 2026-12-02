@@ -41,10 +41,13 @@ An HTML table; each value cell has an ID:
 `&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=10&RDX=0&FSS=0&TSR=256&GNS=1&REP=1&DDM=0&DLR=0`
 
 - The bench answers `Call stat.htm`; OPUS polls `stat.htm` until idle with a new DAFI, then gets that file.
-- Background and sample requests are byte-identical: the bench does not know which is which. Seen.
+- Background and sample requests differ only in `DDM` (capture of 2026-12-01, 12 measurements): OPUS sends
+  `DDM=0` for a background and gets only the result `w<N>.0`; `DDM=1` for a sample and then fetches progress
+  files `d<N>.0` during the run (one per ~2 scans: 4 for NSS 10, 9 for NSS 20), then `w<N>.0`. Seen. Before a
+  sample OPUS also stops its live preview with `WRK=8&BRK=2` (not BRK=1).
 - Values seen: RES 4 and 2 (cm-1), NSS 10 and 20 (1 for the preview), APT 0x1F40 (8 mm) and 0x0FA0 (4 mm). SRC 103
-  = MIR source, BMS 1 = KBr, DTC 0x4020 = RT-DLaTGS, VEL 10.0 (kHz): one optical set-up only. DDM 0 and 1 both seen
-  (meaning unknown; LibreIR sends 0).
+  = MIR source, BMS 1 = KBr, DTC 0x4020 = RT-DLaTGS, VEL 10.0 (kHz): one optical set-up only. DDM: see above
+  (LibreIR sends 0 for both and fetches only the result; this worked on Harry, 2026-12-02).
 - Preview (live): `WRK=3` with NSS=1, repeated; results `a<N>.0`. Seen; LibreIR does not use it yet.
 - Durations: 8.41 s for 10 scans at 4 cm-1 (DUR in the files); 2 cm-1 about twice as long.
 
@@ -87,5 +90,5 @@ window), `datafile.htm` (result files); OPUS was not seen to request them.
 
 ## Not known yet
 
-- Codes for other sources, beamsplitters and detectors; what DDM, AMD, UWN, CMA, COR mean.
+- Codes for other sources, beamsplitters and detectors; what AMD, UWN, CMA, COR mean (DDM: progress files, above).
 - The bench's reaction to requests OPUS never sent (LibreIR sends none: `vertex::checkRequest`).
