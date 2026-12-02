@@ -46,6 +46,7 @@ public:
     void setPollInterval(int ms) { m_pollMs = ms; }
     bool waitIdle(int timeoutMs);
     QString dataRoot() const { return m_root; }
+    void setDataRoot(const QString& dir) { if (!dir.isEmpty()) m_root = dir; }
     QString folder() const;          // <root>/<yyyy-mm-dd>/<operator>
     QString operatorName() const { return m_operator; }
     void setOperator(const QString& n);

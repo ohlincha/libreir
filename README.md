@@ -9,6 +9,12 @@ is untested on real hardware, including everything new in 0.3.0. The driver foll
 bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
+## New in 0.3.3
+
+- Fixes from a review on the simulator: Enter in the Abort question keeps measuring; the Operator box no longer saves
+  every keystroke as a new operator; Compare wraps its list instead of widening the window past the screen;
+  Settings ▸ Data folder takes effect; the sample name follows changes made by agents; clearer messages.
+
 ## New in 0.3.1
 
 - Plainer wording throughout the window (no development notes in the interface; test status is here and in

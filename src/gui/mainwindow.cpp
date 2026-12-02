@@ -74,6 +74,15 @@ static void repolish(QWidget* w) {
     w->style()->polish(w);
 }
 static QString esc(const QString& s) { return s.toHtmlEscaped(); }
+// a job as the window says it: "measure" -> "measuring" (the pill) or "Measurement" (messages)
+static QString jobWords(const QString& job, bool noun) {
+    if (job == "measure") return noun ? "Measurement" : "measuring";
+    if (job == "background") return noun ? "Background" : "background";
+    if (job == "check_signal") return noun ? "Check signal" : "checking signal";
+    if (job == "vacuum") return noun ? "Vacuum" : "vacuum";
+    if (job == "connect") return noun ? "Connection" : "connecting";
+    return job;
+}
 static QString human(double s) {
     if (s < 90) return QStringLiteral("%1 s").arg(int(std::round(s)));
     return QStringLiteral("%1 min %2 s").arg(int(s) / 60).arg(int(s) % 60);
@@ -89,6 +98,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     icon.addFile(":/icon-small.png", QSize(64, 64));
     setWindowIcon(icon);
     m_session.setOperator(m_settings->value("gui/operator", "Guest").toString());
+    if (dataRoot.isEmpty()) m_session.setDataRoot(m_settings->value("gui/data_root").toString());   // Settings > Data folder
     QString e;
     m_serverInfo = m_api.listen(serverName, &e) ? "Agent API: " + serverName : "Agent API off: " + e;
 
@@ -113,8 +123,10 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
         if (!ok && job == "connect")
             QMessageBox::warning(this, "Connection failed", err.left(1).toUpper() + err.mid(1));
-        else if (!ok && err != "stopped") message(job + " failed: " + err, true);
+        else if (!ok && err == "aborted") message(jobWords(job, true) + " aborted; nothing was saved.", true);
+        else if (!ok && err != "stopped") message(jobWords(job, true) + " failed: " + err, true);
         else if (ok) message({});
+        showSpectra();   // the readout still showed the progress after an abort
     });
     auto* t = new QTimer(this);   // traffic log, ages
     connect(t, &QTimer::timeout, this, [this] {
@@ -138,6 +150,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     resize(1400, 860);
     refresh();
     showSpectra();
+    m_plot->setFocus();   // not the operator box: typing there changed the operator
 }
 
 QWidget* MainWindow::buildHeader() {
@@ -198,7 +211,9 @@ QWidget* MainWindow::buildHeader() {
     m_operator->setToolTip("Who is measuring; files are saved in a folder per person and day.");
     m_operator->addItems(m_settings->value("gui/operators", QStringList{"Guest"}).toStringList());
     m_operator->setCurrentText(m_session.operatorName());
-    connect(m_operator, &QComboBox::currentTextChanged, this, [this](const QString& t) {
+    // chosen or typed + Enter (not every keystroke: each one was saved as a new operator)
+    connect(m_operator, &QComboBox::activated, this, [this](int i) {
+        const QString t = m_operator->itemText(i);
         if (t.trimmed().isEmpty()) return;
         run({{"cmd", "operator"}, {"name", t}});
         m_settings->setValue("gui/operator", t);
@@ -305,16 +320,17 @@ QWidget* MainWindow::buildCentre() {
     auto* cb = new QHBoxLayout(m_cmpBar);
     cb->setContentsMargins(0, 0, 0, 0);
     cb->setSpacing(6);
-    m_cmpChips = new QHBoxLayout;
-    m_cmpChips->setSpacing(6);
-    cb->addLayout(m_cmpChips);
+    auto* chips = new QWidget;   // wraps: many spectra must not widen the window
+    m_cmpChips = new FlowLayout(chips, 6, 6);
+    m_cmpChips->setContentsMargins(0, 0, 0, 0);
+    cb->addWidget(chips, 1);
     auto* addRes = chip("+ Add the result");
     auto* addFiles = chip("+ Open files…");
     for (QPushButton* b : {addRes, addFiles}) {
         b->setCheckable(false);
         b->setProperty("small", true);
         b->setProperty("add", true);
-        cb->addWidget(b);
+        m_cmpChips->addWidget(b);
     }
     addRes->setToolTip("Add the spectrum on the Result tab");
     addFiles->setToolTip("OPUS, JCAMP-DX or CSV files; several at once");
@@ -323,7 +339,6 @@ QWidget* MainWindow::buildCentre() {
         const QStringList fs = QFileDialog::getOpenFileNames(this, "Add spectra to compare", m_session.folder(), "Spectra (*)");
         for (const QString& f : fs) run({{"cmd", "compare"}, {"add", f}});
     });
-    cb->addStretch(1);
     m_cmpOffset = chip("Offset");
     m_cmpOffset->setProperty("small", true);
     m_cmpOffset->setToolTip("Stack the spectra apart so they don't overlap");
@@ -443,8 +458,10 @@ QWidget* MainWindow::buildPanel() {
         g->addWidget(*state, vr, 1, 1, 2);
         *vent = ghost("Vent");
         *evac = ghost("Evacuate");
-        connect(*vent, &QPushButton::clicked, this, [this, part, name] {
-            if (QMessageBox::question(this, "Vent", "Let air into the " + name.toLower() + "?") == QMessageBox::Yes)
+        connect(*vent, &QPushButton::clicked, this, [this, part] {
+            const QString q = part == "bench" ? QStringLiteral("Vent the bench? Evacuating it again takes about 2 min.")
+                                              : QStringLiteral("Vent the sample compartment?");
+            if (QMessageBox::question(this, "Vent", q) == QMessageBox::Yes)
                 run({{"cmd", "vacuum"}, {"part", part}, {"action", "vent"}});
         });
         connect(*evac, &QPushButton::clicked, this, [this, part] { run({{"cmd", "vacuum"}, {"part", part}, {"action", "evacuate"}}); });
@@ -512,7 +529,8 @@ QWidget* MainWindow::buildPanel() {
     range->addWidget(label("→", "muted"));
     range->addWidget(m_low, 1);
     f->addRow(label("Resolution", "muted"), m_res);
-    f->addRow(label("Scans", "muted"), scansRow);
+    m_scansLabel = label("Scans", "muted");
+    f->addRow(m_scansLabel, scansRow);
     f->addRow(label("Aperture", "muted"), m_apt);
     f->addRow(label("Range, cm⁻¹", "muted"), range);
     m_estimate = label("", "muted");
@@ -625,7 +643,10 @@ void MainWindow::buildMenus() {
     }
     settings->addAction("&Data folder…", this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, "Where measurements are saved", m_session.dataRoot());
-        if (!d.isEmpty()) QMessageBox::information(this, "Data folder", "Start LibreIR with --data-root " + d + " to use this folder.");
+        if (d.isEmpty()) return;
+        m_settings->setValue("gui/data_root", d);
+        m_session.setDataRoot(d);
+        refresh();
     });
 
     auto* help = menuBar()->addMenu("&Help");
@@ -707,7 +728,9 @@ void MainWindow::abortDialog() {
                     "Abort the measurement? The scans collected so far are discarded.",
                     QMessageBox::NoButton, this);
     QPushButton* abort = box.addButton("Abort", QMessageBox::DestructiveRole);
-    box.addButton("Keep measuring", QMessageBox::RejectRole);
+    QPushButton* keep = box.addButton("Keep measuring", QMessageBox::RejectRole);
+    box.setDefaultButton(keep);   // Enter must not abort
+    box.setEscapeButton(keep);
     box.exec();
     if (box.clickedButton() == abort) run({{"cmd", "abort"}, {"confirm", true}});
 }
@@ -846,7 +869,12 @@ void MainWindow::advancedDialog() {
 
 QJsonObject MainWindow::run(QJsonObject request, bool showError) {
     const QJsonObject r = m_session.handle(request);
-    if (!r["ok"].toBool() && showError) message(r["error"].toString(), true);
+    if (!r["ok"].toBool() && showError) {
+        QString e = r["error"].toString();
+        if (e.startsWith("busy with "))
+            e = "Wait until the " + jobWords(e.mid(10).section(':', 0, 0), true).toLower() + " has finished, or press Stop.";
+        message(e.left(1).toUpper() + e.mid(1), true);
+    }
     refresh();
     return r;
 }
@@ -881,7 +909,7 @@ void MainWindow::refresh() {
     m_pillName->setText(connected && !id["instrument"].toString().isEmpty() ? id["instrument"].toString()
                                                                             : QStringLiteral("VERTEX 80v"));
     QString what = !connected ? QStringLiteral("not connected")
-                              : busy ? (job == "measure" ? "measuring" : job == "background" ? "background" : job)
+                              : busy ? jobWords(job, false)
                                      : bench["state"].toString() == "IDL" ? QStringLiteral("ready") : bench["state"].toString().toLower();
     if (connected && st["simulated"].toBool()) what += " · simulator";
     m_pillModel->setText((connected ? "SN " + id["serial"].toString() + " · " : QString()) + what);
@@ -895,19 +923,19 @@ void MainWindow::refresh() {
     m_vacLabel->parentWidget()->setVisible(connected);
     m_vacLabel->setText("Sample compartment: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
                         " · bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
-    m_vacSample->setText(vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]));
-    m_vacBench->setText(vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]));
+    m_vacSample->setText(connected ? vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]) : QStringLiteral("—"));
+    m_vacBench->setText(connected ? vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]) : QStringLiteral("—"));
     for (QPushButton* b : {m_ventS, m_evacS, m_ventB, m_evacB}) b->setEnabled(connected && !busy);
     // background
     const QJsonObject bg = st["background"].toObject();
-    m_bgLabel->setVisible(connected);
+    // emptied, not hidden: hidden, its stretch went to the pill and the operator box
     QString bgText = "none yet";
     if (bg["valid"].toBool()) {
         const double age = bg["age_min"].toDouble();
         bgText = esc(bg["name"].toString()) + ", " + (age < 1 ? QStringLiteral("just now") : QStringLiteral("%1 min ago").arg(int(age)));
         if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
     }
-    m_bgLabel->setText("Background: <b>" + bgText + "</b>");
+    m_bgLabel->setText(connected ? "Background: <b>" + bgText + "</b>" : QString());
     m_bgState->setText(!bg["valid"].toBool() ? QStringLiteral("No background yet: measure the empty beam.")
                        : bg["matches_settings"].toBool() ? "Current: <b>" + bgText + "</b>"
                        : QStringLiteral("<span style='color:%1'>The settings changed: measure a new background.</span>").arg(th.accentHover.name()));
@@ -920,7 +948,7 @@ void MainWindow::refresh() {
     m_newBg->setEnabled(connected && !busy);
     m_stop->setEnabled(busy && (job == "measure" || job == "background" || job == "check_signal"));
     m_check->setEnabled(connected && (!busy || job == "check_signal"));
-    m_check->setText(job == "check_signal" ? QStringLiteral("Leave check signal") : QStringLiteral("Check signal"));
+    m_check->setText(job == "check_signal" ? QStringLiteral("Stop check signal") : QStringLiteral("Check signal"));
     m_advBtn->setEnabled(!busy);
     // settings and estimate (recorded: 8.41 s for 10 scans at 4 cm-1)
     const QJsonObject s = st["settings"].toObject();
@@ -943,6 +971,7 @@ void MainWindow::refresh() {
     }
     m_scans->setVisible(!byTime);
     m_minutes->setVisible(byTime);
+    m_scansLabel->setText(byTime ? QStringLiteral("Time") : QStringLiteral("Scans"));
     {
         QSignalBlocker b(m_live);
         m_live->setChecked(s["live_view"].toBool());
@@ -979,7 +1008,7 @@ void MainWindow::refresh() {
     if (!m_low->hasFocus()) m_low->setValue(s["low"].toDouble(400));
     if (!m_high->hasFocus()) m_high->setValue(s["high"].toDouble(4000));
     const double secs = ScanSettings::fromJson(s, ScanSettings()).estimateSeconds();
-    m_estimate->setText(QStringLiteral("Measurement time about %1").arg(human(secs)) +
+    m_estimate->setText(QStringLiteral("Takes about %1").arg(human(secs)) +
                         (s["repeat"].toInt() > 1 ? QStringLiteral(" (each of %1)").arg(s["repeat"].toInt()) : QString()));
     m_ordA->setChecked(st["ordinate"].toString() == "A");
     m_ordT->setChecked(st["ordinate"].toString() == "%T");
@@ -1021,6 +1050,11 @@ void MainWindow::refresh() {
                            (pr["runs"].toInt() > 1 ? QStringLiteral(" · run %1 of %2").arg(pr["run"].toInt()).arg(pr["runs"].toInt())
                                                    : QString()));
     m_sampleNo->setText("");
+    if (!m_sample->hasFocus() && m_sample->text() != st["sample_name"].toString()) m_sample->setText(st["sample_name"].toString());
+    if (!m_operator->hasFocus() && m_operator->currentText() != st["operator"].toString()) {
+        QSignalBlocker ob(m_operator);
+        m_operator->setCurrentText(st["operator"].toString());
+    }
     if (m_tabs->currentIndex() != 2)
         m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
                                      : "Not connected. Click the spectrometer at the top left to connect.");
@@ -1031,8 +1065,10 @@ void MainWindow::refresh() {
 }
 
 void MainWindow::rebuildCompareChips() {
+    QList<QWidget*> keep;   // the two add buttons stay after the chips
     while (QLayoutItem* it = m_cmpChips->takeAt(0)) {
-        delete it->widget();
+        if (it->widget() && it->widget()->property("add").toBool()) keep << it->widget();
+        else delete it->widget();
         delete it;
     }
     const Theme& th = Theme::current();
@@ -1047,6 +1083,7 @@ void MainWindow::rebuildCompareChips() {
         connect(b, &QPushButton::clicked, this, [this, i] { run({{"cmd", "compare"}, {"remove", i}}); });
         m_cmpChips->addWidget(b);
     }
+    for (QWidget* k : keep) m_cmpChips->addWidget(k);
 }
 
 void MainWindow::showSpectra() {
