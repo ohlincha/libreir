@@ -4,10 +4,12 @@
 //   LibreIRCLI --remote <command> [--key value ...]   the running program's session (GUI or serve)
 //   LibreIRCLI serve [--name N]                        a headless session for agents
 #include "core/api.h"
+#include "core/emulator.h"
 #include "core/session.h"
 #include "core/spectrum.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cstdio>
@@ -33,6 +35,11 @@ R"(First run on Harry 2026-12-02: connect, background, samples, vacuum. Output: 
   convert IN OUT                OPUS/JCAMP-DX/CSV -> .csv or .jdx
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
+  emulate --http PORT [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
+                                the simulated bench as a real HTTP server (for OPUS or LibreIR on another
+                                computer); every exchange printed as JSON. --pages: serve static pages
+                                (cfg.htm, ...) from files. The film is in for runs with DDM=1 (OPUS's samples),
+                                or as set from this computer: GET /_emulator/sample=1 (or =0)
 Session commands (state, connect, set, background, measure, stop, vacuum, spectrum, save, ...):
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
                     (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
@@ -121,6 +128,31 @@ int main(int argc, char** argv) {
         const QString name = args["name"].toString(defaultServerName());
         if (!api.listen(name, &e)) return fail(e);
         print({{"ok", true}, {"serving", name}, {"note", "drive it with LibreIRCLI --server " + name + " <command>"}});
+        return app.exec();
+    }
+    if (cmd == "emulate") {
+        auto sim = std::make_shared<VertexSimulator>();
+        sim->setSampleFollowsDdm(true);
+        if (args.contains("time_scale")) sim->setTimeScale(args["time_scale"].toDouble(1));
+        HttpEmulator emu(sim);
+        emu.setPagesDir(args["pages"].toString());
+        auto* log = new QFile(&emu);
+        if (args.contains("log")) {
+            log->setFileName(args["log"].toString());
+            if (!log->open(QIODevice::Append)) return fail("cannot write " + log->fileName());
+        }
+        emu.onExchange = [log](const QJsonObject& o) {
+            print(o);
+            if (log->isOpen()) {
+                log->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
+                log->flush();
+            }
+        };
+        const QHostAddress addr(args["bind"].toString("127.0.0.1"));
+        const int port = args["http"].toInt(8080);
+        QString e;
+        if (!emu.listen(addr, quint16(port), &e)) return fail(QStringLiteral("listen on %1:%2: %3").arg(addr.toString()).arg(port).arg(e));
+        print({{"ok", true}, {"emulating", "VERTEX 80V (simulated)"}, {"listen", addr.toString() + ":" + QString::number(emu.port())}});
         return app.exec();
     }
     QJsonObject req = args;

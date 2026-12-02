@@ -1,7 +1,9 @@
 # Bruker VERTEX 80v (SN 356, "Harry"): the protocol
 
 Recorded on 2026-12-01 by mirroring the switch port between the bench and the OPUS PC (listen only; nothing was
-installed on either). **Seen** = in the recording; **inferred** = worked out, not seen directly.
+installed on either). **Seen** = in the recording; **inferred** = worked out, not seen directly. **Emulated** = what
+OPUS 7.0 sent to LibreIR's emulated bench (`LibreIRCLI emulate`, 2026-12-02, OPUS in a VM, no hardware): OPUS's
+side of the protocol for controls the recording did not cover; the bench's answers to these are not known.
 
 ## Link
 
@@ -13,7 +15,10 @@ installed on either). **Seen** = in the recording; **inferred** = worked out, no
 ## Connect (seen, in this order)
 
 1. `/opuslinks.htm`: a links page; its title has `VERTEX 80V SN_356`.
-2. `/cfg.htm?UTC=<unix seconds>&TIZ=<offset from UTC, s>&DAL=0&IAM=DCG9YQ4J`
+2. `/cfg.htm?UTC=<unix seconds>&TIZ=<offset from UTC, s>&DAL=0&IAM=DCG9YQ4J`. IAM is the PC's computer name
+   (emulated: another PC sent its own name, `-` as `%2d`). The page lists, per setting, the codes the bench
+   accepts with their names (sources, apertures, detectors, filters, velocities, ...); OPUS fills its dropdowns from
+   it (emulated).
 3. `/msg.htm` ("No error"), `/opt_comp.htm` (beam path components), `/diag.htm` (Scanner, Detectors, HeNe Laser,
    IR Source, Automation Units, Instrument Ready: OK each)
 4. `/cmd.htm?WRK=8&UNI=ITC%3d1`
@@ -49,6 +54,53 @@ An HTML table; each value cell has an ID:
   = MIR source, BMS 1 = KBr, DTC 0x4020 = RT-DLaTGS, VEL 10.0 (kHz): one optical set-up only. DDM: see above
   (LibreIR sends 0 for both and fetches only the result; this worked on Harry, 2026-12-02).
 - Preview (live): `WRK=3` with NSS=1, repeated; results `a<N>.0`. Seen; LibreIR does not use it yet.
+- The bench answers a measure or preview with a short page that refreshes to stat.htm and says "Call stat.htm".
+  DAFI (and IMDAFI) stay in stat.htm only until that file has been fetched; MSTCO is SFW while a progress file is
+  ready. Seen.
+- Progress files (`d<N>.0`): block 0x500807 holds a 32-byte header, the interferogram and a 152-byte trailer
+  (scans so far, file number, points, forward/backward scans, laser wavenumber, min/max, peak position, start and
+  current time); then 0x500817 (data parameters) and 0x30 (acquisition); no instrument block. Seen.
+
+## The measure request's parameters (emulated unless marked seen)
+
+Changing a setting in OPUS sends nothing; every setting travels in the `WRK=1` (measure) or `WRK=3` (preview)
+request. A background and a sample differ only in DDM and in the gain/preamp (each has its own).
+
+| Parameter | OPUS control | Values |
+|---|---|---|
+| RES | resolution | cm-1, 6 decimals (4 and 2 seen) |
+| NSS | scans | count (10, 20 seen) |
+| SOT, MIN | scan time in minutes | SOT=1 and MIN=<minutes> instead of NSS (SOT=0: scans) |
+| SRC | source | 103 MIR (seen), 101 MIR left position, 200 right input, 0 off (codes from cfg.htm) |
+| OPF | optical filter | 1 open (seen), 2..6 filters (3 sent for the second filter) |
+| APT | aperture | hex of µm: 0x1F40 8 mm, 0x0FA0 4 mm (seen), 0x07D0 2 mm |
+| DTC | detector | 0x4020 RT-DLaTGS (seen), 0x4040 LN-MCT (pos. 2), 0x4000 LN-MCT 2x2 mm |
+| BMS | beamsplitter | 1 KBr (the only one Harry lists) |
+| VEL | scanner velocity, kHz | 10.0 (seen), 20.0 |
+| GNS | signal gain | 1 (seen), -1 automatic, 2, 4, 8, 16 |
+| PGN | preamp gain | 3 Ref (seen), 0 A, 1 B, 2 C |
+| DLY | delay after a device change, s | 0 (seen), 2 |
+| DEL | delay before the measurement, s | 0 (seen), 3 |
+| RDX | wait for "bench ready" conditions | 0 (seen), 16 vacuum ready (cfg: 2 detector cooled, 8 sample temperature) |
+| SON | external trigger | 0 off (seen), 4 trigger the measurement (cfg: 1 on, 8 trigger a sequence) |
+| HPF | high-pass filter | 1 on (seen), 0 open |
+| LPF | low-pass filter, kHz | 10.0 (seen), 40.0; OPUS's "automatic" sent 10.0 |
+| HFW, LFW | wanted high/low wavenumber limit | 8000 / 0 (seen), 7000 / 500 |
+| AQM | acquisition mode | DD double-sided forward-backward (seen), SD single-sided forward-backward, DN double-sided, SN single-sided |
+| CMA | OPUS's "correlation mode" (scan checks) | 0 off (seen), 8 velocity, 44 "on" (4+8+32); bits from cfg.htm |
+| PHR | phase resolution, cm-1 | 32 (seen), 16 |
+| DDM | progress files | 1 for a sample when OPUS shows the measurement while it runs, else 0 |
+| REP, DLR | repeated measurements | REP counts down n..1 (one WRK=1 per repeat), DLR = delay between them, s |
+| CNM, SNM, SFM | operator, sample name, sample form | URL-encoded text |
+| FSS | full scan (Check Signal) | 0 (seen), 1 |
+
+Not sent at all: phase correction mode, apodization, zero filling (the FT is done on the PC). Always the same so far:
+AMD=7, UWN=1, COR=1, LCL=0, LCH=32768, CHN=1 (sample compartment), TSR=256; ITC=1 from Harry's OPUS, 0 from OPUS 7.0.
+
+OPUS 7.0's Check Signal is a `WRK=3` loop with its own settings (NSS=1, RES≈14.2, AQM sent as `0x4e44` = "DN" as
+two bytes, HFW = laser wavenumber − 10, LFW=10, COR=0). Its Auto Align adds `IM0=`/`IM1=` (alignment motor
+steps, inferred) to that request. Leaving it sends `WRK=8&BRK=1` then `WRK=8&ABP=-1`; after "Save peak position"
+`WRK=8&ABP=<position>`; "Full scan" sends FSS=1 and `WRK=8&ABP=-<position>`. Emulated.
 - Durations: 8.41 s for 10 scans at 4 cm-1 (DUR in the files); 2 cm-1 about twice as long.
 
 ## Stop and Abort (seen)
@@ -56,11 +108,15 @@ An HTML table; each value cell has an ID:
 - **Stop** = `/cmd.htm?WRK=8&BRK=2`.
 - **Abort** = `/cmd.htm?WRK=8&BRK=1`: the bench answers with its menu page instead of `Call stat.htm`; OPUS retried
   ~8/s for 60 s and then crashed (09:02, 2026-12-01). **LibreIR never sends BRK=1.**
+- OPUS 7.0 (emulated) sends the same two: Stop Measurement = BRK=2, Abort = BRK=1; it also sends BRK=1 when leaving
+  Check Signal.
 
 ## Vacuum (seen)
 
 `/cmd.htm?WRK=8&UNI=VAC%3d<n>`: 1 evacuate bench, 2 vent bench, 4 evacuate sample room, 5 vent sample room. The bench
-answers with its menu page. Recorded times: vent sample room ~25 s (to 1010 hPa), evacuate it ~35 s; vent bench ~42 s,
+answers with its menu page. Emulated: OPUS 7.0's buttons send the same codes in every combination of states
+(VAC=1 also with the sample room vented, VAC=4 also with the bench vented); it never sent 3 (cfg.htm: evacuate
+the interferometer compartment only). Recorded times: vent sample room ~25 s (to 1010 hPa), evacuate it ~35 s; vent bench ~42 s,
 evacuate it ~110 s (to ~8 hPa, then on towards 0). With the flaps open the sample room follows the bench.
 
 ## Result files (seen)
@@ -88,7 +144,18 @@ sources (SRC_200, SRC_201); SRC=103 in requests is a separate code (MIR). Also a
 channel mirrors (CHN_3, CHN_4), ports IN 1-2 and OUT 1-5. Other pages: `rep.htm` (report), `DCntrl01.htm` (option
 window), `datafile.htm` (result files); OPUS was not seen to request them.
 
+## Other commands (emulated; LibreIR must not send these)
+
+- Direct command entry: `NAME=value` goes out as `/cmd.htm?WRK=8&UNI=NAME%3dvalue` (the connect's `UNI=ITC%3d1`
+  and the vacuum commands have this form).
+- Service operations: `/cmd.htm?WRK=8&UNI=DIAG` (repeat the diagnostics) and `UNI=DIAG%20RESET%20<part>` with
+  LASER%20DROPOUTS, LASER%20CHANGED, SOURCE, ALL%20MOTORS, APT, CHN, DTC, SRC, OPF, POL, SNR, FLP (motor tables).
+- Pages: `/DCntrl01.htm` (OPUS's control panel), `/diag_<function>.htm` (the links in diag.htm); their content
+  has not been recorded.
+- OPUS sends nothing when it exits.
+
 ## Not known yet
 
-- Codes for other sources, beamsplitters and detectors; what AMD, UWN, CMA, COR mean (DDM: progress files, above).
+- What AMD, UWN, COR, ITC, LCL/LCH and TSR mean; the bench's answers to the emulated-only commands above; what a
+  Stop (BRK=2) during a `WRK=1` measurement returns.
 - The bench's reaction to requests OPUS never sent (LibreIR sends none: `vertex::checkRequest`).
