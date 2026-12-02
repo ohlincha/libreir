@@ -87,7 +87,7 @@ request. A background and a sample differ only in DDM and in the gain/preamp (ea
 | LPF | low-pass filter, kHz | 10.0 (seen), 40.0; OPUS's "automatic" sent 10.0 |
 | HFW, LFW | wanted high/low wavenumber limit | 8000 / 0 (seen), 7000 / 500 |
 | AQM | acquisition mode | DD double-sided forward-backward (seen), SD single-sided forward-backward, DN double-sided, SN single-sided |
-| CMA | OPUS's "correlation mode" (scan checks) | 0 off (seen), 8 velocity, 44 "on" (4+8+32); bits from cfg.htm |
+| CMA | OPUS's "correlation mode" (scan checks) | 0 off (seen), 8 velocity, 44 "on" (4+8+32), 512 "gate scans CTR" (OPUS 6.5); bits from cfg.htm |
 | PHR | phase resolution, cm-1 | 32 (seen), 16 |
 | DDM | progress files | 1 for a sample when OPUS shows the measurement while it runs, else 0 |
 | REP, DLR | repeated measurements | REP counts down n..1 (one WRK=1 per repeat), DLR = delay between them, s |
@@ -153,6 +153,23 @@ window), `datafile.htm` (result files); OPUS was not seen to request them.
 - Pages: `/DCntrl01.htm` (OPUS's control panel), `/diag_<function>.htm` (the links in diag.htm); their content
   has not been recorded.
 - OPUS sends nothing when it exits.
+
+## OPUS 6.5 (emulated)
+
+OPUS 6.5 (the version on Harry's PC) against the same emulator, 2026-12-02 (VM, no hardware), compared with OPUS 7.0:
+
+- Same requests and the same parameters in the same order: the connect pages, `WRK=1` (38 parameters, the order of
+  the measure line above), the vacuum codes (VAC=1, 2, 4, 5), Stop = `BRK=2`, Abort = `BRK=1`, Check Signal's own
+  `WRK=3` set-up (RES≈14.2, AQM `0x4e44`, NSS=1), Full scan (FSS=1, `ABP=-<position>`) and Auto Align (`IM0=`/`IM1=`
+  right after AMD). ITC=0 in `WRK=1` as from OPUS 7.0, so Harry's ITC=1 probably follows the bench's state, not
+  the version.
+- Differences: `WRK=8&UNI=ITC%3d1` only on the connect when OPUS starts, not when the bench is reconnected from
+  Optic Setup; `stat.htm` polled every ~2.35 s (as on Harry) instead of ~2.07 s; Check Signal's `WRK=3` has COR=1
+  (7.0: 0) and keeps LCL/LCH; leaving Check Signal sends only `WRK=8&ABP=-1` (7.0 sent `BRK=1` first).
+- New value: CMA=512 = correlation mode "Gate scans CTR". Also seen: OPF=2 (polystyrene filter), RDX=8 (sample
+  temperature stable), GNS=4, VEL=20.0 (all names as with 7.0).
+- Abort (`BRK=1`, sent twice) did not crash OPUS 6.5 against the emulator, which stops at once; the crash on Harry
+  came from the real bench's answer.
 
 ## Not known yet
 
