@@ -52,14 +52,18 @@ An HTML table; each value cell has an ID:
   sample OPUS also stops its live preview with `WRK=8&BRK=2` (not BRK=1).
 - Values seen: RES 4 and 2 (cm-1), NSS 10 and 20 (1 for the preview), APT 0x1F40 (8 mm) and 0x0FA0 (4 mm). SRC 103
   = MIR source, BMS 1 = KBr, DTC 0x4020 = RT-DLaTGS, VEL 10.0 (kHz): one optical set-up only. DDM: see above
-  (LibreIR sends 0 for both and fetches only the result; this worked on Harry, 2026-12-02).
-- Preview (live): `WRK=3` with NSS=1, repeated; results `a<N>.0`. Seen; LibreIR does not use it yet.
+  (LibreIR 0.2 sent 0 for both and fetched only the result; this worked on Harry, 2026-12-02. 0.3 sends DDM=1 for
+  samples when its live view is on, as OPUS does).
+- Preview (live): `WRK=3` with NSS=1, repeated; results `a<N>.0`. Seen. LibreIR 0.3 uses OPUS 6.5's Check Signal form
+  of it (below), not this one.
 - The bench answers a measure or preview with a short page that refreshes to stat.htm and says "Call stat.htm".
   DAFI (and IMDAFI) stay in stat.htm only until that file has been fetched; MSTCO is SFW while a progress file is
   ready. Seen.
 - Progress files (`d<N>.0`): block 0x500807 holds a 32-byte header, the interferogram and a 152-byte trailer
   (scans so far, file number, points, forward/backward scans, laser wavenumber, min/max, peak position, start and
-  current time); then 0x500817 (data parameters) and 0x30 (acquisition); no instrument block. Seen.
+  current time); then 0x500817 (data parameters) and 0x30 (acquisition); no instrument block. Seen. The
+  interferogram is the average so far (CSF 1), where the result file holds the sum (CSF 0.2 at 10 scans); preview
+  files (`a<N>.0`) likewise: one sweep, CSF 1, PKA = the peak in ADC counts. Seen.
 
 ## The measure request's parameters (emulated unless marked seen)
 
@@ -170,6 +174,31 @@ OPUS 6.5 (the version on Harry's PC) against the same emulator, 2026-12-02 (VM, 
   temperature stable), GNS=4, VEL=20.0 (all names as with 7.0).
 - Abort (`BRK=1`, sent twice) did not crash OPUS 6.5 against the emulator, which stops at once; the crash on Harry
   came from the real bench's answer.
+
+## What LibreIR 0.3 sends (untested on the bench)
+
+- `WRK=1`: every parameter as above, in OPUS's order, with LibreIR's fixed head from Harry's capture
+  (`ITC=1&CNM=Administrator&SNM=&SFM=`). Values: list parameters (SRC, OPF, APT, DTC, BMS, VEL, LPF, HPF, PGN, GNS,
+  SON) only from Harry's cfg.htm lists (and within the connected bench's lists); AQM only DD, SD, DN; CMA only 0, 8,
+  44, 512; RDX 0, 2, 8, 16; RES 4 and 2; PHR 16 and 32. Checked character for character against the requests OPUS
+  6.5 and 7.0 sent for the same settings (`tests/test_requests.cpp`). SOT=1&MIN and REP>1 were seen from OPUS 7.0
+  only (6.5 sends the same 38 parameters in the same order otherwise).
+- Background and sample: each its own GNS and PGN; DDM=1 for samples with the live view on, then each `d<N>.0`
+  is fetched when IMDAFI names it. Repeats: REP=n..1, one request after each result (OPUS 7.0 sent the next one
+  0.1 s after fetching the result; the delay DLR is left to the bench).
+- Check Signal: OPUS 6.5's `WRK=3` form (RES=14.217618, AQM=0x4e44, HFW=15789.797586, LFW=10, NSS=1, TSR=0,
+  COR=1, GNS=1, LCL/LCH, no DDM), with the experiment's SRC, LPF, HPF, BMS, APT, DTC, VEL, PHR, OPF and the
+  background's PGN (inferred: APT, HPF and PHR followed the experiment in the 6.5 run; the others were the same in
+  both); DLY, DEL, SON, RDX, CMA 0. Each preview waits for its `a<N>.0`; leaving sends only `WRK=8&ABP=-1`.
+- Stop (`BRK=2`) during a measurement: LibreIR keeps polling up to 15 s and takes a new `w<N>.0` if the bench
+  lists one (what OPUS's Stop does with the scans so far; the bench's real answer is not recorded), else reports
+  "stopped". Abort (`BRK=1`): only on the operator's explicit Abort, sent once, nothing kept.
+- Not sent: Auto Align (`IM0=`/`IM1=`), Full scan (`FSS=1`, `ABP=-<position>`), Save peak position (`ABP=<n>`),
+  `VAC=3`, service and direct commands, the control panel and diagnostics pages.
+
+The emulator (0.3): Stop ends a measurement with the scans so far as its result; a new measurement drops an earlier
+result that was never fetched (OPUS 6.5 had been handed a stale file); progress and preview files hold the average
+(CSF 1) as Harry's do; VEL, SOT/MIN and DEL change the run's timing; cfg.htm lists Harry's choices (no owner data).
 
 ## Not known yet
 

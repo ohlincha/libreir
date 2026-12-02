@@ -6,8 +6,10 @@ open (`LibreIRCLI --remote ...`), or a headless one (`LibreIRCLI serve`), or a o
 ## Rules
 
 1. The operator decides what is measured. Don't vent or evacuate, or measure, unless asked.
-2. LibreIR refuses requests OPUS was not seen to send; don't try to work around it. There is no Abort, only `stop`.
-3. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum): report results as tests.
+2. LibreIR refuses requests OPUS was not seen to send; don't try to work around it. Use `stop` (keeps the scans so
+   far). `abort` (OPUS's Abort, BRK=1: its answer crashed OPUS on Harry) only when the operator explicitly asks for it.
+3. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum, with the default settings):
+   everything else, including all of 0.3.0's settings, Check signal, live view and repeats, is untested on the bench.
 
 ## One-shot
 
@@ -23,10 +25,13 @@ LibreIRCLI convert run.0 run.jdx
 |---|---|---|
 | `state` | | connection, bench status (state, scans left, vacuum, pressures), settings, background, last result |
 | `connect` | `host` (10.10.0.1 or `sim`) | a job |
-| `set` | `resolution` (4, 2), `scans` (1–1000), `aperture_mm` (8, 4), `low`, `high`, `ordinate` (A, %T) | a background measured with other settings must be redone |
+| `set` | `resolution` (4, 2), `scans` (1–1000) or `minutes` (0.1–600; 0 = scans), `aperture_mm` / `aperture_um` (the bench's list), `low`, `high`, `ordinate` (A, %T), `live_view` (true/false) | a background measured with other settings must be redone (not for the sample's own gain, preamp, repeats, live view) |
+| `set` (advanced) | `source`, `filter`, `detector` (e.g. `0x4040`), `beamsplitter`, `velocity` (10, 20 ...), `gain_sample`, `gain_background` (1, 2, 4, 8, 16, -1 auto), `preamp_sample`, `preamp_background` (0–3), `high_pass` (0, 1), `low_pass` (5, 10, 20, 40, 80), `wanted_high`, `wanted_low`, `phase_resolution` (16, 32), `delay_device`, `delay_measure` (s), `wait_ready`, `trigger`, `acquisition` (DD, SD, DN), `correlation` (0, 8, 44, 512), `repeat` (1–100), `repeat_delay` (s) | codes and names: `state` → `capabilities.choices` (the bench's lists); defaults = OPUS on Harry |
 | `background` | [`name`] | the empty beam; a job; autosaved |
-| `measure` | [`name`] | the sample against the background; a job; autosaved as `<name>_NNN` |
-| `stop` | | OPUS's Stop |
+| `measure` | [`name`] | the sample against the background (`repeat` times, one file each); a job; autosaved as `<name>_NNN` |
+| `stop` | | OPUS's Stop: ends the run and keeps the scans so far; also leaves Check signal |
+| `abort` | `confirm` (true) | OPUS's Abort: discards the run. Only when the operator asks |
+| `check_signal` | [`count`] | one-scan previews until `stop` (or `count` of them); `state.check_signal` has the peak amplitude; a job |
 | `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job |
 | `baseline` | `method` (none, rubberband, points), [`points` (list or "3800,1800")], [`add`], [`remove`], [`clear`] | corrects what is shown (A, %T); raw data kept; with a baseline set, measurements also save `_baseline_corrected.csv` |
 | `compare` | `add` (result or a file path), `remove` (index), `clear`, `offset` (true/false), `save` (path.csv) | the Compare tab: spectra side by side in the chosen ordinate, baseline applied |
@@ -37,4 +42,5 @@ LibreIRCLI convert run.0 run.jdx
 | `log` | [`since`] | every request and answer |
 | `wait` | | until the job is done |
 
-With `--remote`, job commands wait until they finish.
+With `--remote`, job commands wait until they finish (`check_signal` without `count` runs until a `stop`; in a
+one-shot `LibreIRCLI check_signal` it makes 3 previews).

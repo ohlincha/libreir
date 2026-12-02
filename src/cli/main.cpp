@@ -28,7 +28,8 @@ static int fail(const QString& m, int code = 1) {
 }
 
 static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTEX 80v). C. André Ohlin, Umeå University\n"
-R"(First run on Harry 2026-12-02: connect, background, samples, vacuum. Output: one JSON object per line.
+R"(First run on Harry 2026-12-02: connect, background, samples, vacuum (0.3.0's settings untested there).
+Output: one JSON object per line.
 
   help                          this text and the session commands
   open FILE [--csv]             an OPUS (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
@@ -40,7 +41,7 @@ R"(First run on Harry 2026-12-02: connect, background, samples, vacuum. Output: 
                                 computer); every exchange printed as JSON. --pages: serve static pages
                                 (cfg.htm, ...) from files. The film is in for runs with DDM=1 (OPUS's samples),
                                 or as set from this computer: GET /_emulator/sample=1 (or =0)
-Session commands (state, connect, set, background, measure, stop, vacuum, spectrum, save, ...):
+Session commands (state, connect, set, background, measure, stop, abort, check_signal, vacuum, spectrum, ...):
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
                     (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
   in the program:   LibreIRCLI --remote measure --name film
@@ -66,7 +67,7 @@ static QJsonObject parseArgs(const QStringList& a, int from) {
     return o;
 }
 
-static const QSet<QString> kJobs = {"connect", "background", "measure", "vacuum"};
+static const QSet<QString> kJobs = {"connect", "background", "measure", "vacuum", "check_signal"};
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
@@ -184,6 +185,7 @@ int main(int argc, char** argv) {
         if (!s.state()["last_ok"].toBool()) return fail("background: " + s.state()["last_error"].toString());
         s.handle({{"cmd", "sim"}, {"sample", true}});
     }
+    if (cmd == "check_signal" && !req.contains("count")) req["count"] = 3;   // in this process: not endless
     QJsonObject r = s.handle(req);
     if (r["ok"].toBool() && kJobs.contains(cmd)) {
         s.waitIdle(600000);

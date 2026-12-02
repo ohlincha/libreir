@@ -1,6 +1,7 @@
 // The session end to end on the simulator: connect, background, sample, autosave, settings, vacuum, stop.
 #include "core/session.h"
 
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -81,13 +82,85 @@ private slots:
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QVERIFY(s.waitIdle(10000));
         QCOMPARE(s.state()["status"].toObject()["vacuum_sample"].toString(), QString("venting"));
-        // stop during a background
+        QVERIFY(s.waitIdle(30000));
+        // Stop during a background: the scans so far are kept (as OPUS's Stop)
+        s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 200}});
         s.handle({{"cmd", "background"}});
-        QTest::qWait(50);
+        QTRY_VERIFY_WITH_TIMEOUT(s.state()["progress"].toObject()["done"].toInt() >= 2, 20000);
         s.handle({{"cmd", "stop"}});
         QVERIFY(s.waitIdle(30000));
-        QVERIFY(!s.state()["last_ok"].toBool());
-        QCOMPARE(s.state()["last_error"].toString(), QString("stopped"));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        const QJsonObject bgMeta = s.background().meta;
+        QVERIFY(bgMeta["stopped_early"].toBool());
+        QVERIFY(bgMeta["scans"].toInt() < 200);
+        // Abort: only with confirm=true; nothing kept
+        s.handle({{"cmd", "background"}});
+        QTRY_VERIFY_WITH_TIMEOUT(s.state()["progress"].toObject()["done"].toInt() >= 1, 20000);
+        QVERIFY(!s.handle({{"cmd", "abort"}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "abort"}, {"confirm", true}})["ok"].toBool());
+        QVERIFY(s.waitIdle(30000));
+        QCOMPARE(s.state()["last_error"].toString(), QString("aborted"));
+        QCOMPARE(s.background().meta, bgMeta);   // the stopped one is still the background
+        QVERIFY(!s.handle({{"cmd", "abort"}, {"confirm", true}})["ok"].toBool());   // nothing running
+    }
+
+    void advancedSettings() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setSimTimeScale(0.02);
+        s.setPollInterval(0);
+        s.handle({{"cmd", "connect"}, {"host", "sim"}});
+        QVERIFY(s.waitIdle(20000));
+        const QJsonObject ch = s.state()["capabilities"].toObject()["choices"].toObject();
+        QCOMPARE(ch["AQM"].toArray().size(), 3);   // the bench's list without SN
+        QCOMPARE(ch["DTC"].toArray().size(), 3);
+        QJsonObject r = s.handle({{"cmd", "set"}, {"detector", "0x4040"}, {"velocity", 20}, {"gain_background", -1},
+                                  {"acquisition", "DN"}, {"repeat", 2}, {"repeat_delay", 1}, {"live_view", true}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QCOMPARE(s.state()["settings"].toObject()["velocity"].toString(), QString("20.0"));
+        QVERIFY(!s.handle({{"cmd", "set"}, {"acquisition", "SN"}})["ok"].toBool());
+        QVERIFY(!s.handle({{"cmd", "set"}, {"source", 5}})["ok"].toBool());
+        QCOMPARE(s.state()["settings"].toObject()["acquisition"].toString(), QString("DN"));   // unchanged
+        // background, then a repeated sample with the live view: two files, the last one shown
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        // the sample's own gain does not need a new background
+        QVERIFY(s.handle({{"cmd", "set"}, {"gain_sample", 4}})["ok"].toBool());
+        QVERIFY(s.state()["background"].toObject()["matches_settings"].toBool());
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+        s.handle({{"cmd", "sample"}, {"name", "film"}});
+        QVERIFY(s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        QVERIFY(QFile::exists(s.folder() + "/film_001.csv"));
+        QVERIFY(QFile::exists(s.folder() + "/film_002.csv"));
+        QCOMPARE(s.state()["progress"].toObject()["runs"].toInt(), 2);
+        QCOMPARE(s.shown().title, QString("film_002"));
+        // the requests: REP 2 then 1, DDM=1, the sample's gain; the background with its own
+        QStringList sent;
+        for (const auto& en : s.log()->since(0, 100000))
+            if (en.kind == "out" && en.text.contains("WRK=1&")) sent << en.text;
+        QCOMPARE(sent.size(), 3);
+        QVERIFY(sent[0].contains("&GNS=-1&REP=1&DDM=0&DLR=1"));
+        QVERIFY(sent[1].contains("&GNS=4&REP=2&DDM=1&DLR=1"));
+        QVERIFY(sent[2].contains("&GNS=4&REP=1&DDM=1&DLR=1"));
+        QVERIFY(sent[1].contains("&DTC=0x4040&VEL=20.0&AQM=DN&"));
+        // Check Signal: two previews, then WRK=8&ABP=-1
+        QVERIFY(s.handle({{"cmd", "check_signal"}, {"count", 2}})["ok"].toBool());
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        QCOMPARE(s.state()["check_signal"].toObject()["previews"].toInt(), 2);
+        QCOMPARE(s.state()["shown"].toString(), QString("check"));
+        bool left = false;
+        for (const auto& en : s.log()->since(0, 100000)) left |= en.kind == "out" && en.text == "/cmd.htm?WRK=8&ABP=-1";
+        QVERIFY(left);
+        // and until stop
+        QVERIFY(s.handle({{"cmd", "check_signal"}})["ok"].toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(s.state()["check_signal"].toObject()["previews"].toInt() >= 1, 10000);
+        s.handle({{"cmd", "stop"}});
+        QVERIFY(s.waitIdle(10000));
+        QVERIFY(s.state()["last_ok"].toBool());
     }
 };
 

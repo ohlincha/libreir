@@ -6,6 +6,28 @@
 
 using namespace ir;
 
+// the simulator, with every request kept
+class Recorder : public HttpTransport {
+public:
+    explicit Recorder(std::shared_ptr<VertexSimulator> sim) : m_inner(std::move(sim)) {}
+    bool get(const QString& pq, QByteArray* body, QString* type, int ms, QString* e) override {
+        sent << pq;
+        return m_inner.get(pq, body, type, ms, e);
+    }
+    QString describe() const override { return "recorder"; }
+    bool isSimulated() const override { return true; }
+    QStringList sent;
+
+private:
+    SimHttpTransport m_inner;
+};
+
+static QString statValue(VertexSimulator& sim, const char* id) {
+    QString type;
+    int st;
+    return vertex::parseStatus(sim.handle("/stat.htm", &type, &st)).value(id);
+}
+
 class TestVertex : public QObject {
     Q_OBJECT
 private slots:
@@ -33,7 +55,7 @@ private slots:
         for (const char* ok : {"/stat.htm", "/opuslinks.htm", "/cmd.htm?WRK=8&BRK=2", "/cmd.htm?WRK=8&UNI=VAC%3d4",
                                "/cfg.htm?UTC=1796112536&TIZ=3600&DAL=0&IAM=DCG9YQ4J", "/w3860269.0", "/cmd.htm?WRK=8&UNI=ITC%3d1"})
             QVERIFY2(vertex::checkRequest(ok, &why), ok);
-        for (const char* no : {"/cmd.htm?WRK=8&BRK=1" /* Abort: crashed OPUS */, "/cmd.htm?WRK=8&UNI=VAC%3d3", "/rep.htm",
+        for (const char* no : {"/cmd.htm?WRK=8&BRK=1" /* Abort: only the operator's */, "/cmd.htm?WRK=8&UNI=VAC%3d3", "/rep.htm",
                                "/cmd.htm?WRK=1&RES=1.000000", "/../etc/passwd", "/w1.0x"})
             QVERIFY2(!vertex::checkRequest(no, &why), no);
         s.resolution = 1;
@@ -83,6 +105,139 @@ private slots:
         QVERIFY(d.status(&st, &e));
         QCOMPARE(vacuumText(st.vacuumSample), QString("venting"));
         QVERIFY(!d.vacuum(3, &e));
+    }
+
+    void connectReadsLists() {
+        auto sim = std::make_shared<VertexSimulator>();
+        SimHttpTransport io(sim);
+        VertexDriver d(&io);
+        QJsonObject id;
+        QString e;
+        QVERIFY2(d.connectBench(&id, &e), qPrintable(e));
+        const Choices offered = vertex::offeredChoices(d.choices());
+        QCOMPARE(d.choices().value("AQM").size(), 4);   // the bench lists SN
+        QCOMPARE(offered.value("AQM").size(), 3);       // LibreIR offers what OPUS sent
+        QCOMPARE(offered.value("DTC").size(), 3);
+        QCOMPARE(offered.value("DTC")[1].name, QString("RT-DLaTGS [Internal Pos.1]"));
+    }
+
+    void stopKeepsScansSoFar() {
+        auto sim = std::make_shared<VertexSimulator>();
+        sim->setTimeScale(0.05);
+        Recorder io(sim);
+        VertexDriver d(&io);
+        ScanSettings s;
+        s.scans = 100;
+        std::atomic_bool stop{false};
+        QByteArray file;
+        Spectrum sc;
+        QString e;
+        QVERIFY2(d.measure(s, [&](int done, int, const BenchStatus&) { if (done >= 3) stop = true; }, stop, &file, &sc, &e),
+                 qPrintable(e));
+        QVERIFY(io.sent.contains("/cmd.htm?WRK=8&BRK=2"));
+        QVERIFY(!io.sent.contains("/cmd.htm?WRK=8&BRK=1"));
+        QVERIFY(sc.meta["stopped_early"].toBool());
+        QVERIFY2(sc.meta["scans"].toInt() >= 3 && sc.meta["scans"].toInt() < 100, qPrintable(QString::number(sc.meta["scans"].toInt())));
+        QCOMPARE(sc.size(), 1866);
+    }
+
+    void abortOnlyWhenAsked() {
+        auto sim = std::make_shared<VertexSimulator>();
+        sim->setTimeScale(0.05);
+        Recorder io(sim);
+        VertexDriver d(&io);
+        ScanSettings s;
+        s.scans = 100;
+        std::atomic_bool stop{false}, abort{false};
+        VertexDriver::Run run;
+        run.abort = &abort;
+        QByteArray file;
+        Spectrum sc;
+        QString e;
+        QVERIFY(!d.measure(s, run, [&](int done, int, const BenchStatus&) { if (done >= 2) abort = true; }, stop, &file, &sc, &e));
+        QCOMPARE(e, QString("aborted"));
+        QCOMPARE(io.sent.count("/cmd.htm?WRK=8&BRK=1"), 1);   // once, not retried
+        QVERIFY(statValue(*sim, "DAFI").isEmpty());            // nothing kept
+    }
+
+    void liveViewAndMinutes() {
+        auto sim = std::make_shared<VertexSimulator>();
+        sim->setTimeScale(0.1);
+        Recorder io(sim);
+        VertexDriver d(&io);
+        ScanSettings s;
+        s.liveView = true;
+        s.minutes = 0.2;   // 12 s: 14 scans at 4 cm-1, 10 kHz
+        VertexDriver::Run run;
+        run.sample = true;
+        QList<int> seen;
+        run.live = [&](const Spectrum& live, int n) {
+            QCOMPARE(live.size(), 1866);
+            seen << n;
+        };
+        std::atomic_bool stop{false};
+        QByteArray file;
+        Spectrum sc, bg;
+        QString e;
+        QVERIFY2(d.measure(s, run, nullptr, stop, &file, &sc, &e), qPrintable(e));
+        QVERIFY(io.sent.contains(vertex::measureRequest(s, true, 1)));
+        QVERIFY(vertex::measureRequest(s, true, 1).contains("&SOT=1&MIN=0.200000&RDX=0&FSS=0&TSR=256&GNS=1&REP=1&DDM=1&"));
+        QVERIFY2(seen.size() >= 3, qPrintable(QString::number(seen.size())));
+        QVERIFY(seen.first() < seen.last());
+        QCOMPARE(sc.meta["scans"].toInt(), 14);
+        // progress files are the average so far: the live single channel is on the result's scale
+        s.liveView = false;
+        s.minutes = 0;
+        QVERIFY(d.measure(s, nullptr, stop, &file, &bg, &e));
+        Spectrum live;
+        run.live = [&](const Spectrum& x, int) { live = x; };
+        s.liveView = true;
+        QVERIFY(d.measure(s, run, nullptr, stop, &file, &sc, &e));
+        QVERIFY(!live.isEmpty());
+        QVERIFY2(std::abs(live.y[900] / sc.y[900] - 1) < 0.05, qPrintable(QString::number(live.y[900] / sc.y[900])));
+    }
+
+    void checkSignal() {
+        auto sim = std::make_shared<VertexSimulator>();
+        sim->setTimeScale(0.05);
+        Recorder io(sim);
+        VertexDriver d(&io);
+        ScanSettings s;
+        std::atomic_bool stop{false};
+        int n = 0;
+        double peak = 0;
+        QString e;
+        QVERIFY2(d.checkSignal(s, [&](const Spectrum& sc, double p, int) { ++n; peak = p; QVERIFY(sc.size() > 100); }, stop, 2, &e),
+                 qPrintable(e));
+        QCOMPARE(n, 2);
+        QVERIFY(peak > 100);
+        QCOMPARE(io.sent.count(vertex::checkSignalRequest(s)), 2);
+        QCOMPARE(io.sent.last(), QString("/cmd.htm?WRK=8&ABP=-1"));   // leaving it, as OPUS 6.5
+        for (const QString& r : io.sent) QVERIFY(!r.contains("BRK="));
+    }
+
+    void emulatorFixes() {
+        // an earlier result that was never fetched is not offered as the next run's (OPUS 6.5 got a stale file)
+        VertexSimulator sim;
+        sim.setTimeScale(0.01);
+        QString type;
+        int st;
+        sim.handle(vertex::measureRequest(ScanSettings()), &type, &st);
+        QTRY_VERIFY_WITH_TIMEOUT(statValue(sim, "DAFI").startsWith('w'), 5000);
+        sim.handle(vertex::measureRequest(ScanSettings()), &type, &st);
+        QVERIFY(statValue(sim, "DAFI").isEmpty());
+        // Stop during a measurement: the scans so far as the result (OPUS 6.5 got none from the emulator)
+        ScanSettings s;
+        s.scans = 200;
+        sim.handle(vertex::measureRequest(s), &type, &st);
+        QTest::qWait(60);
+        sim.handle("/cmd.htm?WRK=8&BRK=2", &type, &st);
+        const QString dafi = statValue(sim, "DAFI");
+        QVERIFY(dafi.startsWith('w'));
+        OpusFile f;
+        QString e;
+        QVERIFY(parseOpus(sim.handle("/" + dafi, &type, &st), &f, &e));
+        QVERIFY(f.param("NSS", opus::kAcquisition).toInt() < 200);
     }
 };
 

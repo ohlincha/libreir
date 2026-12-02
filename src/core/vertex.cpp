@@ -4,6 +4,8 @@
 #include "core/trafficlog.h"
 
 #include <QDateTime>
+#include <QJsonArray>
+#include <QSet>
 #include <QRegularExpression>
 #include <QTcpSocket>
 #include <QThread>
@@ -78,17 +80,93 @@ bool SimHttpTransport::get(const QString& pq, QByteArray* body, QString* content
 // ======================================================================= settings, allowlist, pages
 
 QJsonObject ScanSettings::toJson() const {
-    return {{"resolution", resolution}, {"scans", scans}, {"aperture_um", apertureUm}, {"low", low}, {"high", high}};
+    return {{"resolution", resolution}, {"scans", scans}, {"minutes", minutes}, {"aperture_um", apertureUm},
+            {"low", low}, {"high", high}, {"source", source}, {"low_pass", lowPass}, {"high_pass", highPass},
+            {"beamsplitter", beamsplitter}, {"detector", detector}, {"velocity", velocity}, {"acquisition", acquisition},
+            {"wanted_high", wantedHigh}, {"wanted_low", wantedLow}, {"phase_resolution", phaseResolution},
+            {"trigger", trigger}, {"preamp_sample", preampSample}, {"preamp_background", preampBackground},
+            {"filter", filter}, {"correlation", correlation}, {"wait_ready", waitReady}, {"gain_sample", gainSample},
+            {"gain_background", gainBackground}, {"delay_device", delayDevice}, {"delay_measure", delayMeasure},
+            {"repeat", repeat}, {"repeat_delay", repeatDelay}, {"live_view", liveView}};
+}
+
+QJsonObject ScanSettings::backgroundKey() const {
+    QJsonObject o = toJson();
+    for (const char* k : {"gain_sample", "preamp_sample", "repeat", "repeat_delay", "live_view"}) o.remove(k);
+    return o;
+}
+
+double ScanSettings::estimateSeconds() const {
+    const double vel = std::max(0.1, velocity.toDouble());
+    if (minutes > 0) return delayMeasure + minutes * 60 + 2;
+    return delayMeasure + 2 + scans * 0.841 * 4 / resolution * 10 / vel;
+}
+
+// a code from a list given as a number (10 -> "10.0", 120 -> "120.") or as the code itself
+static QString codeOf(const QJsonValue& v, const QString& key, const QString& dflt) {
+    const QVector<Choice> list = vertex::allowedChoices().value(key);
+    if (v.isString()) {
+        for (const Choice& c : list)
+            if (c.code == v.toString()) return c.code;
+        bool ok = false;
+        const double d = v.toString().toDouble(&ok);
+        if (!ok) return v.toString();   // refused by validate()
+        return codeOf(QJsonValue(d), key, dflt);
+    }
+    if (v.isDouble()) {
+        for (const Choice& c : list)
+            if (std::abs(c.code.toDouble() - v.toDouble()) < 1e-6) return c.code;
+        return QString::number(v.toDouble());
+    }
+    return dflt;
+}
+
+static int intOf(const QJsonValue& v, int dflt) {
+    if (v.isString()) {   // "0x4020" or "16416"
+        bool ok = false;
+        const QString s = v.toString().trimmed();
+        const int x = s.startsWith("0x", Qt::CaseInsensitive) ? s.mid(2).toInt(&ok, 16) : s.toInt(&ok);
+        return ok ? x : dflt;
+    }
+    return v.isDouble() ? int(std::lround(v.toDouble())) : dflt;
 }
 
 ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b) {
     ScanSettings s = b;
-    if (o.contains("resolution")) s.resolution = o["resolution"].toDouble(b.resolution);
-    if (o.contains("scans")) s.scans = o["scans"].toInt(b.scans);
-    if (o.contains("aperture_um")) s.apertureUm = o["aperture_um"].toInt(b.apertureUm);
+    auto dbl = [&](const char* k, double* v) { if (o.contains(k)) *v = o[k].toDouble(*v); };
+    auto in = [&](const char* k, int* v) { if (o.contains(k)) *v = intOf(o[k], *v); };
+    dbl("resolution", &s.resolution);
+    in("scans", &s.scans);
+    dbl("minutes", &s.minutes);
+    if (o.contains("scans") && !o.contains("minutes")) s.minutes = 0;   // scans given: count scans
+    in("aperture_um", &s.apertureUm);
     if (o.contains("aperture_mm")) s.apertureUm = int(std::lround(o["aperture_mm"].toDouble() * 1000));
-    if (o.contains("low")) s.low = o["low"].toDouble(b.low);
-    if (o.contains("high")) s.high = o["high"].toDouble(b.high);
+    dbl("low", &s.low);
+    dbl("high", &s.high);
+    in("source", &s.source);
+    if (o.contains("low_pass")) s.lowPass = codeOf(o["low_pass"], "LPF", s.lowPass);
+    in("high_pass", &s.highPass);
+    if (o.contains("high_pass") && o["high_pass"].isBool()) s.highPass = o["high_pass"].toBool() ? 1 : 0;
+    in("beamsplitter", &s.beamsplitter);
+    in("detector", &s.detector);
+    if (o.contains("velocity")) s.velocity = codeOf(o["velocity"], "VEL", s.velocity);
+    if (o.contains("acquisition")) s.acquisition = o["acquisition"].toString(s.acquisition).toUpper();
+    dbl("wanted_high", &s.wantedHigh);
+    dbl("wanted_low", &s.wantedLow);
+    dbl("phase_resolution", &s.phaseResolution);
+    in("trigger", &s.trigger);
+    in("preamp_sample", &s.preampSample);
+    in("preamp_background", &s.preampBackground);
+    in("filter", &s.filter);
+    in("correlation", &s.correlation);
+    in("wait_ready", &s.waitReady);
+    in("gain_sample", &s.gainSample);
+    in("gain_background", &s.gainBackground);
+    in("delay_device", &s.delayDevice);
+    in("delay_measure", &s.delayMeasure);
+    in("repeat", &s.repeat);
+    in("repeat_delay", &s.repeatDelay);
+    if (o.contains("live_view")) s.liveView = o["live_view"].toBool(s.liveView);
     return s;
 }
 
@@ -109,40 +187,262 @@ QJsonObject parseDiagnostics(const QByteArray& html) {
     return diag;
 }
 
-
-QStringList resolutions() { return {"4", "2"}; }
-QList<int> apertures() { return {8000, 4000}; }
-
-QString measureRequest(const ScanSettings& s) {
-    // exactly OPUS's request (2026-12-01), with RES, APT and NSS from the settings
-    return QStringLiteral("/cmd.htm?WRK=1&AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=%1&SRC=103&LPF=10.0"
-                          "&HPF=1&BMS=1&APT=0x%2&DTC=0x4020&VEL=10.0&AQM=DD&HFW=8000.000000&LFW=0.000000&PHR=32.000000"
-                          "&SON=0&PGN=3&OPF=1&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=%3&RDX=0&FSS=0&TSR=256&GNS=1"
-                          "&REP=1&DDM=0&DLR=0")
-        .arg(s.resolution, 0, 'f', 6)
-        .arg(QString::number(s.apertureUm, 16).toUpper().rightJustified(4, '0'))
-        .arg(s.scans);
+// cfg.htm, fieldset "COMBO Cmds": <TR><TD>OPF</TD><TD ID=OPF>*!1=Open@*!2=Filter ...@</TD></TR>
+Choices parseChoices(const QByteArray& html) {
+    Choices c;
+    static const QRegularExpression row(QStringLiteral("<TD ID=([A-Z0-9_]+)>(\\*![^<]*)</TD>"));
+    auto it = row.globalMatch(QString::fromLatin1(html));
+    while (it.hasNext()) {
+        const auto m = it.next();
+        if (m.captured(1).startsWith("AAR_")) continue;   // component records, not choices
+        QVector<Choice> list;
+        for (const QString& item : m.captured(2).split('@', Qt::SkipEmptyParts)) {
+            if (!item.startsWith("*!")) continue;
+            const QString e = item.mid(2);
+            const int eq = e.indexOf('=');
+            if (eq <= 0) continue;
+            list.append({e.left(eq), QString(e.mid(eq + 1)).replace("&amp;", "&")});
+        }
+        if (!list.isEmpty()) c[m.captured(1)] = list;
+    }
+    return c;
 }
 
-bool checkRequest(const QString& pq, QString* why) {
+// Harry's lists (cfg.htm, 2026-12-01): what OPUS offers in its dropdowns, so what LibreIR may send. AQM without SN
+// and CMA as OPUS's choices (0 off, 8 velocity, 44 on, 512 gate scans CTR): the values OPUS was seen to send.
+Choices allowedChoices() {
+    static const Choices c = [] {
+        Choices m;
+        auto add = [&](const char* key, std::initializer_list<std::pair<const char*, const char*>> items) {
+            for (const auto& [code, name] : items) m[key].append({QString::fromUtf8(code), QString::fromUtf8(name)});
+        };
+        add("OPF", {{"1", "Open"}, {"2", "Filter Polystyrene Foil"}, {"3", "Filter NG11"}, {"4", "Filter Polystyrene"},
+                    {"5", "Filter NG9"}, {"6", "Filter NG4"}});
+        add("SRC", {{"0", "Off"}, {"101", "MIR [left position]"}, {"103", "MIR"}, {"200", "Right Input"}});
+        add("APT", {{"250", "0.25 mm"}, {"500", "0.5 mm"}, {"1000", "1 mm"}, {"1500", "1.5 mm"}, {"2000", "2 mm"},
+                    {"2500", "2.5 mm"}, {"3000", "3 mm"}, {"3500", "3.5 mm"}, {"4000", "4 mm"}, {"5000", "5 mm"},
+                    {"6000", "6 mm"}, {"8000", "8 mm"}});
+        add("DTC", {{"16384", "LN-MCT Wide 2x2mm [Default address]"}, {"16416", "RT-DLaTGS [Internal Pos.1]"},
+                    {"16448", "LN-MCT Wide [Internal Pos.2]"}});
+        add("PGN", {{"0", "A"}, {"1", "B"}, {"2", "C"}, {"3", "Ref"}});
+        add("LPF", {{"5.00", "5 KHz"}, {"10.0", "10 KHz"}, {"20.0", "20 KHz"}, {"40.0", "40 KHz"}, {"80.0", "Open"}});
+        add("RDX", {{"0", "Off"}, {"2", "Detector cooled"}, {"8", "Sample temperature stable"}, {"16", "Vacuum control ready"}});
+        add("VEL", {{"1.60", "1.6 kHz"}, {"2.50", "2.5 kHz"}, {"5.00", "5 kHz"}, {"7.50", "7.5 kHz"}, {"10.0", "10 kHz"},
+                    {"20.0", "20 kHz"}, {"40.0", "40 kHz"}, {"60.0", "60 kHz"}, {"80.0", "80 kHz"}, {"120.", "120 kHz"},
+                    {"140.", "140 kHz"}, {"160.", "160 kHz"}});
+        add("AQM", {{"DD", "Double Sided,Forward-Backward"}, {"SD", "Single Sided,Forward-Backward"}, {"DN", "Double sided"}});
+        add("BMS", {{"1", "KBr"}});
+        add("CMA", {{"0", "Off"}, {"8", "Vel"}, {"44", "On"}, {"512", "Gate scans CTR"}});
+        add("GNS", {{"1", "x1"}, {"2", "x2"}, {"4", "x4"}, {"8", "x8"}, {"16", "x16"}, {"-1", "Automatic"}});
+        add("HPF", {{"0", "Open"}, {"1", "On"}});
+        add("SON", {{"0", "Off"}, {"1", "On"}, {"4", "Trigger Measurement"}, {"8", "Trigger Sequence"}});
+        return m;
+    }();
+    return c;
+}
+
+Choices offeredChoices(const Choices& bench) {
+    Choices out;
+    const Choices allowed = allowedChoices();
+    for (auto it = allowed.begin(); it != allowed.end(); ++it) {
+        const QVector<Choice> fromBench = bench.value(it.key());
+        if (fromBench.isEmpty() || it.key() == "CMA" || it.key() == "RDX") {   // CMA, RDX: bits; OPUS's own choices
+            out[it.key()] = it.value();
+            continue;
+        }
+        for (const Choice& c : fromBench)
+            for (const Choice& a : it.value())
+                if (a.code == c.code) out[it.key()].append(c);
+        if (out[it.key()].isEmpty()) out[it.key()] = it.value();
+    }
+    return out;
+}
+
+QJsonObject choicesToJson(const Choices& c) {
+    QJsonObject o;
+    for (auto it = c.begin(); it != c.end(); ++it) {
+        QJsonArray a;
+        for (const Choice& x : it.value()) a.append(QJsonObject{{"code", x.code}, {"name", x.name}});
+        o[it.key()] = a;
+    }
+    return o;
+}
+
+QByteArray simulatedConfigPage() {
+    QString rows;
+    // the bench's own lists (as Harry's, with the choices LibreIR does not offer)
+    Choices c = allowedChoices();
+    c["AQM"].append(Choice{"SN", "Single sided"});
+    c["CMA"] = {{"4", "ADC FS"}, {"8", "Vel"}, {"32", "IFG_Length_Diff"}, {"512", "Gate scans CTR"}};
+    c["RDX"].removeFirst();
+    c["VAC"] = {{"0", "Standby"}, {"1", "Evacuate instrument"}, {"2", "Vent instrument"},
+                {"3", "Evacuate interferometer compartment"}, {"4", "Evacuate sample compartment"},
+                {"5", "Vent sample compartment"}};
+    c["CHN"] = {{"1", "Sample Compartment"}};
+    c["SOT"] = {{"0", "Scans"}, {"1", "Minutes"}};
+    for (auto it = c.begin(); it != c.end(); ++it) {
+        QString list;
+        for (const Choice& x : it.value()) list += "*!" + x.code + "=" + x.name + "@";
+        rows += QStringLiteral("<TR><TD>%1</TD><TD ID=%1>%2</TD></TR>\n").arg(it.key(), list);
+    }
+    return ("<HTML><HEAD><TITLE>Optics Config</TITLE></HEAD><BODY><H2>VERTEX 80V SN_SIM Optics Config</H2>\n"
+            "<FIELDSET><LEGEND><B>COMBO Cmds</B></LEGEND>\n<TABLE BORDER>\n" + rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
+}
+
+QStringList resolutions() { return {"4", "2"}; }
+QList<int> apertures() {
+    QList<int> a;
+    for (const Choice& c : allowedChoices().value("APT")) a << c.code.toInt();
+    return a;
+}
+
+static bool inList(const char* key, const QString& code) {
+    for (const Choice& c : allowedChoices().value(key))
+        if (c.code == code) return true;
+    return false;
+}
+
+bool validate(const ScanSettings& s, QString* why) {
+    auto no = [&](const QString& m) { return fail(why, m); };
+    if (!resolutions().contains(QString::number(s.resolution))) return no("resolution: 4 or 2 cm-1 (seen from OPUS)");
+    if (s.minutes <= 0 && (s.scans < 1 || s.scans > 1000)) return no("scans: 1 to 1000");
+    if (s.minutes < 0 || s.minutes > 600 || (s.minutes > 0 && s.minutes < 0.1)) return no("minutes: 0.1 to 600 (0: count scans)");
+    if (!inList("APT", QString::number(s.apertureUm))) return no("aperture: one of the bench's (0.25 to 8 mm)");
+    if (s.low < 350 || s.high > 7900 || s.low >= s.high) return no("range: within 350 to 7900 cm-1, low below high");
+    if (!inList("SRC", QString::number(s.source))) return no("source: 103 MIR, 101 MIR left, 200 right input, 0 off");
+    if (!inList("LPF", s.lowPass)) return no("low-pass filter: 5.00, 10.0, 20.0, 40.0 or 80.0 (open) kHz");
+    if (!inList("HPF", QString::number(s.highPass))) return no("high-pass filter: 1 on or 0 open");
+    if (!inList("BMS", QString::number(s.beamsplitter))) return no("beamsplitter: 1 (KBr)");
+    if (!inList("DTC", QString::number(s.detector))) return no("detector: 0x4020 RT-DLaTGS, 0x4040 LN-MCT, 0x4000 LN-MCT 2x2 mm");
+    if (!inList("VEL", s.velocity)) return no("velocity: one of the bench's (1.60 to 160. kHz)");
+    if (!inList("AQM", s.acquisition)) return no("acquisition: DD, SD or DN (as OPUS sent)");
+    if (s.wantedLow < 0 || s.wantedHigh > 15800 || s.wantedLow >= s.wantedHigh) return no("wanted range: 0 to 15800 cm-1, low below high");
+    if (s.phaseResolution != 16 && s.phaseResolution != 32) return no("phase resolution: 16 or 32 cm-1 (seen from OPUS)");
+    if (!inList("SON", QString::number(s.trigger))) return no("trigger: 0 off, 1 on, 4 measurement, 8 sequence");
+    if (!inList("PGN", QString::number(s.preampSample)) || !inList("PGN", QString::number(s.preampBackground)))
+        return no("preamp: 0 A, 1 B, 2 C, 3 Ref");
+    if (!inList("OPF", QString::number(s.filter))) return no("optical filter: 1 to 6");
+    if (!inList("CMA", QString::number(s.correlation))) return no("correlation: 0 off, 8 velocity, 44 on, 512 gate scans CTR");
+    if (!inList("RDX", QString::number(s.waitReady))) return no("wait for: 0, 2 detector cooled, 8 sample temperature, 16 vacuum");
+    if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
+        return no("gain: 1, 2, 4, 8, 16 or -1 (automatic)");
+    if (s.delayDevice < 0 || s.delayDevice > 600 || s.delayMeasure < 0 || s.delayMeasure > 600) return no("delays: 0 to 600 s");
+    if (s.repeat < 1 || s.repeat > 100) return no("repeat: 1 to 100");
+    if (s.repeatDelay < 0 || s.repeatDelay > 3600) return no("repeat delay: 0 to 3600 s");
+    return true;
+}
+
+static QString hex4(int v) { return "0x" + QString::number(v, 16).toUpper().rightJustified(4, '0'); }
+static QString f6(double v) { return QString::number(v, 'f', 6); }
+
+// The fixed head of OPUS's request on Harry (2026-12-01): ITC=1, operator "Administrator", no sample name or form.
+static const char* kHead = "AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=";
+
+QString measureRequest(const ScanSettings& s, bool sample, int repLeft) {
+    // OPUS's order (Harry 2026-12-01, OPUS 6.5 and 7.0 the same)
+    QString q = QStringLiteral("/cmd.htm?WRK=1&") + kHead;
+    q += QStringLiteral("&DLY=%1&DEL=%2&RES=%3&SRC=%4&LPF=%5&HPF=%6&BMS=%7&APT=%8&DTC=%9")
+             .arg(s.delayDevice).arg(s.delayMeasure).arg(f6(s.resolution)).arg(s.source).arg(s.lowPass)
+             .arg(s.highPass).arg(s.beamsplitter).arg(hex4(s.apertureUm), hex4(s.detector));
+    q += QStringLiteral("&VEL=%1&AQM=%2&HFW=%3&LFW=%4&PHR=%5&SON=%6&PGN=%7&OPF=%8&CMA=%9")
+             .arg(s.velocity, s.acquisition, f6(s.wantedHigh), f6(s.wantedLow), f6(s.phaseResolution))
+             .arg(s.trigger).arg(sample ? s.preampSample : s.preampBackground).arg(s.filter).arg(s.correlation);
+    q += "&COR=1&LCL=0&LCH=32768&CHN=1";
+    q += s.minutes > 0 ? "&SOT=1&MIN=" + f6(s.minutes) : "&SOT=0&NSS=" + QString::number(s.scans);
+    q += QStringLiteral("&RDX=%1&FSS=0&TSR=256&GNS=%2&REP=%3&DDM=%4&DLR=%5")
+             .arg(s.waitReady).arg(sample ? s.gainSample : s.gainBackground).arg(repLeft)
+             .arg(sample && s.liveView ? 1 : 0).arg(s.repeatDelay);
+    return q;
+}
+
+// OPUS 6.5's Check Signal (emulated 2026-12-02): its own RES, AQM ("DN" as two bytes), range, one scan, gain x1,
+// TSR=0; the optics as in the experiment (aperture, filters, phase resolution followed it). Delays, trigger, wait
+// conditions and correlation off (as sent).
+QString checkSignalRequest(const ScanSettings& s) {
+    QString q = QStringLiteral("/cmd.htm?WRK=3&") + kHead;
+    q += QStringLiteral("&DLY=0&DEL=0&RES=14.217618&SRC=%1&LPF=%2&HPF=%3&BMS=%4&APT=%5&DTC=%6&VEL=%7")
+             .arg(s.source).arg(s.lowPass).arg(s.highPass).arg(s.beamsplitter).arg(hex4(s.apertureUm), hex4(s.detector), s.velocity);
+    q += QStringLiteral("&AQM=0x4e44&HFW=15789.797586&LFW=10.000000&PHR=%1&SON=0&PGN=%2&OPF=%3&CMA=0")
+             .arg(f6(s.phaseResolution)).arg(s.preampBackground).arg(s.filter);
+    q += "&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=1&RDX=0&FSS=0&TSR=0&GNS=1&REP=1&DLR=0";
+    return q;
+}
+
+bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int* repLeft, bool* preview) {
+    if (!pq.startsWith("/cmd.htm?WRK=1&") && !pq.startsWith("/cmd.htm?WRK=3&")) return false;
+    QMap<QString, QString> v;
+    for (const QString& kv : pq.section('?', 1).split('&')) {
+        const int eq = kv.indexOf('=');
+        if (eq <= 0 || v.contains(kv.left(eq))) return false;   // repeated names (OPUS's alignment steps): no
+        v[kv.left(eq)] = kv.mid(eq + 1);
+    }
+    ScanSettings s;
+    auto num = [&](const char* k, bool* ok) { return v.value(k).toDouble(ok); };
+    auto toInt = [&](const char* k, int* x) {
+        bool ok = false;
+        const QString t = v.value(k);
+        *x = t.startsWith("0x") ? t.mid(2).toInt(&ok, 16) : t.toInt(&ok);
+        return ok;
+    };
+    bool ok = true, o;
+    s.delayDevice = int(num("DLY", &o)); ok &= o;
+    s.delayMeasure = int(num("DEL", &o)); ok &= o;
+    s.resolution = num("RES", &o); ok &= o;
+    ok &= toInt("SRC", &s.source) && toInt("HPF", &s.highPass) && toInt("BMS", &s.beamsplitter) &&
+          toInt("APT", &s.apertureUm) && toInt("DTC", &s.detector) && toInt("SON", &s.trigger) &&
+          toInt("PGN", &s.preampSample) && toInt("OPF", &s.filter) && toInt("CMA", &s.correlation) &&
+          toInt("RDX", &s.waitReady) && toInt("GNS", &s.gainSample) && toInt("REP", repLeft) && toInt("DLR", &s.repeatDelay);
+    s.preampBackground = s.preampSample;
+    s.gainBackground = s.gainSample;
+    s.lowPass = v.value("LPF");
+    s.velocity = v.value("VEL");
+    s.acquisition = v.value("AQM");
+    s.wantedHigh = num("HFW", &o); ok &= o;
+    s.wantedLow = num("LFW", &o); ok &= o;
+    s.phaseResolution = num("PHR", &o); ok &= o;
+    if (v.value("SOT") == "1") {
+        s.minutes = num("MIN", &o);
+        ok &= o;
+    } else {
+        ok &= toInt("NSS", &s.scans);
+    }
+    *preview = v.value("WRK") == "3";
+    *sample = v.value("DDM") == "1";
+    s.liveView = *sample;
+    s.repeat = std::max(1, *repLeft);
+    *out = s;
+    return ok;
+}
+
+bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
     static const QSet<QString> exact = {
         "/opuslinks.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/cmd.htm?WRK=8&UNI=ITC%3d1",
-        "/cmd.htm?WRK=8&BRK=2",   // Stop. Never BRK=1 (Abort): OPUS crashed on the bench's answer to it
+        "/cmd.htm?WRK=8&BRK=2",    // Stop
+        "/cmd.htm?WRK=8&ABP=-1",   // leaving Check Signal (OPUS 6.5)
         "/cmd.htm?WRK=8&UNI=VAC%3d1", "/cmd.htm?WRK=8&UNI=VAC%3d2", "/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=VAC%3d5"};
     if (exact.contains(pq)) return true;
+    // Abort: the bench's answer to it crashed OPUS on Harry; only when the operator asks for it explicitly
+    if (pq == "/cmd.htm?WRK=8&BRK=1")
+        return operatorAbort || fail(why, "Abort (BRK=1) only on the operator's explicit Abort");
     static const QRegularExpression cfg("^/cfg\\.htm\\?UTC=\\d{9,11}&TIZ=-?\\d{1,5}&DAL=0&IAM=DCG9YQ4J$"),
-        file("^/[wda]\\d{1,9}\\.0$"), wrk1("^/cmd\\.htm\\?WRK=1&.*RES=([0-9.]+)&.*APT=0x([0-9A-F]{4})&.*NSS=(\\d+)&");
+        file("^/[wda]\\d{1,9}\\.0$");
     if (cfg.match(pq).hasMatch() || file.match(pq).hasMatch()) return true;
-    const auto m = wrk1.match(pq);
-    if (m.hasMatch()) {
-        ScanSettings s;
-        s.resolution = m.captured(1).toDouble();
-        s.apertureUm = m.captured(2).toInt(nullptr, 16);
-        s.scans = m.captured(3).toInt();
-        if (!resolutions().contains(QString::number(s.resolution))) return fail(why, "resolution not seen from OPUS (4 or 2 cm-1)");
-        if (!apertures().contains(s.apertureUm)) return fail(why, "aperture not seen from OPUS (8 or 4 mm)");
-        if (s.scans < 1 || s.scans > 1000) return fail(why, "scans 1 to 1000");
-        if (pq != measureRequest(s)) return fail(why, "not OPUS's measure request");
+    ScanSettings s;
+    bool sample = false, preview = false;
+    int rep = 1;
+    if (parseMeasureRequest(pq, &s, &sample, &rep, &preview)) {
+        if (preview) {   // Check Signal: its own fixed values, the experiment's optics
+            ScanSettings opt;   // the fixed values are checked by the exact comparison below
+            opt.source = s.source; opt.lowPass = s.lowPass; opt.highPass = s.highPass; opt.beamsplitter = s.beamsplitter;
+            opt.apertureUm = s.apertureUm; opt.detector = s.detector; opt.velocity = s.velocity;
+            opt.phaseResolution = s.phaseResolution; opt.preampBackground = s.preampSample; opt.filter = s.filter;
+            if (!validate(opt, why)) return false;
+            if (pq != checkSignalRequest(opt)) return fail(why, "not OPUS 6.5's Check Signal request");
+            return true;
+        }
+        if (!validate(s, why)) return false;
+        if (rep < 1 || rep > s.repeat) return fail(why, "REP: 1 to 100");
+        if (pq != measureRequest(s, true, rep)) return fail(why, "not OPUS's measure request");
         return true;
     }
     return fail(why, "not a request OPUS was seen to send");
@@ -199,6 +499,9 @@ bool VertexDriver::connectBench(QJsonObject* id, QString* error) {
     (*id)["serial"] = name.section(" SN_", 1);
     const QDateTime now = QDateTime::currentDateTime();
     if (!req(QStringLiteral("/cfg.htm?UTC=%1&TIZ=%2&DAL=0&IAM=DCG9YQ4J").arg(now.toSecsSinceEpoch()).arg(now.offsetFromUtc()), &b, error)) return false;
+    // the lists OPUS fills its dropdowns from
+    m_choices = vertex::parseChoices(b);
+    (*id)["bench_lists"] = int(m_choices.size());
     if (!req("/msg.htm", &b, error)) return false;
     (*id)["message"] = QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().section("Messages", 1).trimmed();
     if (!req("/opt_comp.htm", &b, error)) return false;
@@ -241,38 +544,108 @@ bool VertexDriver::stopScan(QString* error) {
     return req("/cmd.htm?WRK=8&BRK=2", &b, error);
 }
 
+bool VertexDriver::abortScan(QString* error) {
+    QString why;
+    const QString pq = "/cmd.htm?WRK=8&BRK=1";
+    if (!vertex::checkRequest(pq, &why, true)) return fail(error, why);
+    QByteArray b;
+    QString t;
+    return m_io->get(pq, &b, &t, 8000, error);   // the bench answers with its menu page (seen); not retried
+}
+
 bool VertexDriver::vacuum(int code, QString* error) {
     if (code != 1 && code != 2 && code != 4 && code != 5) return fail(error, "vacuum code 1, 2, 4 or 5");
     QByteArray b;
     return req(QStringLiteral("/cmd.htm?WRK=8&UNI=VAC%3d%1").arg(code), &b, error);
 }
 
-bool VertexDriver::measure(const ScanSettings& s, const Progress& progress, const std::atomic_bool& stop,
+// the interferogram of a file from the bench: w/a files block 0x0807; progress files (d) block 0x500807 between a
+// 32-byte header and a 152-byte trailer whose first int32 is the scans so far
+static bool interferogram(const OpusFile& f, QVector<float>* ifg, int* scansSoFar, QString* error) {
+    if (const QVector<float>* d = f.data(opus::kSampleIfg)) {
+        *ifg = *d;
+        return true;
+    }
+    const QVector<float>* p = f.data(0x500807);
+    const int npt = f.param("NPT", 0x500817).toInt();
+    if (!p || npt <= 0 || p->size() < 8 + npt + 38) return fail(error, "the file has no interferogram");
+    *ifg = p->mid(8, npt);
+    if (scansSoFar) {
+        qint32 n;
+        std::memcpy(&n, p->constData() + 8 + npt, 4);
+        *scansSoFar = n;
+    }
+    return true;
+}
+
+static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, bool preview, Spectrum* sc, OpusFile* f,
+                                int* scansSoFar, QString* error) {
+    if (!parseOpus(file, f, error)) return false;
+    QVector<float> ifg;
+    if (!interferogram(*f, &ifg, scansSoFar, error)) return false;
+    FtParams p;
+    p.laserWavenumber = f->param("LWN").toDouble() > 0 ? f->param("LWN").toDouble() : p.laserWavenumber;
+    const QVariant csf = f->param("CSF", opus::kSampleIfgParams).isValid() ? f->param("CSF", opus::kSampleIfgParams)
+                                                                           : f->param("CSF", 0x500817);
+    p.csf = csf.toDouble() > 0 ? csf.toDouble() : 1.0;
+    const QString aqm = f->param("AQM").toString();
+    // forward-backward modes hold two sweeps; previews (a files) one (seen)
+    p.sweeps = !preview && (aqm.startsWith("DD") || aqm.startsWith("SD")) ? 2 : 1;
+    p.low = s.low;
+    p.high = s.high;
+    return singleChannel(ifg, p, sc, error);
+}
+
+bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                            QByteArray* file, Spectrum* sc, QString* error) {
     BenchStatus before;
     if (!status(&before, error)) return false;
     if (before.state != "IDL" && before.state != "SET")
         return fail(error, "the bench is busy (" + before.state + "); wait or Stop");
     QByteArray b;
-    if (!req(vertex::measureRequest(s), &b, error)) return false;
+    if (!req(vertex::measureRequest(s, run.sample, run.repLeft), &b, error)) return false;
     if (!b.contains("Call stat.htm")) return fail(error, "the bench did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
     t.start();
-    const qint64 limitMs = qint64(60 + s.scans * 4.0 * (s.resolution < 4 ? 2 : 1)) * 1000;
+    const qint64 limitMs = qint64(90 + 3 * s.estimateSeconds() + s.delayDevice + s.repeatDelay) * 1000;
     BenchStatus st;
-    bool started = false;
+    bool started = false, stopped = false;
+    qint64 stoppedAt = 0;
+    QString lastProgress;
     while (true) {
         QThread::msleep(sim ? 40 : 700);
         if (!status(&st, error)) return false;
         if (st.state != "IDL") started = true;
-        if (progress) progress(std::max(0, s.scans - st.restScans), s.scans, st);
-        if (stop) {
+        const int total = s.minutes > 0 ? std::max(1, st.scan + st.restScans) : s.scans;
+        if (progress) progress(std::max(0, total - st.restScans), total, st);
+        if (run.abort && *run.abort) {   // the operator's Abort: BRK=1, nothing kept
             QString e;
-            stopScan(&e);
-            return fail(error, "stopped");
+            abortScan(&e);
+            return fail(error, "aborted");
+        }
+        if (stop && !stopped) {   // OPUS's Stop: BRK=2; the bench may still give the scans so far
+            stopped = true;
+            stoppedAt = t.elapsed();
+            QString e;
+            if (!stopScan(&e)) return fail(error, "stop: " + e);
+        }
+        // DDM=1: progress files while the run goes on (the bench waits in SFW until each is fetched)
+        if (!st.intermediateFile.isEmpty() && st.intermediateFile != lastProgress && st.intermediateFile.startsWith('d')) {
+            lastProgress = st.intermediateFile;
+            QByteArray pf;
+            if (!req("/" + st.intermediateFile, &pf, error, 30000)) return false;
+            if (run.live) {
+                Spectrum live;
+                OpusFile f;
+                int n = 0;
+                QString e;
+                if (fileToSingleChannel(pf, s, false, &live, &f, &n, &e)) run.live(live, n);
+            }
         }
         if (st.state == "IDL" && st.resultFile.startsWith('w') && st.resultFile != before.resultFile) break;
+        if (stopped && (st.state == "IDL" || t.elapsed() - stoppedAt > 15000) && t.elapsed() - stoppedAt > 3000)
+            return fail(error, "stopped");
         if (st.state == "IDL" && started && st.resultFile == before.resultFile && t.elapsed() > 3000)
             return fail(error, "the bench went idle without a result");
         if (t.elapsed() > limitMs) return fail(error, "no result in time (state " + st.state + ")");
@@ -280,23 +653,68 @@ bool VertexDriver::measure(const ScanSettings& s, const Progress& progress, cons
     QString type;
     if (!req("/" + st.resultFile, file, error, 30000, &type)) return false;
     OpusFile f;
-    if (!parseOpus(*file, &f, error)) return false;
-    const QVector<float>* ifg = f.data(opus::kSampleIfg);
-    if (!ifg) return fail(error, "the result file has no interferogram");
-    FtParams p;
-    p.laserWavenumber = f.param("LWN").toDouble() > 0 ? f.param("LWN").toDouble() : p.laserWavenumber;
-    p.csf = f.param("CSF", opus::kSampleIfgParams).toDouble() > 0 ? f.param("CSF", opus::kSampleIfgParams).toDouble() : 1.0;
-    p.sweeps = f.param("AQM").toString().startsWith("DD") ? 2 : 1;
-    p.low = s.low;
-    p.high = s.high;
-    if (!singleChannel(*ifg, p, sc, error)) return false;
+    if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error)) return false;
+    const int done = f.param("NSS", opus::kAcquisition).toInt();
     sc->meta["result_file"] = st.resultFile;
     sc->meta["resolution"] = s.resolution;
-    sc->meta["scans"] = s.scans;
+    sc->meta["scans"] = done > 0 ? done : s.scans;
+    if (s.minutes > 0) sc->meta["minutes"] = s.minutes;
+    if (stopped) sc->meta["stopped_early"] = true;
     sc->meta["aperture_mm"] = s.apertureUm / 1000.0;
     for (const char* k : {"SRC", "BMS", "DTC", "VEL", "INS", "SRN"})
         if (f.param(k).isValid()) sc->meta[QString::fromLatin1(k).toLower()] = f.param(k).toString();
     return true;
+}
+
+bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
+                               QString* error) {
+    const bool sim = m_io->isSimulated();
+    bool good = true;
+    QString err;
+    for (int i = 0; good && !stop && (count <= 0 || i < count); ++i) {
+        BenchStatus before;
+        if (!(good = status(&before, &err))) break;
+        QByteArray b;
+        if (!(good = req(vertex::checkSignalRequest(s), &b, &err))) break;
+        QElapsedTimer t;
+        t.start();
+        BenchStatus st;
+        // one scan: wait for its a<N>.0 even if asked to stop meanwhile (OPUS 6.5 leaves without BRK)
+        while (true) {
+            QThread::msleep(sim ? 20 : 250);
+            if (!(good = status(&st, &err))) break;
+            if (st.state == "IDL" && st.resultFile.startsWith('a') && st.resultFile != before.resultFile) break;
+            if (t.elapsed() > 20000) {
+                good = fail(&err, "no preview in time (state " + st.state + ")");
+                break;
+            }
+        }
+        if (!good) break;
+        QByteArray file;
+        if (!(good = req("/" + st.resultFile, &file, &err, 30000))) break;
+        Spectrum sc;
+        OpusFile f;
+        ScanSettings range = s;
+        range.low = 400;
+        range.high = 7500;
+        if (!(good = fileToSingleChannel(file, range, true, &sc, &f, nullptr, &err))) break;
+        QVector<float> ifg;
+        interferogram(f, &ifg, nullptr, &err);
+        int at = 0;
+        for (int k = 0; k < ifg.size(); ++k)
+            if (std::abs(ifg[k]) > std::abs(ifg[at])) at = k;
+        const QVariant pka = f.param("PKA", opus::kInstrument);
+        const double peak = pka.isValid() ? std::abs(pka.toDouble()) : (ifg.isEmpty() ? 0 : std::abs(ifg[at]) * 32768);
+        sc.title = "Check signal";
+        sc.meta["result_file"] = st.resultFile;
+        if (preview) preview(sc, peak, at);
+    }
+    // leaving Check Signal, as OPUS 6.5 does
+    QByteArray b;
+    QString e2;
+    const bool left = req("/cmd.htm?WRK=8&ABP=-1", &b, &e2);
+    if (!good) return fail(error, err);
+    return left || fail(error, e2);
 }
 
 // ======================================================================= simulator
@@ -315,7 +733,7 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
     *status = 200;
     const double t = now();
     if (pq == "/opuslinks.htm") return page("OPUS private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>");
-    if (pq.startsWith("/cfg.htm")) return page("Config", "OK");
+    if (pq.startsWith("/cfg.htm")) return vertex::simulatedConfigPage();
     if (pq == "/msg.htm") return page("Messages", "<P>No error</P>");
     if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Vertex 80V (simulated)</P>");
     if (pq == "/diag.htm") {   // the structure Harry's page has (names inside links, coloured result cells)
@@ -330,9 +748,17 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
         const QUrlQuery q(pq.section('?', 1));
         m_meas.resolution = q.queryItemValue("RES").toDouble();
         if (m_meas.resolution <= 0) m_meas.resolution = 4;
-        m_meas.scans = std::max(1, q.queryItemValue("NSS").toInt());
         m_meas.apertureUm = q.queryItemValue("APT").mid(2).toInt(nullptr, 16);
         m_preview = pq.startsWith("/cmd.htm?WRK=3&");
+        // one scan takes 0.841 s at 4 cm-1 and 10 kHz (recorded); half as long at 20 kHz
+        const double vel = q.queryItemValue("VEL").toDouble() > 0 ? q.queryItemValue("VEL").toDouble() : 10.0;
+        m_scanTime = 0.841 * 4 / m_meas.resolution * 10 / vel;
+        m_meas.minutes = q.queryItemValue("SOT") == "1" ? q.queryItemValue("MIN").toDouble() : 0;
+        m_meas.scans = m_meas.minutes > 0 ? std::max(1, int(m_meas.minutes * 60 / m_scanTime))
+                                          : std::max(1, q.queryItemValue("NSS").toInt());
+        m_setup = 0.5 + q.queryItemValue("DEL").toDouble();   // the delay before the measurement
+        // a new run: an earlier result that was never fetched is no longer listed
+        m_result.clear();
         m_progress = !m_preview && q.queryItemValue("DDM") == "1";
         m_measQuery = pq.section('?', 1);
         if (m_sampleFollowsDdm) m_sample = m_progress;
@@ -340,13 +766,25 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
         m_progressFile.clear();
         m_measuring = true;
         m_measStart = t;
-        m_measDur = 0.5 + m_meas.scans * 0.841 * 4 / m_meas.resolution;   // recorded: 8.41 s for 10 at 4 cm-1
+        m_measDur = m_setup + m_meas.scans * m_scanTime;   // recorded: 8.41 s for 10 at 4 cm-1
         // the bench's answer (recorded): a page that sends a browser on to stat.htm
         return "<HTML><HEAD><META HTTP-EQUIV=\"refresh\" content=\"0; URL=stat.htm\">\n"
                "<META HTTP-EQUIV=\"PRAGMA\" CONTENT=\"NO-CACHE\"><BODY>\nCall stat.htm</BODY></HTML>";
     }
-    if (pq == "/cmd.htm?WRK=8&BRK=2" || pq == "/cmd.htm?WRK=8&BRK=1") {   // Stop; Abort (only an emulated bench sees it)
+    if (pq == "/cmd.htm?WRK=8&BRK=2" || pq == "/cmd.htm?WRK=8&BRK=1") {   // Stop; Abort
+        // Stop ends a measurement with the scans done so far (as OPUS's Stop saves them; the real bench's answer to
+        // a Stop during WRK=1 is not recorded); Abort and a stopped preview leave no result
+        if (m_measuring && !m_preview && pq.endsWith("BRK=2")) {
+            const int done = std::min(m_meas.scans, int(std::max(0.0, t - m_measStart - m_setup) / m_scanTime));
+            if (done >= 1) {
+                m_meas.scans = done;
+                m_measDur = 0;   // the next stat.htm lists the result
+                m_progressFile.clear();
+                return page("EWS Menu", "");
+            }
+        }
         m_measuring = false;
+        m_progressFile.clear();
         return page("EWS Menu", "");
     }
     if (pq.startsWith("/cmd.htm?WRK=8&UNI=VAC%3d")) {
@@ -400,12 +838,12 @@ QByteArray VertexSimulator::statPage() {
             } else {
                 m_result = QStringLiteral("w%1.0").arg(m_fileNo);
             }
-        } else if (e < 0.5) {
+        } else if (e < m_setup) {
             state = "SET";
             rest = m_meas.scans;
         } else {
             state = "SCN";
-            scan = std::min(m_meas.scans, int((e - 0.5) / (m_measDur - 0.5) * m_meas.scans));
+            scan = std::min(m_meas.scans, int((e - m_setup) / m_scanTime));
             rest = m_meas.scans - scan;
             restTime = m_measDur - e;
             if (m_progress && scan >= m_lastProgressScan + 2 && rest > 0) {   // DDM=1: d<N>.0 about every 2 scans (SFW)
@@ -540,6 +978,8 @@ QByteArray VertexSimulator::resultFile(int n) {
         const float k = got > 0 ? float(want / got / csf) : 1.0f;
         for (float& v : ifg) v *= k;
     }
+    if (kind == 1)   // previews (a files): one scan as it is, CSF 1 (seen)
+        for (float& v : ifg) v *= float(csf);
     float mx = -1e30f, mn = 1e30f;
     int pkl = 0;
     for (int i = 0; i < ifg.size(); ++i) {
@@ -585,7 +1025,7 @@ QByteArray VertexSimulator::resultFile(int n) {
         f64(t, 144, t0);
         QVector<float> words(8 + ifg.size() + 38);
         memcpy(words.data(), h.constData(), 32);
-        memcpy(words.data() + 8, ifg.constData(), ifg.size() * 4);
+        for (int i = 0; i < ifg.size(); ++i) words[8 + i] = float(ifg[i] * csf);   // the average so far (CSF 1, seen)
         memcpy(words.data() + 8 + ifg.size(), t.constData(), 152);
         d.data = words;
     }

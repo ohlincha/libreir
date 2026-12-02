@@ -4,8 +4,26 @@ Open software for Bruker FTIR spectrometers. It drives a **VERTEX 80v** over its
 background and samples, computes the spectrum from the interferograms on the PC (the same way OPUS does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS, JCAMP-DX and CSV files.
 
-**First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else is untested on real hardware. The driver follows a recording of OPUS talking to the bench and was tested against a
+**First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
+is untested on real hardware, including everything new in 0.3.0. The driver follows a recording of OPUS talking to the
+bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.3.0 (all untested on Harry)
+
+- **Every measurement setting OPUS sends**, sent the same way and in the same order (checked against OPUS's own
+  requests): resolution, scans or a time in minutes, aperture, the range shown and *Live view during the sample* in
+  the panel; under **Advanced settings…**: source, beamsplitter, optical filter, detector, scanner velocity, gain and
+  preamp (sample and background apart), high- and low-pass filters, the wanted range sent to the bench, acquisition
+  mode (DD, SD, DN), correlation mode, phase resolution, delays, wait-for-ready, external trigger, repeated
+  measurements. The choices come from the bench's own lists, read on connect. Defaults are what OPUS sent on Harry.
+- **Stop** keeps the scans measured so far (as OPUS's Stop); **Measure → Abort** discards the run, after a
+  warning (the bench's answer to OPUS's Abort crashed OPUS on Harry; LibreIR sends it once and never retries).
+- **Check signal**: one-scan previews over and over (as OPUS 6.5's Check Signal), with the interferogram's peak
+  amplitude; nothing is saved.
+- **Live view**: the sample's spectrum as the scans come in. **Repeat the sample**: n files against one background.
+- Only the defaults, 4 and 2 cm⁻¹, 8 and 4 mm, and 10 and 20 scans have been used on Harry. LibreIR's spectrum
+  calculation is checked for the double-sided forward-backward mode (DD) only.
 
 ## Using it
 
@@ -29,8 +47,10 @@ measurement is also saved corrected (`_baseline_corrected.csv`).
 **Zoom:** drag a box; Ctrl+wheel or + / − for the cm⁻¹ axis; the wheel stretches the y axis (0 stays put); a touchpad
 pinch; double-click or 0 shows everything.
 
-Settings: resolution 4 or 2 cm⁻¹, scans 1–1000, aperture 8 or 4 mm (the values OPUS was seen to use), and the range
-shown. Vacuum: vent or evacuate the sample room or the bench (click the vacuum status in the top bar).
+Settings: resolution 4 or 2 cm⁻¹ (the values OPUS was seen to send), scans 1–1000 or minutes, aperture (the bench's
+list), and the range shown; the rest under *Advanced settings…* (see above). A background is needed again when a
+setting it depends on changes (not for the sample's own gain, preamp, repeats or live view). Vacuum: vent or evacuate
+the sample room or the bench (click the vacuum status in the top bar).
 
 ## For agents and scripts
 
@@ -39,8 +59,10 @@ simulator; `LibreIRCLI --remote state` reads the running program's session. See 
 
 ## Safety
 
-- LibreIR sends only requests OPUS was seen to send (checked right before each one), with parameters inside the
-  values seen. It never sends OPUS's *Abort* (`BRK=1`): the bench's answer to it crashed OPUS. *Stop* is supported.
+- LibreIR sends only requests OPUS was seen to send (checked right before each one), with each value from the
+  bench's lists or among those OPUS sent. OPUS's *Abort* (`BRK=1`, whose answer crashed OPUS on Harry) is sent only
+  when the operator chooses *Measure → Abort* and confirms; *Stop* is the normal way. Nothing from OPUS's service,
+  diagnostics, alignment or direct-command pages is ever sent.
 - Nothing is sent without an action by the operator (or an agent acting for them).
 
 Author: C. André Ohlin, Umeå University.

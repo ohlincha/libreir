@@ -8,7 +8,9 @@
 //             pressures and vacuum states), polled every ~2.3 s by OPUS
 //   measure:  cmd.htm?WRK=1&... (the bench answers "Call stat.htm"), poll stat.htm until idle, then GET the result
 //             file named in DAFI (w<N>.0: an OPUS file with the interferogram); the spectrum is computed on the PC
-//   stop:     cmd.htm?WRK=8&BRK=2 (OPUS's Stop). Never BRK=1 (OPUS's Abort): it crashed OPUS.
+//   stop:     cmd.htm?WRK=8&BRK=2 (OPUS's Stop). BRK=1 (OPUS's Abort; the bench's answer crashed OPUS on Harry)
+//             only on the operator's explicit Abort.
+//   check signal (OPUS 6.5): cmd.htm?WRK=3&... (one scan, a<N>.0) repeated; leaving it: cmd.htm?WRK=8&ABP=-1
 //   vacuum:   cmd.htm?WRK=8&UNI=VAC%3d<n>: 1 evacuate bench, 2 vent bench, 4 evacuate sample room, 5 vent it
 //
 // Every request goes through vertex::checkRequest (forms OPUS was seen to send) right before it is sent.
@@ -50,24 +52,68 @@ private:
     quint16 m_port;
 };
 
-// ---- the scan settings LibreIR may send (values within those OPUS was seen to send, or marked as not yet seen)
+// ---- the scan settings LibreIR may send: every parameter of OPUS's measure request (WRK=1), in OPUS's order.
+// Defaults: what OPUS sent on Harry (2026-12-01). Codes are the bench's own (cfg.htm lists, read on connect);
+// values are limited to those lists (as OPUS's dropdowns) or to what OPUS was seen to send.
 struct ScanSettings {
-    double resolution = 4;   // cm-1 (RES): 4 and 2 seen
-    int scans = 10;          // NSS: 10 and 20 seen; also 1 (preview)
-    int apertureUm = 8000;   // APT in um: 8000 (8 mm) and 4000 (4 mm) seen
-    double low = 400, high = 4000;   // the range LibreIR computes (cm-1); OPUS's default 400-4000
+    double resolution = 4;          // RES, cm-1: 4 and 2 seen
+    int scans = 10;                 // NSS (SOT=0)
+    double minutes = 0;             // > 0: measure for this many minutes (SOT=1&MIN=..., no NSS)
+    int apertureUm = 8000;          // APT, um (sent as hex)
+    double low = 400, high = 4000;  // the range LibreIR computes (cm-1); OPUS's default 400-4000; not sent
+    int source = 103;               // SRC: 103 MIR
+    QString lowPass = "10.0";       // LPF, kHz (the cfg code)
+    int highPass = 1;               // HPF: 1 on, 0 open
+    int beamsplitter = 1;           // BMS: 1 KBr
+    int detector = 0x4020;          // DTC: 0x4020 RT-DLaTGS
+    QString velocity = "10.0";      // VEL, kHz (the cfg code)
+    QString acquisition = "DD";     // AQM: DD, SD, DN
+    double wantedHigh = 8000, wantedLow = 0;   // HFW, LFW, cm-1
+    double phaseResolution = 32;    // PHR, cm-1
+    int trigger = 0;                // SON: 0 off
+    int preampSample = 3, preampBackground = 3;   // PGN: 3 Ref (each run its own, as OPUS)
+    int filter = 1;                 // OPF: 1 open
+    int correlation = 0;            // CMA: 0 off
+    int waitReady = 0;              // RDX: 0 (16 vacuum ready, 8 sample temperature, 2 detector cooled)
+    int gainSample = 1, gainBackground = 1;       // GNS: 1 (x1), -1 automatic
+    int delayDevice = 0, delayMeasure = 0;        // DLY, DEL, s
+    int repeat = 1, repeatDelay = 0;              // REP (counts down n..1, one request each), DLR, s; samples only
+    bool liveView = false;          // DDM=1 for samples: progress files during the run (shown as they come)
+
     QJsonObject toJson() const;
     static ScanSettings fromJson(const QJsonObject& o, const ScanSettings& base);
+    // what a background must have been measured with for a sample to use it (all but the sample's own gain,
+    // preamp, repeats and live view)
+    QJsonObject backgroundKey() const;
+    double estimateSeconds() const;   // one run (recorded: 8.41 s for 10 scans at 4 cm-1, 10 kHz)
 };
 
+// A list the bench offers for one parameter (cfg.htm "COMBO Cmds": code=name)
+struct Choice {
+    QString code, name;
+};
+using Choices = QMap<QString, QVector<Choice>>;
+
 namespace vertex {
-bool checkRequest(const QString& pathAndQuery, QString* why);
-QString measureRequest(const ScanSettings& s);   // the WRK=1 request, parameters in OPUS's order
+bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort = false);
+// The WRK=1 request, parameters in OPUS's order. sample: the sample's gain and preamp, and DDM=1 with the live view;
+// repLeft: REP (OPUS counts down n..1, one request per repeat).
+QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1);
+// OPUS 6.5's Check Signal: a WRK=3 loop with its own resolution, mode and range, the experiment's optics
+QString checkSignalRequest(const ScanSettings& s);
+// a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of OPUS's forms
+bool parseMeasureRequest(const QString& pathAndQuery, ScanSettings* s, bool* sample, int* repLeft, bool* preview);
+bool validate(const ScanSettings& s, QString* why);   // every value within the lists / ranges below
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
 QString instrumentName(const QByteArray& opuslinks);          // "VERTEX 80V SN_356"
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
+Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
+Choices allowedChoices();     // the codes LibreIR may send: Harry's cfg lists, AQM and CMA only as OPUS sent them
+Choices offeredChoices(const Choices& bench);   // what to offer: the bench's lists within the allowed ones
+QJsonObject choicesToJson(const Choices& c);
 QStringList resolutions();                                    // offered: 4, 2 (seen)
-QList<int> apertures();                                       // offered: 8000, 4000 um (seen)
+QList<int> apertures();                                       // the allowed aperture codes (um)
+QByteArray simulatedConfigPage();   // the simulator's cfg.htm: the lists only (no owner data)
 }  // namespace vertex
 
 struct BenchStatus {
@@ -89,16 +135,36 @@ public:
     bool connectBench(QJsonObject* identity, QString* error);
     bool status(BenchStatus* st, QString* error);
     using Progress = std::function<void(int done, int total, const BenchStatus&)>;
+    using Live = std::function<void(const Spectrum& singleChannel, int scansSoFar)>;
+    struct Run {
+        bool sample = false;   // the sample's gain/preamp; DDM=1 with the live view
+        int repLeft = 1;       // REP
+        Live live;             // progress files (DDM=1), as single channels
+        const std::atomic_bool* abort = nullptr;   // the operator's Abort: BRK=1, no result
+    };
     // One measurement (background or sample: the bench does the same; OPUS keeps them apart). Returns the result
-    // file's bytes (an OPUS file) and the single channel computed from it.
+    // file's bytes (an OPUS file) and the single channel computed from it. Stop: BRK=2, then the result of the scans
+    // so far if the bench gives one (as OPUS's Stop), else "stopped".
+    bool measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+                 QByteArray* opusFile, Spectrum* singleChannel, QString* error);
     bool measure(const ScanSettings& s, const Progress& progress, const std::atomic_bool& stop, QByteArray* opusFile,
-                 Spectrum* singleChannel, QString* error);
+                 Spectrum* singleChannel, QString* error) {
+        return measure(s, Run(), progress, stop, opusFile, singleChannel, error);
+    }
+    // Check Signal (OPUS 6.5): one-scan previews (WRK=3) until stop (or `count` previews), each shown; then
+    // WRK=8&ABP=-1 as OPUS 6.5 sends when leaving it.
+    using Preview = std::function<void(const Spectrum& singleChannel, double peakAmplitude, int peakPoint)>;
+    bool checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count, QString* error);
     bool stopScan(QString* error);
+    bool abortScan(QString* error);          // BRK=1: only on the operator's explicit Abort
     bool vacuum(int code, QString* error);   // 1, 2, 4, 5 (see above)
+    Choices choices() const { return m_choices; }   // from cfg.htm on connect
 
 private:
     bool req(const QString& pq, QByteArray* body, QString* error, int timeoutMs = 8000, QString* type = nullptr);
+    bool waitResult(const QString& before, QChar kind, int timeoutMs, BenchStatus* st, QString* error);
     HttpTransport* m_io;
+    Choices m_choices;
 };
 
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
@@ -126,7 +192,7 @@ private:
     bool m_measuring = false;
     bool m_preview = false;    // WRK=3 (OPUS's live preview): the result is a<N>.0
     bool m_progress = false;   // DDM=1: progress files d<N>.0 about every 2 scans
-    double m_measStart = 0, m_measDur = 0;
+    double m_measStart = 0, m_measDur = 0, m_setup = 0.5, m_scanTime = 0.841;
     ScanSettings m_meas;
     int m_fileNo = 3860269, m_previewNo = 3456;
     int m_lastProgressScan = 0;
