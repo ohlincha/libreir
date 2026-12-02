@@ -112,7 +112,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     connect(&m_session, &Session::spectrumChanged, this, &MainWindow::showSpectra);
     connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
         if (!ok && job == "connect")
-            QMessageBox::warning(this, "Connection failed", err + "\n\nInstrument → Traffic log shows the communication with the spectrometer.");
+            QMessageBox::warning(this, "Connection failed", err.left(1).toUpper() + err.mid(1));
         else if (!ok && err != "stopped") message(job + " failed: " + err, true);
         else if (ok) message({});
     });
@@ -173,7 +173,7 @@ QWidget* MainWindow::buildHeader() {
     auto* vac = new ClickFrame;
     vac->setObjectName("lampBox");
     vac->setCursor(Qt::PointingHandCursor);
-    vac->setToolTip("Vacuum of the optics bench and the sample compartment. Click to vent or evacuate.");
+    vac->setToolTip("Vacuum of the bench and the sample compartment; click to vent or evacuate.");
     auto* vl = new QHBoxLayout(vac);
     vl->setContentsMargins(6, 2, 6, 2);
     m_vacLabel = label("", "info");
@@ -195,7 +195,7 @@ QWidget* MainWindow::buildHeader() {
     m_operator = new QComboBox;
     m_operator->setEditable(true);
     m_operator->setMinimumWidth(140);
-    m_operator->setToolTip("Who is measuring. Files go to a folder per person and day.");
+    m_operator->setToolTip("Who is measuring; files are saved in a folder per person and day.");
     m_operator->addItems(m_settings->value("gui/operators", QStringList{"Guest"}).toStringList());
     m_operator->setCurrentText(m_session.operatorName());
     connect(m_operator, &QComboBox::currentTextChanged, this, [this](const QString& t) {
@@ -266,8 +266,7 @@ QWidget* MainWindow::buildCentre() {
     m_baselineBtn = chip("Baseline: none");
     m_baselineBtn->setProperty("small", true);
     m_baselineBtn->setCheckable(false);
-    m_baselineBtn->setToolTip("Baseline correction of the result. The raw data are kept; with a baseline chosen, each "
-                              "measurement is also saved corrected (_baseline_corrected.csv).");
+    m_baselineBtn->setToolTip("Baseline correction of the result; the raw data are kept.");
     auto* bm = new QMenu(m_baselineBtn);
     auto* group = new QActionGroup(bm);
     m_blNone = bm->addAction("None");
@@ -277,7 +276,7 @@ QWidget* MainWindow::buildCentre() {
         a->setCheckable(true);
         group->addAction(a);
     }
-    m_blRubber->setToolTip("A convex hull under the spectrum (rubberband). Suitable for most solid and film spectra.");
+    m_blRubber->setToolTip("A convex hull under the spectrum.");
     bm->setToolTipsVisible(true);
     bm->addSeparator();
     m_blShow = bm->addAction("Show the raw spectrum and the baseline");
@@ -296,7 +295,7 @@ QWidget* MainWindow::buildCentre() {
     m_blDone = chip("Done");
     m_blDone->setProperty("small", true);
     m_blDone->setCheckable(false);
-    m_blDone->setToolTip("Show the corrected spectrum (Baseline → Show the raw spectrum and the baseline brings the points back)");
+    m_blDone->setToolTip("Show the corrected spectrum.");
     m_blDone->hide();
     connect(m_blDone, &QPushButton::clicked, this, [this] { m_showBaseline = false; refresh(); showSpectra(); });
     tr->addWidget(m_blDone);
@@ -317,7 +316,7 @@ QWidget* MainWindow::buildCentre() {
         b->setProperty("add", true);
         cb->addWidget(b);
     }
-    addRes->setToolTip("Add the spectrum on the Result tab (the last measurement or opened file)");
+    addRes->setToolTip("Add the spectrum on the Result tab");
     addFiles->setToolTip("OPUS, JCAMP-DX or CSV files; several at once");
     connect(addRes, &QPushButton::clicked, this, [this] { run({{"cmd", "compare"}, {"add", "result"}}); });
     connect(addFiles, &QPushButton::clicked, this, [this] {
@@ -343,7 +342,7 @@ QWidget* MainWindow::buildCentre() {
     m_cmpBar->hide();
     cv->addWidget(m_cmpBar);
     m_plot = new PlotWidget;
-    m_plot->setPlaceholder("Not connected. Click the spectrometer at the top left (or Instrument → Connect).");
+    m_plot->setPlaceholder("Not connected. Click the spectrometer at the top left to connect.");
     connect(m_plot, &PlotWidget::wavelengthClicked, this, [this](double x) {   // baseline points: add, or remove the one clicked
         const Baseline b = m_session.baseline();
         const Spectrum s = m_session.shownRaw();
@@ -378,8 +377,7 @@ QWidget* MainWindow::buildPanel() {
     sb->setContentsMargins(12, 0, 12, 0);
     m_sample = new QLineEdit(m_session.sampleName());
     m_sample->setObjectName("sampleName");
-    m_sample->setToolTip("Each measurement is saved as this name plus a number (film_001, film_002, …). Nothing is "
-                         "ever overwritten.");
+    m_sample->setToolTip("Measurements are saved as this name plus a number (film_001, film_002, …).");
     m_sampleNo = new QLabel;
     m_sampleNo->setObjectName("sampleNumber");
     sb->addWidget(m_sample, 1);
@@ -387,8 +385,7 @@ QWidget* MainWindow::buildPanel() {
     connect(m_sample, &QLineEdit::editingFinished, this, [this] { run({{"cmd", "sample"}, {"name", m_sample->text()}}); });
     v->addWidget(box);
     m_simFilm = new QCheckBox("Simulator: test film in the beam");
-    m_simFilm->setToolTip("The simulator has a polystyrene film you can put in or take out. Take it out for the "
-                          "background, put it in for the sample.");
+    m_simFilm->setToolTip("Put the simulator's polystyrene film in the beam.");
     connect(m_simFilm, &QCheckBox::toggled, this, [this](bool on) { run({{"cmd", "sim"}, {"sample", on}}, false); });
     m_simFilm->hide();
     v->addWidget(m_simFilm);
@@ -402,7 +399,7 @@ QWidget* MainWindow::buildPanel() {
     auto* clear = new QPushButton("Clear");
     clear->setObjectName("clear");
     clear->setCursor(Qt::PointingHandCursor);
-    clear->setToolTip("Empty the plot. Saved measurements are not touched.");
+    clear->setToolTip("Empty the plot; saved measurements are kept.");
     connect(clear, &QPushButton::clicked, this, [this] {
         m_plot->setSpectra({}, {});
         m_title->setText("No measurement shown");
@@ -420,8 +417,7 @@ QWidget* MainWindow::buildPanel() {
     mrow->addWidget(m_stop, 1);
     v->addLayout(mrow);
     m_check = ghost("Check signal");
-    m_check->setToolTip("Repeated one-scan previews: the single channel and the interferogram's peak amplitude, "
-                        "to check that light reaches the detector. Nothing is saved. Click again (or Stop) to end.");
+    m_check->setToolTip("Show one-scan previews of the signal until clicked again; nothing is saved.");
     connect(m_check, &QPushButton::clicked, this, [this] {
         if (m_session.state()["job"].toString() == "check_signal") run({{"cmd", "stop"}});
         else {
@@ -458,8 +454,8 @@ QWidget* MainWindow::buildPanel() {
     };
     vacRow("Sample compartment", &m_vacSample, &m_ventS, &m_evacS, "sample");
     vacRow("Bench", &m_vacBench, &m_ventB, &m_evacB, "bench");
-    m_ventB->setToolTip("Vent the optics bench. Rarely needed: evacuating it again takes about two minutes.");
-    m_ventS->setToolTip("Vent the sample compartment to change the sample (about 25 s).");
+    m_ventB->setToolTip("Vent the optics bench (evacuating it again takes about 2 min).");
+    m_ventS->setToolTip("Vent the sample compartment (about 25 s).");
     m_evacS->setToolTip("Evacuate the sample compartment after closing it (about 35 s).");
 
     v->addSpacing(6);
@@ -471,13 +467,13 @@ QWidget* MainWindow::buildPanel() {
     m_res = new QComboBox;
     m_res->addItem("4 cm⁻¹", 4.0);
     m_res->addItem("2 cm⁻¹", 2.0);
-    m_res->setToolTip("Spectral resolution. 2 cm⁻¹ shows narrower bands but takes twice as long and is noisier.");
+    m_res->setToolTip("Spectral resolution.");
     m_scans = new QSpinBox;
     m_scans->setRange(1, 1000);
     m_scans->setValue(10);
     m_scans->setKeyboardTracking(false);
     m_scans->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_scans->setToolTip("How many scans are averaged. Four times the scans halves the noise.");
+    m_scans->setToolTip("Number of scans averaged.");
     m_minutes = new QDoubleSpinBox;
     m_minutes->setRange(0.1, 600);
     m_minutes->setDecimals(1);
@@ -498,8 +494,7 @@ QWidget* MainWindow::buildPanel() {
     m_apt = new QComboBox;
     m_apt->addItem("8 mm", 8000);
     m_apt->addItem("4 mm", 4000);
-    m_apt->setToolTip("The aperture. 8 mm gives more light; smaller ones are needed at high resolution or if the "
-                      "detector saturates.");
+    m_apt->setToolTip("Aperture diameter.");
     m_low = new QDoubleSpinBox;
     m_high = new QDoubleSpinBox;
     for (QDoubleSpinBox* s : {m_low, m_high}) {
@@ -507,7 +502,7 @@ QWidget* MainWindow::buildPanel() {
         s->setDecimals(0);
         s->setKeyboardTracking(false);
         s->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        s->setToolTip("The range shown and saved (the full range is always measured).");
+        s->setToolTip("The range shown and saved.");
     }
     m_low->setValue(400);
     m_high->setValue(4000);
@@ -552,7 +547,7 @@ QWidget* MainWindow::buildPanel() {
     m_bgState->setTextFormat(Qt::RichText);
     v->addWidget(m_bgState);
     m_newBg = ghost("Measure background");
-    m_newBg->setToolTip("Measure the empty beam (no sample). Needed first, and again whenever the settings change.");
+    m_newBg->setToolTip("Measure the empty beam (no sample).");
     connect(m_newBg, &QPushButton::clicked, this, [this] { run({{"cmd", "background"}}); });
     v->addWidget(m_newBg);
 
@@ -605,7 +600,7 @@ void MainWindow::buildMenus() {
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
     inst->addSeparator();
-    m_logDock = new QDockWidget("Traffic log: requests to the spectrometer (status polling not shown)", this);
+    m_logDock = new QDockWidget("Traffic log", this);
     m_logDock->setObjectName("log");
     m_log = new QPlainTextEdit;
     m_log->setObjectName("trafficLog");
@@ -672,14 +667,14 @@ void MainWindow::connectDialog() {
     auto* v = new QVBoxLayout(&d);
     auto* f = new QFormLayout;
     auto* host = new QLineEdit(m_settings->value("gui/host", "10.10.0.1").toString());
-    host->setToolTip("The spectrometer's address on its own network (usually 10.10.0.1)");
+    host->setToolTip("The spectrometer's network address");
     auto* sim = new QCheckBox("Simulator (no instrument)");
     sim->setChecked(m_settings->value("gui/sim", false).toBool());
     f->addRow("VERTEX 80v at", host);
     f->addRow("", sim);
     v->addLayout(f);
     auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
-                          "spectrometer first.");
+                          "spectrometer.");
     note->setWordWrap(true);
     note->setProperty("role", "muted");
     v->addWidget(note);
@@ -705,12 +700,11 @@ void MainWindow::applySettings() {
 void MainWindow::abortDialog() {
     const QString job = m_session.state()["job"].toString();
     if (job != "measure" && job != "background") {
-        message("Nothing to abort: no measurement is running.");
+        message("No measurement is running.");
         return;
     }
     QMessageBox box(QMessageBox::Warning, "Abort",
-                    "Abort the measurement and discard it?\n\nStop is the normal way to end a run: it keeps the scans "
-                    "so far. Abort discards the run and is sent only once.",
+                    "Abort the measurement? The scans collected so far are discarded.",
                     QMessageBox::NoButton, this);
     QPushButton* abort = box.addButton("Abort", QMessageBox::DestructiveRole);
     box.addButton("Keep measuring", QMessageBox::RejectRole);
@@ -776,14 +770,11 @@ void MainWindow::advancedDialog() {
     optics->addRow(section("Optics"));
     optics->addRow("Source", combo("source", "SRC", "The IR source"));
     optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
-    optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter wheel (Open for normal work)"));
-    optics->addRow("Detector", combo("detector", "DTC", "RT-DLaTGS is the room-temperature detector; the MCT detectors "
-                                                        "need liquid nitrogen"));
-    optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency; "
-                                                                "10 kHz for the DLaTGS detector"));
+    optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
+    optics->addRow("Detector", combo("detector", "DTC", "The detector; MCT detectors need liquid nitrogen"));
+    optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
     optics->addRow(section("Acquired range"));
-    optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired "
-                                                                         "data (not the range shown)"));
+    optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
     optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
     auto* signal = form();
     signal->addRow(section("Signal"));
@@ -798,22 +789,20 @@ void MainWindow::advancedDialog() {
     signal->addRow("External trigger", combo("trigger", "SON", "Start on an external trigger signal"));
     auto* acq = form();
     acq->addRow(section("Acquisition"));
-    acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode. Double sided, forward-backward "
-                                                    "is the standard mode."));
+    acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode"));
     acq->addRow("Correlation", combo("correlation", "CMA", "Correlation mode (checks on each scan)"));
     auto* phr = new QComboBox;
     phr->addItem("32 cm⁻¹", "32");
     phr->addItem("16 cm⁻¹", "16");
     phr->setCurrentIndex(std::max(0, phr->findData(QString::number(s["phase_resolution"].toDouble()))));
-    phr->setToolTip("Phase resolution. The spectrum is calculated as the magnitude spectrum.");
+    phr->setToolTip("Phase resolution");
     w["phase_resolution"] = phr;
     acq->addRow("Phase resolution", phr);
     acq->addRow(section("Timing and repeats"));
     auto* timing = acq;
     timing->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "Wait after a source, detector or other device change"));
     timing->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
-    timing->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Each repeat is saved as its own file "
-                                                                         "(name_001, name_002, …) against the same background"));
+    timing->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
     timing->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
     grid->addLayout(optics, 0, 0, Qt::AlignTop);
     grid->addLayout(signal, 0, 1, Qt::AlignTop);
@@ -919,7 +908,7 @@ void MainWindow::refresh() {
         if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
     }
     m_bgLabel->setText("Background: <b>" + bgText + "</b>");
-    m_bgState->setText(!bg["valid"].toBool() ? QStringLiteral("No background yet. Measure it with the empty beam before the first sample.")
+    m_bgState->setText(!bg["valid"].toBool() ? QStringLiteral("No background yet: measure the empty beam.")
                        : bg["matches_settings"].toBool() ? "Current: <b>" + bgText + "</b>"
                        : QStringLiteral("<span style='color:%1'>The settings changed: measure a new background.</span>").arg(th.accentHover.name()));
     // buttons
@@ -1018,8 +1007,8 @@ void MainWindow::refresh() {
         m_plot->setPicking(picking);
         m_blDone->setVisible(m_showBaseline && method != "none");
         if (picking)
-            message(n == 0 ? "Click on the plot where the spectrum should be zero, at least two places either side of the bands."
-                           : "Click to add a point, click a point to remove it. Done shows the result.");
+            message(n == 0 ? "Click on the plot where the spectrum should be zero, at least two points."
+                           : "Click to add a point; click a point to remove it.");
         else if (m_message->text().startsWith("Click ")) message({});   // only the hint above
     }
     // progress
@@ -1034,7 +1023,7 @@ void MainWindow::refresh() {
     m_sampleNo->setText("");
     if (m_tabs->currentIndex() != 2)
         m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
-                                     : "Not connected. Click the spectrometer at the top left (or Instrument → Connect).");
+                                     : "Not connected. Click the spectrometer at the top left to connect.");
     const QString folder = st["folder"].toString(), rootDir = st["data_root"].toString();
     m_saving->setText(QStringLiteral("Saving to <span style='font-family:\"%1\"; color:%2'>%3/</span>")
                           .arg(Theme::mono(13).family(), th.text.name(),
@@ -1053,7 +1042,7 @@ void MainWindow::rebuildCompareChips() {
         b->setProperty("chip", true);
         b->setProperty("small", true);
         b->setCursor(Qt::PointingHandCursor);
-        b->setToolTip("Remove from the comparison (the file is not touched)");
+        b->setToolTip("Remove from the comparison; the file is kept");
         b->setStyleSheet(QStringLiteral("QPushButton { color: %1; }").arg(th.series(i).name()));
         connect(b, &QPushButton::clicked, this, [this, i] { run({{"cmd", "compare"}, {"remove", i}}); });
         m_cmpChips->addWidget(b);
