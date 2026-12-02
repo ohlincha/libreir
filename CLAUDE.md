@@ -1,17 +1,20 @@
 # LibreIR
 
 One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
-("Sally", Bruker interface card) later. C++17/Qt6 (0.2.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+("Sally", Bruker interface card) later. C++17/Qt6 (0.3.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
 with its allowlist and simulator, Session, local API), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
 - Build/test: `source ~/opt/libreraman-env.sh`, `cmake -S . -B ~/opt/build-libreir -G Ninja`,
   `cmake --build ~/opt/build-libreir`, `ctest --test-dir ~/opt/build-libreir`. `test_ft` checks the FT against the
   private OPUS files when they are on this machine (`LIBREIR_OPUS_FILES`), and skips otherwise.
-- Never send a request OPUS was not seen to send (`vertex::checkRequest`); never BRK=1 (Abort crashed OPUS); nothing
-  without the operator's action. Untested on the real bench: say so.
+- Never send a request OPUS was not seen to send (`vertex::checkRequest`: Harry's capture and OPUS 6.5/7.0 against
+  the emulator); BRK=1 (Abort; its answer crashed OPUS on Harry) only as the operator's explicit Abort; nothing
+  without the operator's action. Untested on the real bench: say so. Request golden tests: `tests/test_requests.cpp`
+  (parameter strings only).
 - Raw captures and OPUS files stay private (niobium `~/LibreTap-from-laptop/`); never publish them or Bruker's documents.
 - `LibreIRCLI emulate --http PORT [--pages DIR]` serves the simulator as a real HTTP bench (for running OPUS in a VM
   against it); pages recorded from Harry (cfg.htm ...) stay private and are passed with `--pages`.
-- Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12 LibreIR --demo --settings S --data-root D` under xvfb.
+- Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12[,1229x630[,advanced]] LibreIR --demo --settings S --data-root D`
+  under `xvfb-run -s "-screen 0 1536x864x24"` (selenium's display; `advanced` also saves the dialog as x-advanced.png).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.

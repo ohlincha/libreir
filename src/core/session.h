@@ -62,6 +62,8 @@ private:
     QJsonObject cmdConnect(const QJsonObject& r);
     QJsonObject cmdMeasure(const QJsonObject& r, bool background);
     QJsonObject cmdVacuum(const QJsonObject& r);
+    QJsonObject cmdAbort(const QJsonObject& r);
+    QJsonObject cmdCheckSignal(const QJsonObject& r);
     QJsonObject cmdSet(const QJsonObject& r);
     QJsonObject cmdOpen(const QJsonObject& r);
     QJsonObject cmdSave(const QJsonObject& r);
@@ -81,14 +83,18 @@ private:
     std::unique_ptr<HttpTransport> m_io;
     std::unique_ptr<VertexDriver> m_driver;
     std::shared_ptr<VertexSimulator> m_sim;
-    std::atomic_bool m_busy{false}, m_stop{false};
+    std::atomic_bool m_busy{false}, m_stop{false}, m_abort{false};
     bool m_connected = false;
     QString m_host, m_job, m_lastJob, m_lastError;
     bool m_lastOk = true;
     QJsonObject m_identity;
     BenchStatus m_status;
     double m_statusTime = 0;
-    int m_done = 0, m_total = 0;
+    int m_done = 0, m_total = 0, m_run = 0, m_runs = 0;
+    Spectrum m_check;          // the last Check Signal preview (single channel)
+    double m_checkPeak = 0;
+    int m_checkPoint = 0, m_checkCount = 0;
+    Choices m_choices = vertex::allowedChoices();   // offered: the bench's lists within the allowed ones
     ScanSettings m_settings;
     Spectrum m_background, m_sampleSc, m_result;
     QString m_ordinate = kAbs;   // A or %T for samples

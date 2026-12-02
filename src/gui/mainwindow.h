@@ -45,6 +45,8 @@ private:
     void connectDialog();
     void vacuumMenu(QMenu* m);
     void applySettings();
+    void advancedDialog();
+    void abortDialog();
 
     ir::Session m_session;
     ir::ApiServer m_api;
@@ -71,10 +73,12 @@ private:
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
     QCheckBox* m_simFilm = nullptr;
-    QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr;
-    QComboBox *m_res = nullptr, *m_apt = nullptr;
+    QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr;
+    QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;
     QSpinBox* m_scans = nullptr;
-    QDoubleSpinBox *m_low = nullptr, *m_high = nullptr;
+    QDoubleSpinBox *m_low = nullptr, *m_high = nullptr, *m_minutes = nullptr;
+    QCheckBox* m_live = nullptr;
+    QLabel* m_advSummary = nullptr;
     QLabel *m_estimate = nullptr, *m_bgState = nullptr, *m_vacSample = nullptr, *m_vacBench = nullptr;
     QPushButton *m_ventS = nullptr, *m_evacS = nullptr, *m_ventB = nullptr, *m_evacB = nullptr;
     // log

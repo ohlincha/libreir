@@ -1,6 +1,7 @@
 // LibreIR: the graphical program.
 //   LibreIR [--server NAME] [--settings FILE] [--data-root DIR] [--theme dark|light|system] [--demo] [FILE]
-// Environment: LIBREIR_SHOT=file.png[,seconds] saves a picture of the window and quits (tests, documentation).
+// Environment: LIBREIR_SHOT=file.png[,seconds[,WxH[,advanced]]] saves a picture of the window (at that size; with the
+// Advanced settings dialog as file-advanced.png) and quits (tests, documentation).
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
 
@@ -10,6 +11,7 @@
 #include <QToolTip>
 #include <QCommandLineParser>
 #include <QStyleFactory>
+#include <QPushButton>
 #include <QTimer>
 
 // Every tooltip: wrapped to a readable width and shown for 30 s (Qt's default is one line, a few seconds).
@@ -62,6 +64,20 @@ int main(int argc, char** argv) {
     if (!shot.isEmpty()) {
         const QStringList p = shot.split(',');
         const int ms = int((p.size() > 1 ? p[1].toDouble() : 3) * 1000);
+        if (p.size() > 2 && p[2].contains('x'))   // a window size (logical pixels), e.g. 1229x630 for 1536x864 at 125 %
+            w.resize(p[2].section('x', 0, 0).toInt(), p[2].section('x', 1, 1).toInt());
+        if (p.size() > 3 && p[3] == "advanced") {   // also a picture of the Advanced settings dialog
+            QTimer::singleShot(ms - 1500, &w, [&w] {
+                for (QPushButton* b : w.findChildren<QPushButton*>())
+                    if (b->text().startsWith("Advanced settings")) b->click();
+            });
+            QTimer::singleShot(ms - 800, &w, [p] {
+                if (QWidget* d = QApplication::activeModalWidget()) {
+                    d->grab().save(QString(p[0]).replace(".png", "-advanced.png"));
+                    d->close();
+                }
+            });
+        }
         QTimer::singleShot(ms, &w, [&w, p] {
             w.grab().save(p[0]);
             QApplication::quit();
