@@ -9,6 +9,11 @@ is untested on real hardware, including everything new in 0.3.0. The driver foll
 bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
+## New in 0.3.1
+
+- Plainer wording throughout the window (no development notes in the interface; test status is here and in
+  Help ▸ About). The Vacuum controls sit right below Measure, and the Advanced settings show long names in full.
+
 ## New in 0.3.0 (all untested on Harry)
 
 - **Every measurement setting OPUS sends**, sent the same way and in the same order (checked against OPUS's own

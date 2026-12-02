@@ -103,10 +103,10 @@ QJsonObject Session::commandHelp() {
                 "acquisition=DD|SD|DN correlation repeat=1..100 repeat_delay live_view=true|false"},
         {"background", "[name=background]: measure the background (empty beam), autosaved (a job)"},
         {"measure", "[name=]: measure the sample (repeat times); shown and saved as A or %T against the background (a job)"},
-        {"stop", "stop the measurement and keep the scans so far (OPUS's Stop), or leave Check Signal"},
-        {"abort", "confirm=true: OPUS's Abort (BRK=1), nothing kept. Only when the operator asks: the bench's answer "
-                  "to it crashed OPUS on Harry"},
-        {"check_signal", "[count=N]: one-scan previews (OPUS 6.5's Check Signal) until stop, or N of them (a job)"},
+        {"stop", "stop the measurement and keep the scans so far, or leave Check Signal"},
+        {"abort", "confirm=true: abort (BRK=1), nothing kept. Only when the operator asks for it; sent once, "
+                  "not retried"},
+        {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: an OPUS (.0, .1 ...), JCAMP-DX or CSV file"},
@@ -512,8 +512,7 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
 QJsonObject Session::cmdAbort(const QJsonObject& r) {
     if (!m_busy || (m_job != "measure" && m_job != "background")) return err("no measurement to abort");
     if (!r["confirm"].toBool())
-        return err("abort needs confirm=true: it discards the run, and the bench's answer to it crashed OPUS on Harry. "
-                   "stop keeps the scans so far");
+        return err("abort needs confirm=true: it discards the run (stop keeps the scans so far)");
     m_abort = true;
     m_log.note("Abort (BRK=1) asked for by the operator");
     return ok({{"aborting", true}});

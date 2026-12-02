@@ -28,8 +28,8 @@ bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* content
     QTcpSocket s;
     s.connectToHost(m_host, m_port);
     if (!s.waitForConnected(std::min(timeoutMs, 5000)))
-        return fail(error, QStringLiteral("no answer from %1:%2 (%3). Is the bench on, and this computer on its "
-                                          "network (10.10.0.x)?").arg(m_host).arg(m_port).arg(s.errorString()));
+        return fail(error, QStringLiteral("no answer from %1:%2 (%3). Is the spectrometer on, and this computer on "
+                                          "its network (10.10.0.x)?").arg(m_host).arg(m_port).arg(s.errorString()));
     const QByteArray req = "GET " + pq.toLatin1() + " HTTP/1.1\r\nAccept: */*\r\nUser-Agent: Mozilla/4.0 (compatible; LibreIR)\r\n"
                            "Host: " + m_host.toLatin1() + "\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n";
     if (m_log) m_log->data("out", pq.toLatin1());
@@ -304,7 +304,7 @@ static bool inList(const char* key, const QString& code) {
 
 bool validate(const ScanSettings& s, QString* why) {
     auto no = [&](const QString& m) { return fail(why, m); };
-    if (!resolutions().contains(QString::number(s.resolution))) return no("resolution: 4 or 2 cm-1 (seen from OPUS)");
+    if (!resolutions().contains(QString::number(s.resolution))) return no("resolution: 4 or 2 cm-1");
     if (s.minutes <= 0 && (s.scans < 1 || s.scans > 1000)) return no("scans: 1 to 1000");
     if (s.minutes < 0 || s.minutes > 600 || (s.minutes > 0 && s.minutes < 0.1)) return no("minutes: 0.1 to 600 (0: count scans)");
     if (!inList("APT", QString::number(s.apertureUm))) return no("aperture: one of the bench's (0.25 to 8 mm)");
@@ -315,9 +315,9 @@ bool validate(const ScanSettings& s, QString* why) {
     if (!inList("BMS", QString::number(s.beamsplitter))) return no("beamsplitter: 1 (KBr)");
     if (!inList("DTC", QString::number(s.detector))) return no("detector: 0x4020 RT-DLaTGS, 0x4040 LN-MCT, 0x4000 LN-MCT 2x2 mm");
     if (!inList("VEL", s.velocity)) return no("velocity: one of the bench's (1.60 to 160. kHz)");
-    if (!inList("AQM", s.acquisition)) return no("acquisition: DD, SD or DN (as OPUS sent)");
+    if (!inList("AQM", s.acquisition)) return no("acquisition: DD, SD or DN");
     if (s.wantedLow < 0 || s.wantedHigh > 15800 || s.wantedLow >= s.wantedHigh) return no("wanted range: 0 to 15800 cm-1, low below high");
-    if (s.phaseResolution != 16 && s.phaseResolution != 32) return no("phase resolution: 16 or 32 cm-1 (seen from OPUS)");
+    if (s.phaseResolution != 16 && s.phaseResolution != 32) return no("phase resolution: 16 or 32 cm-1");
     if (!inList("SON", QString::number(s.trigger))) return no("trigger: 0 off, 1 on, 4 measurement, 8 sequence");
     if (!inList("PGN", QString::number(s.preampSample)) || !inList("PGN", QString::number(s.preampBackground)))
         return no("preamp: 0 A, 1 B, 2 C, 3 Ref");
@@ -437,15 +437,15 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
             opt.apertureUm = s.apertureUm; opt.detector = s.detector; opt.velocity = s.velocity;
             opt.phaseResolution = s.phaseResolution; opt.preampBackground = s.preampSample; opt.filter = s.filter;
             if (!validate(opt, why)) return false;
-            if (pq != checkSignalRequest(opt)) return fail(why, "not OPUS 6.5's Check Signal request");
+            if (pq != checkSignalRequest(opt)) return fail(why, "not the allowed check-signal request");
             return true;
         }
         if (!validate(s, why)) return false;
         if (rep < 1 || rep > s.repeat) return fail(why, "REP: 1 to 100");
-        if (pq != measureRequest(s, true, rep)) return fail(why, "not OPUS's measure request");
+        if (pq != measureRequest(s, true, rep)) return fail(why, "not the allowed measure request");
         return true;
     }
-    return fail(why, "not a request OPUS was seen to send");
+    return fail(why, "not on the list of allowed requests");
 }
 
 QMap<QString, QString> parseStatus(const QByteArray& html) {
@@ -494,7 +494,7 @@ bool VertexDriver::connectBench(QJsonObject* id, QString* error) {
     QByteArray b;
     if (!req("/opuslinks.htm", &b, error)) return false;
     const QString name = vertex::instrumentName(b);
-    if (name.isEmpty()) return fail(error, "this does not look like a Bruker bench (no VERTEX ... SN_ in opuslinks.htm)");
+    if (name.isEmpty()) return fail(error, "this address does not answer as a Bruker VERTEX spectrometer");
     (*id)["instrument"] = name.section(" SN_", 0, 0);
     (*id)["serial"] = name.section(" SN_", 1);
     const QDateTime now = QDateTime::currentDateTime();
@@ -601,10 +601,10 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
     BenchStatus before;
     if (!status(&before, error)) return false;
     if (before.state != "IDL" && before.state != "SET")
-        return fail(error, "the bench is busy (" + before.state + "); wait or Stop");
+        return fail(error, "the spectrometer is busy (" + before.state + "); wait or press Stop");
     QByteArray b;
     if (!req(vertex::measureRequest(s, run.sample, run.repLeft), &b, error)) return false;
-    if (!b.contains("Call stat.htm")) return fail(error, "the bench did not accept the measurement");
+    if (!b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
     t.start();
@@ -647,7 +647,7 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
         if (stopped && (st.state == "IDL" || t.elapsed() - stoppedAt > 15000) && t.elapsed() - stoppedAt > 3000)
             return fail(error, "stopped");
         if (st.state == "IDL" && started && st.resultFile == before.resultFile && t.elapsed() > 3000)
-            return fail(error, "the bench went idle without a result");
+            return fail(error, "the spectrometer stopped without a result");
         if (t.elapsed() > limitMs) return fail(error, "no result in time (state " + st.state + ")");
     }
     QString type;
