@@ -93,6 +93,22 @@ ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b)
 
 namespace vertex {
 
+QJsonObject parseDiagnostics(const QByteArray& html) {
+    QJsonObject diag;
+    static const QRegularExpression row(QStringLiteral("<TR[^>]*>\\s*<TD[^>]*>(.*?)</TD>\\s*<TD[^>]*>(.*?)</TD>"),
+                                        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
+    auto it = row.globalMatch(QString::fromLatin1(html));
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const QString name = QString(m.captured(1)).remove(tag).simplified();
+        const QString result = QString(m.captured(2)).remove(tag).simplified();
+        if (!name.isEmpty()) diag[name] = result;
+    }
+    return diag;
+}
+
+
 QStringList resolutions() { return {"4", "2"}; }
 QList<int> apertures() { return {8000, 4000}; }
 
@@ -187,13 +203,8 @@ bool VertexDriver::connectBench(QJsonObject* id, QString* error) {
     if (!req("/opt_comp.htm", &b, error)) return false;
     if (!req("/diag.htm", &b, error)) return false;
     // the diagnostics page: each checked function and OK / not OK
-    QJsonObject diag;
-    static const QRegularExpression row("<TD[^>]*>\\s*([^<]+?)\\s*</TD>\\s*<TD[^>]*>\\s*([^<]+?)\\s*</TD>", QRegularExpression::CaseInsensitiveOption);
-    auto it = row.globalMatch(QString::fromLatin1(b));
-    while (it.hasNext()) {
-        const auto m = it.next();
-        diag[m.captured(1)] = m.captured(2);
-    }
+    // On Harry each name is a link inside its cell: <TD ID=DIAG_SCN><A HREF="/diag_scan.htm">\nScanner</A></TD>
+    QJsonObject diag = vertex::parseDiagnostics(b);
     (*id)["diagnostics"] = diag;
     if (!req("/cmd.htm?WRK=8&UNI=ITC%3d1", &b, error)) return false;
     return true;
@@ -306,10 +317,13 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
     if (pq.startsWith("/cfg.htm")) return page("Config", "OK");
     if (pq == "/msg.htm") return page("Messages", "<P>No error</P>");
     if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Vertex 80V (simulated)</P>");
-    if (pq == "/diag.htm")
-        return page("Diagnostics Page", "<TABLE><TR><TD>Scanner</TD><TD>OK</TD></TR><TR><TD>Detectors</TD><TD>OK</TD></TR>"
-                                        "<TR><TD>HeNe Laser</TD><TD>OK</TD></TR><TR><TD>IR Source</TD><TD>OK</TD></TR>"
-                                        "<TR><TD>Instrument Ready</TD><TD>OK</TD></TR></TABLE>");
+    if (pq == "/diag.htm") {   // the structure Harry's page has (names inside links, coloured result cells)
+        QString rows;
+        for (const char* n : {"Scanner", "Detectors", "HeNe Laser", "IR Source", "Automation Units", "Instrument Ready"})
+            rows += QStringLiteral("<TR><TD ID=DIAG_X><A HREF=\"/diag_x.htm\">\n%1</A></TD>\n<TD BGCOLOR=#8FBC8F>OK</TD></TR>\n").arg(n);
+        return page("Diagnostics Page", "<FIELDSET><LEGEND><B>List of checked functions</B></LEGEND>\n<TABLE>\n" + rows +
+                                        "</TABLE></FIELDSET>");
+    }
     if (pq == "/stat.htm") return statPage();
     if (pq.startsWith("/cmd.htm?WRK=1&")) {
         const QUrlQuery q(pq.section('?', 1));

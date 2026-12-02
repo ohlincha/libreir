@@ -105,7 +105,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     setCentralWidget(root);
     buildMenus();
     statusBar()->addWidget(m_saving);
-    auto* untested = label("Untested on real hardware", "warn");
+    auto* untested = label("First run on Harry 2026-12-02", "warn");
     untested->setToolTip("The driver follows a recording of OPUS talking to the bench and was tested against a simulator. "
                          "Only requests OPUS was seen to send are used.");
     statusBar()->addPermanentWidget(untested);
@@ -590,7 +590,7 @@ void MainWindow::buildMenus() {
                            "(VERTEX 80v).<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "<b>Untested on real hardware.</b><br><br>"
+                           "<b>First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.</b><br><br>"
                            "AI agents can drive this window's session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo + "<br><br>Not affiliated with Bruker. OPUS is a trademark of Bruker.");
     });
