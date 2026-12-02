@@ -53,7 +53,8 @@ int main(int argc, char** argv) {
     app.installEventFilter(new ToolTips(&app));
     Theme::apply(&app, cl.isSet(theme) ? cl.value(theme) : QStringLiteral("dark"));
     MainWindow w(cl.value(server), cl.value(settings), cl.value(dataRoot));
-    if (!cl.isSet(theme)) w.setTheme(w.setting("gui/theme", "dark").toString(), false);
+    // applied again once the window exists: on X11 the font set before it (Inter) was replaced by the desktop's
+    w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
     w.show();
     if (!cl.positionalArguments().isEmpty())
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
