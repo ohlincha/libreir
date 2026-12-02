@@ -10,6 +10,7 @@
 #include <QTimeZone>
 #include <QUrlQuery>
 #include <cmath>
+#include <cstring>
 #include <random>
 
 namespace ir {
@@ -325,17 +326,26 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
                                         "</TABLE></FIELDSET>");
     }
     if (pq == "/stat.htm") return statPage();
-    if (pq.startsWith("/cmd.htm?WRK=1&")) {
+    if (pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&")) {   // measure / OPUS's live preview
         const QUrlQuery q(pq.section('?', 1));
         m_meas.resolution = q.queryItemValue("RES").toDouble();
-        m_meas.scans = q.queryItemValue("NSS").toInt();
+        if (m_meas.resolution <= 0) m_meas.resolution = 4;
+        m_meas.scans = std::max(1, q.queryItemValue("NSS").toInt());
         m_meas.apertureUm = q.queryItemValue("APT").mid(2).toInt(nullptr, 16);
+        m_preview = pq.startsWith("/cmd.htm?WRK=3&");
+        m_progress = !m_preview && q.queryItemValue("DDM") == "1";
+        m_measQuery = pq.section('?', 1);
+        if (m_sampleFollowsDdm) m_sample = m_progress;
+        m_lastProgressScan = 0;
+        m_progressFile.clear();
         m_measuring = true;
         m_measStart = t;
-        m_measDur = 0.5 + m_meas.scans * 0.841 * (m_meas.resolution < 4 ? 1.97 : 1.0);   // recorded: 8.41 s for 10 at 4 cm-1
-        return "Call stat.htm";
+        m_measDur = 0.5 + m_meas.scans * 0.841 * 4 / m_meas.resolution;   // recorded: 8.41 s for 10 at 4 cm-1
+        // the bench's answer (recorded): a page that sends a browser on to stat.htm
+        return "<HTML><HEAD><META HTTP-EQUIV=\"refresh\" content=\"0; URL=stat.htm\">\n"
+               "<META HTTP-EQUIV=\"PRAGMA\" CONTENT=\"NO-CACHE\"><BODY>\nCall stat.htm</BODY></HTML>";
     }
-    if (pq == "/cmd.htm?WRK=8&BRK=2") {
+    if (pq == "/cmd.htm?WRK=8&BRK=2" || pq == "/cmd.htm?WRK=8&BRK=1") {   // Stop; Abort (only an emulated bench sees it)
         m_measuring = false;
         return page("EWS Menu", "");
     }
@@ -354,11 +364,20 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
         return page("EWS Menu", "");
     }
     if (pq.startsWith("/cmd.htm?WRK=8&UNI=ITC")) return page("EWS Menu", "");
-    static const QRegularExpression file("^/w(\\d+)\\.0$");
+    if (pq.startsWith("/cmd.htm?WRK=8&")) return page("EWS Menu", "");   // other direct commands: the menu page, as above
+    static const QRegularExpression file("^/([wda])(\\d+)\\.0$");
     const auto m = file.match(pq);
-    if (m.hasMatch() && m_files.contains(m.captured(1).toInt())) {
-        *type = "opu";
-        return resultFile(m.captured(1).toInt());
+    if (m.hasMatch()) {
+        int n = m.captured(2).toInt();
+        if (m.captured(1) == "a") n = m_previewFiles.value(n, -1);
+        if (m_files.contains(n)) {
+            *type = "opu";
+            // the bench lists a file in stat.htm (DAFI, IMDAFI) until it has been fetched (recorded)
+            const QString name = pq.mid(1);
+            if (name == m_result) m_result.clear();
+            if (name == m_progressFile) m_progressFile.clear();
+            return resultFile(n);
+        }
     }
     *status = 404;
     return "Not found";
@@ -374,9 +393,13 @@ QByteArray VertexSimulator::statPage() {
         if (e >= m_measDur) {   // done: the result file appears
             m_measuring = false;
             ++m_fileNo;
-            m_files[m_fileNo] = m_meas;
-            m_fileSample[m_fileNo] = m_sample;
-            m_result = QStringLiteral("w%1.0").arg(m_fileNo);
+            keepFile(m_fileNo, m_meas, m_preview ? 1 : 0);
+            if (m_preview) {   // a<N>.0, numbered on its own
+                m_previewFiles[++m_previewNo] = m_fileNo;
+                m_result = QStringLiteral("a%1.0").arg(m_previewNo);
+            } else {
+                m_result = QStringLiteral("w%1.0").arg(m_fileNo);
+            }
         } else if (e < 0.5) {
             state = "SET";
             rest = m_meas.scans;
@@ -385,6 +408,14 @@ QByteArray VertexSimulator::statPage() {
             scan = std::min(m_meas.scans, int((e - 0.5) / (m_measDur - 0.5) * m_meas.scans));
             rest = m_meas.scans - scan;
             restTime = m_measDur - e;
+            if (m_progress && scan >= m_lastProgressScan + 2 && rest > 0) {   // DDM=1: d<N>.0 about every 2 scans (SFW)
+                m_lastProgressScan = scan;
+                ++m_fileNo;
+                keepFile(m_fileNo, m_meas, 2);
+                m_fileDone[m_fileNo] = scan;
+                m_progressFile = QStringLiteral("d%1.0").arg(m_fileNo);
+                state = "SFW";
+            }
         }
     }
     // vacuum: pressure and state over time (recorded: venting the sample room ~25 s, evacuating it ~35 s, venting the
@@ -414,6 +445,7 @@ QByteArray VertexSimulator::statPage() {
     rows += row("#Rest Scans", "SRSC", QString::number(rest));
     rows += row("#Rest Time", "SRTI", QString::number(restTime, 'f', 2));
     if (!m_result.isEmpty()) rows += row("Data File", "DAFI", m_result);
+    if (!m_progressFile.isEmpty()) rows += row("Intermediate Data File", "IMDAFI", m_progressFile);
     rows += row("#Pressure IF Comp", "PRESIC", QString::number(std::lround(pb)));
     rows += row("#Pressure Sample Comp", "PRESSM", QString::number(std::lround(ps)));
     rows += row("#Status IF Comp", "STPRESIC", QString::number(vb));
@@ -443,11 +475,33 @@ static double simAbsorbance(double w) {
     return a;
 }
 
+void VertexSimulator::keepFile(int n, const ScanSettings& s, int kind) {
+    m_files[n] = s;
+    m_fileSample[n] = m_sample;
+    m_fileQuery[n] = m_measQuery;
+    m_fileKind[n] = kind;
+}
+
+// AQM as OPUS sends it: two letters ("DD"), or (seen from OPUS 7.0's Check Signal) their codes as hex, low byte
+// first ("0x4e44" = "DN")
+static QString aqmText(const QString& v) {
+    if (!v.startsWith("0x")) return v.isEmpty() ? QStringLiteral("DD") : v;
+    const int c = v.mid(2).toInt(nullptr, 16);
+    return QString(QChar(c & 0xff)) + QChar((c >> 8) & 0xff);
+}
+
 QByteArray VertexSimulator::resultFile(int n) {
     const ScanSettings s = m_files.value(n);
     const bool sample = m_fileSample.value(n);
+    const int kind = m_fileKind.value(n);
+    const QUrlQuery q(m_fileQuery.value(n));
+    const QString aqm = aqmText(q.queryItemValue("AQM"));
+    // two sweeps (forward and backward) for a forward-backward mode; recorded preview files (a) hold one
+    const int sweeps = kind != 1 && (aqm == "DD" || aqm == "SD") ? 2 : 1;
     const double lwn = 15799.797586;
-    const int len = s.resolution < 4 ? 28950 : 14730, zpd = s.resolution < 4 ? 14487 : 7377;
+    // recorded lengths at 4 and 2 cm-1; other resolutions scaled from 4 cm-1 (not seen)
+    const int len = s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
+              zpd = s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
     int N = 1;
     while (N < len) N <<= 1;
     const double apt = s.apertureUm >= 8000 ? 1.0 : 0.31;
@@ -460,16 +514,17 @@ QByteArray VertexSimulator::resultFile(int n) {
         y[N - k] = v;
     }
     fft(y);   // real and even: the interferogram (up to a factor)
-    QVector<float> ifg(2 * len);
+    QVector<float> ifg(sweeps * len);
     std::mt19937 rng(n);
     std::normal_distribution<double> noise(0, 2e-6 / std::sqrt(std::max(1, s.scans) / 10.0));
-    for (int sw = 0; sw < 2; ++sw)
+    for (int sw = 0; sw < sweeps; ++sw)
         for (int i = 0; i < len; ++i) {
             const int idx = ((i - zpd) % N + N) % N;
             ifg[sw * len + i] = float(y[idx].real() + noise(rng) * N);
         }
     // scale so LibreIR's FT gives the single channel above (as for the recorded files)
     FtParams p;
+    p.sweeps = sweeps;
     Spectrum sc;
     QString e;
     const double csf = 2.0 / std::max(1, s.scans);
@@ -485,34 +540,97 @@ QByteArray VertexSimulator::resultFile(int n) {
         const float k = got > 0 ? float(want / got / csf) : 1.0f;
         for (float& v : ifg) v *= k;
     }
+    float mx = -1e30f, mn = 1e30f;
+    int pkl = 0;
+    for (int i = 0; i < ifg.size(); ++i) {
+        if (ifg[i] > mx) { mx = ifg[i]; if (i < len) pkl = i; }
+        mn = std::min(mn, ifg[i]);
+    }
+    // the parameters a recorded file carries (names and meanings as in the bench's files; values from the request)
+    auto num = [&](const char* k, double dflt) {
+        bool ok = false;
+        const double v = q.queryItemValue(k).toDouble(&ok);
+        return ok ? v : dflt;
+    };
+    const QDateTime now = QDateTime::currentDateTime();
+    const double dur = 0.841 * s.scans * 4 / s.resolution;
     OpusFile f;
     OpusBlock d;
-    d.type = opus::kSampleIfg;
+    d.type = kind == 2 ? 0x500807 : opus::kSampleIfg;   // progress files: 0x500807 (recorded)
     d.data = ifg;
+    if (kind == 2) {
+        // recorded progress files: the interferogram between a 32-byte header and a 152-byte trailer
+        //   header  int32: 0, 1, 32, data bytes, 152, 1, k+1, k+1          (k: the progress file's count, from 1)
+        //   trailer int32: scans so far, 0, RSN, NPT, forward scans, backward scans, 0, 0; then at byte 32 doubles
+        //           LWN, 0 x5, LXV, MNY, MXY, CSF, PKA, PRA; int32 PKL, PRL; doubles start time, now (Unix s)
+        const int done = m_fileDone.value(n, 2), k = std::max(1, done / 2);
+        QByteArray h(32, '\0'), t(152, '\0');
+        auto i32 = [](QByteArray& b, int at, qint32 v) { memcpy(b.data() + at, &v, 4); };
+        auto f64 = [](QByteArray& b, int at, double v) { memcpy(b.data() + at, &v, 8); };
+        const qint32 hv[8] = {0, 1, 32, qint32(ifg.size() * 4), 152, 1, k + 1, k + 1};
+        for (int i = 0; i < 8; ++i) i32(h, 4 * i, hv[i]);
+        const qint32 tv[8] = {done, 0, n, qint32(ifg.size()), (done + 1) / 2, done / 2, 0, 0};
+        for (int i = 0; i < 8; ++i) i32(t, 4 * i, tv[i]);
+        const double t0 = double(QDateTime::currentMSecsSinceEpoch()) / 1000;
+        f64(t, 32, lwn);
+        f64(t, 80, ifg.size() - 1);
+        f64(t, 88, mn);
+        f64(t, 96, mx);
+        f64(t, 104, 1.0);
+        f64(t, 112, std::lround(mx * 32768));
+        f64(t, 120, std::lround(mn * 32768));
+        i32(t, 128, pkl);
+        i32(t, 132, pkl - 25);
+        f64(t, 136, t0 - 0.841 * done * 4 / s.resolution);
+        f64(t, 144, t0);
+        QVector<float> words(8 + ifg.size() + 38);
+        memcpy(words.data(), h.constData(), 32);
+        memcpy(words.data() + 8, ifg.constData(), ifg.size() * 4);
+        memcpy(words.data() + 8 + ifg.size(), t.constData(), 152);
+        d.data = words;
+    }
     OpusBlock dp;
-    dp.type = opus::kSampleIfgParams;
+    dp.type = kind == 2 ? 0x500817 : opus::kSampleIfgParams;
     dp.isParams = true;
-    dp.params = {{"DPF", 1}, {"NPT", int(ifg.size())}, {"FXV", 0.0}, {"LXV", double(ifg.size() - 1)}, {"CSF", csf},
-                 {"DAT", QDateTime::currentDateTime().toString("dd/MM/yyyy")},
-                 {"TIM", QDateTime::currentDateTime().toString("HH:mm:ss.zzz")}, {"DXU", QString("PNT")}};
+    dp.params = {{"DPF", 1}, {"NPT", int(ifg.size())}, {"NSN", -1}, {"TPX", -1}, {"FXV", 0.0},
+                 {"LXV", double(ifg.size() - 1)}, {"CSF", kind == 0 ? csf : 1.0}, {"MXY", double(mx)}, {"MNY", double(mn)},
+                 {"DXU", QString("PNT")}, {"DAT", now.toString("dd/MM/yyyy")},
+                 {"TIM", now.toString("HH:mm:ss.zzz") + QStringLiteral(" (UTC%1%2)").arg(now.offsetFromUtc() < 0 ? "-" : "+").arg(std::abs(now.offsetFromUtc()) / 3600)}};
     OpusBlock ins;
     ins.type = opus::kInstrument;
     ins.isParams = true;
-    ins.params = {{"INS", QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"LWN", lwn}};
+    ins.params = {{"HFL", lwn}, {"LFL", 0.0}, {"ASS", s.scans}, {"ASG", 1}, {"DUR", dur},
+                  {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
+                  {"SSP", 1}, {"SSM", 1}, {"FOC", 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
+                  {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
+                  {"INS", QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
     OpusBlock acq;
     acq.type = opus::kAcquisition;
     acq.isParams = true;
-    acq.params = {{"NSS", s.scans}, {"RES", s.resolution}, {"AQM", QString("DD")}, {"HFW", 8000.0}, {"LFW", 0.0}};
+    acq.params = {{"SGN", int(num("GNS", 1))}, {"SG2", 1}, {"AQM", aqm}, {"COR", int(num("COR", 1))},
+                  {"CMA", int(num("CMA", 0))}, {"HFW", num("HFW", 8000)}, {"LFW", num("LFW", 0)}, {"RES", s.resolution},
+                  {"SOT", int(num("SOT", 0))}, {"NSS", s.scans}, {"REP", int(num("REP", 1))}, {"TDL", 2},
+                  {"DLY", int(num("DLY", 0))}, {"DEL", int(num("DEL", 0))}};
     OpusBlock opt;
     opt.type = opus::kOptics;
     opt.isParams = true;
-    opt.params = {{"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000)}, {"SRC", QString("MIR")}, {"BMS", QString("KBr")},
-                  {"DTC", QString("RT-DLaTGS [Internal Pos.1]")}, {"VEL", QString("10.0")}};
+    opt.params = {{"VSC", int(num("VEL", 10) * 1000)}, {"SRC", QString("MIR")},
+                  {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString("Sample Compartment")},
+                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString("RT-DLaTGS [Internal Pos.1]")},
+                  {"BMS", QString("KBr")}, {"PGN", int(num("PGN", 3))}, {"HPF", int(num("HPF", 1))},
+                  {"LPF", QString::number(num("LPF", 10), 'f', 1)}, {"SON", QString("Off")}};
     OpusBlock ft;
     ft.type = opus::kFt;
     ft.isParams = true;
-    ft.params = {{"PHR", 32.0}};
-    f.blocks = {d, dp, ins, acq, opt, ft};
+    ft.params = {{"PHZ", QString("PW")}, {"APF", QString("BX")}, {"ZFF", 2}, {"HFQ", 262.0}, {"LFQ", 50.0},
+                 {"PHR", num("PHR", 32)}};
+    OpusBlock smp;
+    smp.type = opus::kSample;
+    smp.isParams = true;
+    smp.params = {{"SNM", q.queryItemValue("SNM", QUrl::FullyDecoded)}, {"SFM", q.queryItemValue("SFM", QUrl::FullyDecoded)},
+                  {"CNM", q.queryItemValue("CNM", QUrl::FullyDecoded)}};
+    if (kind == 2) f.blocks = {d, dp, acq};   // recorded progress files: the interferogram and acquisition only
+    else f.blocks = {d, dp, ins, acq, opt, ft, smp};
     return writeOpus(f);
 }
 

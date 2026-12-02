@@ -11,5 +11,7 @@ LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENT
 - Never send a request OPUS was not seen to send (`vertex::checkRequest`); never BRK=1 (Abort crashed OPUS); nothing
   without the operator's action. Untested on the real bench: say so.
 - Raw captures and OPUS files stay private (niobium `~/LibreTap-from-laptop/`); never publish them or Bruker's documents.
+- `LibreIRCLI emulate --http PORT [--pages DIR]` serves the simulator as a real HTTP bench (for running OPUS in a VM
+  against it); pages recorded from Harry (cfg.htm ...) stay private and are passed with `--pages`.
 - Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12 LibreIR --demo --settings S --data-root D` under xvfb.
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.

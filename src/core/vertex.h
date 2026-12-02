@@ -109,23 +109,35 @@ public:
     void setTimeScale(double s) { m_scale = s > 0 ? s : 1e-6; }
     void setSample(bool in) { m_sample = in; }
     bool sampleIn() const { return m_sample; }
+    // emulating for OPUS: its sample runs ask for progress files (DDM=1), its backgrounds do not; the film follows that
+    void setSampleFollowsDdm(bool on) { m_sampleFollowsDdm = on; }
 
 private:
     double now() const { return m_clock.elapsed() / 1000.0 / m_scale; }
     QByteArray statPage();
     QByteArray resultFile(int n);
+    void keepFile(int n, const ScanSettings& s, int kind);
     void advanceVacuum();
     QElapsedTimer m_clock;
     double m_scale = 1;
     bool m_sample = false;
+    bool m_sampleFollowsDdm = false;
     // measurement
     bool m_measuring = false;
+    bool m_preview = false;    // WRK=3 (OPUS's live preview): the result is a<N>.0
+    bool m_progress = false;   // DDM=1: progress files d<N>.0 about every 2 scans
     double m_measStart = 0, m_measDur = 0;
     ScanSettings m_meas;
-    int m_fileNo = 3860269;
-    QString m_result;
+    int m_fileNo = 3860269, m_previewNo = 3456;
+    int m_lastProgressScan = 0;
+    QString m_result, m_progressFile;
     QMap<int, ScanSettings> m_files;   // result number -> settings used
+    QMap<int, QString> m_fileQuery;    // result number -> the request's parameters (mirrored into the file)
+    QMap<int, int> m_fileKind;         // 0 result (w), 1 preview (a), 2 progress (d)
+    QMap<int, int> m_fileDone;         // progress files: scans done so far
+    QString m_measQuery;
     QMap<int, bool> m_fileSample;
+    QMap<int, int> m_previewFiles;     // a<N>.0 -> the w-style number its contents are kept under
     // vacuum: target state and when it was asked for
     int m_vacBench = 2, m_vacSample = 2;
     double m_vacChange = -1;
