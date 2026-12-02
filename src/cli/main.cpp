@@ -26,7 +26,7 @@ static int fail(const QString& m, int code = 1) {
 }
 
 static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTEX 80v). C. André Ohlin, Umeå University\n"
-R"(UNTESTED ON REAL HARDWARE. Output: one JSON object per line.
+R"(First run on Harry 2026-12-02: connect, background, samples, vacuum. Output: one JSON object per line.
 
   help                          this text and the session commands
   open FILE [--csv]             an OPUS (.0, .1, ...), JCAMP-DX or CSV file as a spectrum

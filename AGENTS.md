@@ -7,7 +7,7 @@ open (`LibreIRCLI --remote ...`), or a headless one (`LibreIRCLI serve`), or a o
 
 1. The operator decides what is measured. Don't vent or evacuate, or measure, unless asked.
 2. LibreIR refuses requests OPUS was not seen to send; don't try to work around it. There is no Abort, only `stop`.
-3. Untested on the real bench: report results as such.
+3. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum): report results as tests.
 
 ## One-shot
 

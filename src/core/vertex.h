@@ -65,6 +65,7 @@ bool checkRequest(const QString& pathAndQuery, QString* why);
 QString measureRequest(const ScanSettings& s);   // the WRK=1 request, parameters in OPUS's order
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
 QString instrumentName(const QByteArray& opuslinks);          // "VERTEX 80V SN_356"
+QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
 QStringList resolutions();                                    // offered: 4, 2 (seen)
 QList<int> apertures();                                       // offered: 8000, 4000 um (seen)
 }  // namespace vertex

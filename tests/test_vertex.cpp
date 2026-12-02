@@ -9,6 +9,15 @@ using namespace ir;
 class TestVertex : public QObject {
     Q_OBJECT
 private slots:
+    void diagnosticsPage() {   // Harry's structure (synthetic text): names inside links, multi-line cells
+        const QByteArray html = "<TABLE>\n<TR><TD ID=DIAG_SCN><A HREF=\"/diag_scan.htm\">\nScanner</A></TD>\n"
+                                "<TD BGCOLOR=#8FBC8F>OK</TD></TR>\n<TR><TD ID=DIAG_SRC><A HREF=\"/diag_SRC.htm\">\nIR Source"
+                                "</A></TD>\n<TD BGCOLOR=#FF0000>not OK</TD></TR>\n</TABLE>";
+        const QJsonObject d = ir::vertex::parseDiagnostics(html);
+        QCOMPARE(d.size(), 2);
+        QCOMPARE(d["Scanner"].toString(), QStringLiteral("OK"));
+        QCOMPARE(d["IR Source"].toString(), QStringLiteral("not OK"));
+    }
     void allowlist() {
         QString why;
         // OPUS's own requests (2026-12-01)
