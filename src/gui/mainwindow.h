@@ -65,13 +65,14 @@ private:
     bool m_showBaseline = false;   // the raw spectrum with its baseline (to place points) instead of the corrected one
     PlotWidget* m_plot = nullptr;
     QWidget* m_cmpBar = nullptr;           // Compare tab: one chip per spectrum, add, offset, save
-    class QHBoxLayout* m_cmpChips = nullptr;
+    class QLayout* m_cmpChips = nullptr;   // a FlowLayout: the chips wrap onto more lines
     QPushButton* m_cmpOffset = nullptr;
     void rebuildCompareChips();
     QProgressBar* m_progress = nullptr;
     // panel
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
+    QLabel* m_scansLabel = nullptr;
     QCheckBox* m_simFilm = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;
