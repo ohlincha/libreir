@@ -1,7 +1,7 @@
 # LibreIR
 
 One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
-("Sally", Bruker interface card) later. C++17/Qt6 (0.3.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+("Sally", Bruker interface card) later. C++17/Qt6 (0.3.1): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
 with its allowlist and simulator, Session, local API), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
@@ -10,7 +10,7 @@ LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENT
   private OPUS files when they are on this machine (`LIBREIR_OPUS_FILES`), and skips otherwise.
 - Never send a request OPUS was not seen to send (`vertex::checkRequest`: Harry's capture and OPUS 6.5/7.0 against
   the emulator); BRK=1 (Abort; its answer crashed OPUS on Harry) only as the operator's explicit Abort; nothing
-  without the operator's action. Untested on the real bench: say so. Request golden tests: `tests/test_requests.cpp`
+  without the operator's action. Untested on the real bench: say so in README.md and one "Tested with" line in About. Request golden tests: `tests/test_requests.cpp`
   (parameter strings only).
 - Raw captures and OPUS files stay private (niobium `~/LibreTap-from-laptop/`); never publish them or Bruker's documents.
 - `LibreIRCLI emulate --http PORT [--pages DIR]` serves the simulator as a real HTTP bench (for running OPUS in a VM
@@ -18,3 +18,5 @@ LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENT
 - Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12[,1229x630[,advanced]] LibreIR --demo --settings S --data-root D`
   under `xvfb-run -s "-screen 0 1536x864x24"` (selenium's display; `advanced` also saves the dialog as x-advanced.png).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
+- Window text is plain, neutral lab language: no OPUS, recordings, protocol codes, nicknames (Harry), test dates or
+  dev notes (only the traffic log is technical).

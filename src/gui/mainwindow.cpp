@@ -107,16 +107,12 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     setCentralWidget(root);
     buildMenus();
     statusBar()->addWidget(m_saving);
-    auto* untested = label("First run on Harry 2026-12-02", "warn");
-    untested->setToolTip("The driver follows a recording of OPUS talking to the bench and was tested against a simulator. "
-                         "Only requests OPUS was seen to send are used.");
-    statusBar()->addPermanentWidget(untested);
 
     connect(&m_session, &Session::stateChanged, this, &MainWindow::refresh);
     connect(&m_session, &Session::spectrumChanged, this, &MainWindow::showSpectra);
     connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
         if (!ok && job == "connect")
-            QMessageBox::warning(this, "Connection failed", err + "\n\nInstrument → Traffic log shows every request.");
+            QMessageBox::warning(this, "Connection failed", err + "\n\nInstrument → Traffic log shows the communication with the spectrometer.");
         else if (!ok && err != "stopped") message(job + " failed: " + err, true);
         else if (ok) message({});
     });
@@ -160,7 +156,7 @@ QWidget* MainWindow::buildHeader() {
     auto* pill = new ClickFrame;
     pill->setObjectName("pill");
     pill->setCursor(Qt::PointingHandCursor);
-    pill->setToolTip("The bench: click to connect or disconnect");
+    pill->setToolTip("The spectrometer: click to connect or disconnect");
     auto* pl = new QHBoxLayout(pill);
     pl->setContentsMargins(12, 4, 14, 4);
     pl->setSpacing(8);
@@ -177,7 +173,7 @@ QWidget* MainWindow::buildHeader() {
     auto* vac = new ClickFrame;
     vac->setObjectName("lampBox");
     vac->setCursor(Qt::PointingHandCursor);
-    vac->setToolTip("The vacuum of the bench (optics) and the sample room. Click to vent or evacuate.");
+    vac->setToolTip("Vacuum of the optics bench and the sample compartment. Click to vent or evacuate.");
     auto* vl = new QHBoxLayout(vac);
     vl->setContentsMargins(6, 2, 6, 2);
     m_vacLabel = label("", "info");
@@ -252,7 +248,7 @@ QWidget* MainWindow::buildCentre() {
     m_tabs->addTab("Compare");
     m_tabs->setTabToolTip(2, "Several spectra on one plot: results and files");
     m_tabs->setTabToolTip(0, "The sample against the background: absorbance or transmittance");
-    m_tabs->setTabToolTip(1, "The two single-channel spectra (background and sample) as the bench measured them");
+    m_tabs->setTabToolTip(1, "The single-channel spectra of the background and the sample");
     connect(m_tabs, &QTabBar::currentChanged, this, [this] { refresh(); showSpectra(); });
     tr->addWidget(m_tabs);
     tr->addStretch(1);
@@ -281,7 +277,7 @@ QWidget* MainWindow::buildCentre() {
         a->setCheckable(true);
         group->addAction(a);
     }
-    m_blRubber->setToolTip("Stretched under the spectrum like a rubber band. Works for most solid and film spectra.");
+    m_blRubber->setToolTip("A convex hull under the spectrum (rubberband). Suitable for most solid and film spectra.");
     bm->setToolTipsVisible(true);
     bm->addSeparator();
     m_blShow = bm->addAction("Show the raw spectrum and the baseline");
@@ -347,7 +343,7 @@ QWidget* MainWindow::buildCentre() {
     m_cmpBar->hide();
     cv->addWidget(m_cmpBar);
     m_plot = new PlotWidget;
-    m_plot->setPlaceholder("Not connected. Click the bench at the top left (or Instrument → Connect).");
+    m_plot->setPlaceholder("Not connected. Click the spectrometer at the top left (or Instrument → Connect).");
     connect(m_plot, &PlotWidget::wavelengthClicked, this, [this](double x) {   // baseline points: add, or remove the one clicked
         const Baseline b = m_session.baseline();
         const Spectrum s = m_session.shownRaw();
@@ -415,7 +411,7 @@ QWidget* MainWindow::buildPanel() {
     m_stop = new QPushButton("Stop");
     m_stop->setObjectName("stop");
     m_stop->setCursor(Qt::PointingHandCursor);
-    m_stop->setToolTip("Stop the measurement now (as OPUS's Stop).");
+    m_stop->setToolTip("Stop the measurement now and keep the scans so far.");
     connect(m_stop, &QPushButton::clicked, this, [this] { run({{"cmd", "stop"}}); });
     auto* mrow = new QHBoxLayout;
     mrow->setSpacing(8);
@@ -424,9 +420,8 @@ QWidget* MainWindow::buildPanel() {
     mrow->addWidget(m_stop, 1);
     v->addLayout(mrow);
     m_check = ghost("Check signal");
-    m_check->setToolTip("One-scan previews over and over, as OPUS's Check Signal: the single channel and the "
-                        "interferogram's peak amplitude, to see that light reaches the detector. Nothing is saved. "
-                        "Click again (or Stop) to leave it. Untested on Harry.");
+    m_check->setToolTip("Repeated one-scan previews: the single channel and the interferogram's peak amplitude, "
+                        "to check that light reaches the detector. Nothing is saved. Click again (or Stop) to end.");
     connect(m_check, &QPushButton::clicked, this, [this] {
         if (m_session.state()["job"].toString() == "check_signal") run({{"cmd", "stop"}});
         else {
@@ -435,101 +430,6 @@ QWidget* MainWindow::buildPanel() {
         }
     });
     v->addWidget(m_check);
-
-    v->addSpacing(6);
-    v->addWidget(section("Scan settings · VERTEX 80v"));
-    auto* f = new QFormLayout;
-    f->setContentsMargins(0, 0, 0, 0);
-    f->setHorizontalSpacing(10);
-    f->setVerticalSpacing(6);
-    m_res = new QComboBox;
-    m_res->addItem("4 cm⁻¹", 4.0);
-    m_res->addItem("2 cm⁻¹", 2.0);
-    m_res->setToolTip("Spectral resolution. 2 cm⁻¹ shows narrower bands but takes twice as long and is noisier.");
-    m_scans = new QSpinBox;
-    m_scans->setRange(1, 1000);
-    m_scans->setValue(10);
-    m_scans->setKeyboardTracking(false);
-    m_scans->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_scans->setToolTip("How many scans are averaged. Four times the scans halves the noise.");
-    m_minutes = new QDoubleSpinBox;
-    m_minutes->setRange(0.1, 600);
-    m_minutes->setDecimals(1);
-    m_minutes->setValue(1);
-    m_minutes->setKeyboardTracking(false);
-    m_minutes->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_minutes->setToolTip("Measure for this long (OPUS's scan time in minutes); as many scans as fit. Untested on Harry.");
-    m_minutes->hide();
-    m_unit = new QComboBox;
-    m_unit->addItem("scans", "scans");
-    m_unit->addItem("min", "minutes");
-    m_unit->setToolTip("Count scans, or measure for a time (minutes)");
-    auto* scansRow = new QHBoxLayout;
-    scansRow->setSpacing(6);
-    scansRow->addWidget(m_scans, 1);
-    scansRow->addWidget(m_minutes, 1);
-    scansRow->addWidget(m_unit);
-    m_apt = new QComboBox;
-    m_apt->addItem("8 mm", 8000);
-    m_apt->addItem("4 mm", 4000);
-    m_apt->setToolTip("The aperture. 8 mm gives more light; smaller ones are needed at high resolution or if the "
-                      "detector saturates. 8 and 4 mm were used on Harry; the others are untested there.");
-    m_low = new QDoubleSpinBox;
-    m_high = new QDoubleSpinBox;
-    for (QDoubleSpinBox* s : {m_low, m_high}) {
-        s->setRange(350, 7900);
-        s->setDecimals(0);
-        s->setKeyboardTracking(false);
-        s->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        s->setToolTip("The range shown and saved (the bench always measures everything).");
-    }
-    m_low->setValue(400);
-    m_high->setValue(4000);
-    auto* range = new QHBoxLayout;
-    range->setSpacing(6);
-    range->addWidget(m_high, 1);
-    range->addWidget(label("→", "muted"));
-    range->addWidget(m_low, 1);
-    f->addRow(label("Resolution", "muted"), m_res);
-    f->addRow(label("Scans", "muted"), scansRow);
-    f->addRow(label("Aperture", "muted"), m_apt);
-    f->addRow(label("Range, cm⁻¹", "muted"), range);
-    m_estimate = label("", "muted");
-    m_estimate->setWordWrap(true);
-    f->addRow(new QLabel, m_estimate);
-    v->addLayout(f);
-    m_live = new QCheckBox("Live view during the sample");
-    m_live->setToolTip("Show the sample's spectrum as the scans come in (OPUS's display during measurement: the bench "
-                       "sends progress files, DDM=1). Untested on Harry.");
-    v->addWidget(m_live);
-    auto* adv = new QHBoxLayout;
-    adv->setSpacing(8);
-    m_advBtn = ghost("Advanced settings…");
-    m_advBtn->setToolTip("Source, detector, filters, velocity, gains, acquisition mode, delays, trigger, repeated "
-                         "measurements: every setting OPUS sends.");
-    connect(m_advBtn, &QPushButton::clicked, this, &MainWindow::advancedDialog);
-    adv->addWidget(m_advBtn);
-    v->addLayout(adv);
-    m_advSummary = label("", "muted");
-    m_advSummary->setWordWrap(true);
-    v->addWidget(m_advSummary);
-    connect(m_res, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
-    connect(m_apt, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
-    connect(m_unit, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
-    connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
-    for (QAbstractSpinBox* s : QList<QAbstractSpinBox*>{m_scans, m_minutes, m_low, m_high})
-        connect(s, &QAbstractSpinBox::editingFinished, this, &MainWindow::applySettings);
-
-    v->addSpacing(6);
-    v->addWidget(section("Background"));
-    m_bgState = label("", "muted");
-    m_bgState->setWordWrap(true);
-    m_bgState->setTextFormat(Qt::RichText);
-    v->addWidget(m_bgState);
-    m_newBg = ghost("Measure background");
-    m_newBg->setToolTip("Measure the empty beam (no sample). Needed first, and again whenever the settings change.");
-    connect(m_newBg, &QPushButton::clicked, this, [this] { run({{"cmd", "background"}}); });
-    v->addWidget(m_newBg);
 
     v->addSpacing(6);
     v->addWidget(section("Vacuum"));
@@ -556,11 +456,106 @@ QWidget* MainWindow::buildPanel() {
         g->addWidget(*evac, vr + 1, 2);
         vr += 2;
     };
-    vacRow("Sample room", &m_vacSample, &m_ventS, &m_evacS, "sample");
+    vacRow("Sample compartment", &m_vacSample, &m_ventS, &m_evacS, "sample");
     vacRow("Bench", &m_vacBench, &m_ventB, &m_evacB, "bench");
-    m_ventB->setToolTip("Vent the whole bench (optics). Rarely needed: evacuating it again takes about two minutes.");
-    m_ventS->setToolTip("Vent the sample room to change the sample (about 25 s).");
-    m_evacS->setToolTip("Evacuate the sample room after closing it (about 35 s).");
+    m_ventB->setToolTip("Vent the optics bench. Rarely needed: evacuating it again takes about two minutes.");
+    m_ventS->setToolTip("Vent the sample compartment to change the sample (about 25 s).");
+    m_evacS->setToolTip("Evacuate the sample compartment after closing it (about 35 s).");
+
+    v->addSpacing(6);
+    v->addWidget(section("Scan settings · VERTEX 80v"));
+    auto* f = new QFormLayout;
+    f->setContentsMargins(0, 0, 0, 0);
+    f->setHorizontalSpacing(10);
+    f->setVerticalSpacing(6);
+    m_res = new QComboBox;
+    m_res->addItem("4 cm⁻¹", 4.0);
+    m_res->addItem("2 cm⁻¹", 2.0);
+    m_res->setToolTip("Spectral resolution. 2 cm⁻¹ shows narrower bands but takes twice as long and is noisier.");
+    m_scans = new QSpinBox;
+    m_scans->setRange(1, 1000);
+    m_scans->setValue(10);
+    m_scans->setKeyboardTracking(false);
+    m_scans->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_scans->setToolTip("How many scans are averaged. Four times the scans halves the noise.");
+    m_minutes = new QDoubleSpinBox;
+    m_minutes->setRange(0.1, 600);
+    m_minutes->setDecimals(1);
+    m_minutes->setValue(1);
+    m_minutes->setKeyboardTracking(false);
+    m_minutes->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_minutes->setToolTip("Measure for this long (minutes); as many scans as fit are averaged.");
+    m_minutes->hide();
+    m_unit = new QComboBox;
+    m_unit->addItem("scans", "scans");
+    m_unit->addItem("min", "minutes");
+    m_unit->setToolTip("Count scans, or measure for a time (minutes)");
+    auto* scansRow = new QHBoxLayout;
+    scansRow->setSpacing(6);
+    scansRow->addWidget(m_scans, 1);
+    scansRow->addWidget(m_minutes, 1);
+    scansRow->addWidget(m_unit);
+    m_apt = new QComboBox;
+    m_apt->addItem("8 mm", 8000);
+    m_apt->addItem("4 mm", 4000);
+    m_apt->setToolTip("The aperture. 8 mm gives more light; smaller ones are needed at high resolution or if the "
+                      "detector saturates.");
+    m_low = new QDoubleSpinBox;
+    m_high = new QDoubleSpinBox;
+    for (QDoubleSpinBox* s : {m_low, m_high}) {
+        s->setRange(350, 7900);
+        s->setDecimals(0);
+        s->setKeyboardTracking(false);
+        s->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        s->setToolTip("The range shown and saved (the full range is always measured).");
+    }
+    m_low->setValue(400);
+    m_high->setValue(4000);
+    auto* range = new QHBoxLayout;
+    range->setSpacing(6);
+    range->addWidget(m_high, 1);
+    range->addWidget(label("→", "muted"));
+    range->addWidget(m_low, 1);
+    f->addRow(label("Resolution", "muted"), m_res);
+    f->addRow(label("Scans", "muted"), scansRow);
+    f->addRow(label("Aperture", "muted"), m_apt);
+    f->addRow(label("Range, cm⁻¹", "muted"), range);
+    m_estimate = label("", "muted");
+    m_estimate->setWordWrap(true);
+    f->addRow(new QLabel, m_estimate);
+    v->addLayout(f);
+    m_live = new QCheckBox("Live view during the sample");
+    m_live->setToolTip("Show the sample's spectrum as the scans come in.");
+    v->addWidget(m_live);
+    auto* adv = new QHBoxLayout;
+    adv->setSpacing(8);
+    m_advBtn = ghost("Advanced settings…");
+    m_advBtn->setToolTip("Source, detector, filters, scanner velocity, gains, acquisition mode, delays, trigger and "
+                         "repeated measurements.");
+    connect(m_advBtn, &QPushButton::clicked, this, &MainWindow::advancedDialog);
+    adv->addWidget(m_advBtn);
+    v->addLayout(adv);
+    m_advSummary = label("", "muted");
+    m_advSummary->setWordWrap(true);
+    v->addWidget(m_advSummary);
+    connect(m_res, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
+    connect(m_apt, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
+    connect(m_unit, QOverload<int>::of(&QComboBox::activated), this, &MainWindow::applySettings);
+    connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
+    for (QAbstractSpinBox* s : QList<QAbstractSpinBox*>{m_scans, m_minutes, m_low, m_high})
+        connect(s, &QAbstractSpinBox::editingFinished, this, &MainWindow::applySettings);
+
+    v->addSpacing(6);
+    v->addWidget(section("Background"));
+    m_bgState = label("", "muted");
+    m_bgState->setWordWrap(true);
+    m_bgState->setTextFormat(Qt::RichText);
+    v->addWidget(m_bgState);
+    m_newBg = ghost("Measure background");
+    m_newBg->setToolTip("Measure the empty beam (no sample). Needed first, and again whenever the settings change.");
+    connect(m_newBg, &QPushButton::clicked, this, [this] { run({{"cmd", "background"}}); });
+    v->addWidget(m_newBg);
+
     v->addStretch(1);
     for (QWidget* x : w->findChildren<QWidget*>())
         if (qobject_cast<QAbstractSpinBox*>(x) || qobject_cast<QComboBox*>(x) || qobject_cast<QLineEdit*>(x))
@@ -610,7 +605,7 @@ void MainWindow::buildMenus() {
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
     inst->addSeparator();
-    m_logDock = new QDockWidget("Traffic log: every request to the bench (idle status polling left out)", this);
+    m_logDock = new QDockWidget("Traffic log: requests to the spectrometer (status polling not shown)", this);
     m_logDock->setObjectName("log");
     m_log = new QPlainTextEdit;
     m_log->setObjectName("trafficLog");
@@ -635,7 +630,7 @@ void MainWindow::buildMenus() {
     }
     settings->addAction("&Data folder…", this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, "Where measurements are saved", m_session.dataRoot());
-        if (!d.isEmpty()) QMessageBox::information(this, "Data folder", "Start LibreIR with --data-root " + d + " to use it (a setting will follow).");
+        if (!d.isEmpty()) QMessageBox::information(this, "Data folder", "Start LibreIR with --data-root " + d + " to use this folder.");
     });
 
     auto* help = menuBar()->addMenu("&Help");
@@ -645,9 +640,8 @@ void MainWindow::buildMenus() {
                            "(VERTEX 80v).<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "<b>First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.</b> "
-                           "The settings, Check signal, Abort, live view and repeats added in 0.3.0 are untested on Harry.<br><br>"
-                           "AI agents can drive this window's session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
+                           "Tested with: VERTEX 80v (connection, background, sample, vacuum).<br><br>"
+                           "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo + "<br><br>Not affiliated with Bruker. OPUS is a trademark of Bruker.");
     });
 }
@@ -658,8 +652,8 @@ void MainWindow::vacuumMenu(QMenu* m) {
         m->addAction("Connect first")->setEnabled(false);
         return;
     }
-    m->addAction("Vent the sample room", m_ventS, &QPushButton::click);
-    m->addAction("Evacuate the sample room", m_evacS, &QPushButton::click);
+    m->addAction("Vent the sample compartment", m_ventS, &QPushButton::click);
+    m->addAction("Evacuate the sample compartment", m_evacS, &QPushButton::click);
     m->addSeparator();
     m->addAction("Vent the bench", m_ventB, &QPushButton::click);
     m->addAction("Evacuate the bench", m_evacB, &QPushButton::click);
@@ -678,13 +672,14 @@ void MainWindow::connectDialog() {
     auto* v = new QVBoxLayout(&d);
     auto* f = new QFormLayout;
     auto* host = new QLineEdit(m_settings->value("gui/host", "10.10.0.1").toString());
-    host->setToolTip("The bench's address on its own network (OPUS used 10.10.0.1)");
+    host->setToolTip("The spectrometer's address on its own network (usually 10.10.0.1)");
     auto* sim = new QCheckBox("Simulator (no instrument)");
     sim->setChecked(m_settings->value("gui/sim", false).toBool());
     f->addRow("VERTEX 80v at", host);
     f->addRow("", sim);
     v->addLayout(f);
-    auto* note = new QLabel("This computer must be on the bench's network, and OPUS must not be running at the same time.");
+    auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
+                          "spectrometer first.");
     note->setWordWrap(true);
     note->setProperty("role", "muted");
     v->addWidget(note);
@@ -714,9 +709,8 @@ void MainWindow::abortDialog() {
         return;
     }
     QMessageBox box(QMessageBox::Warning, "Abort",
-                    "Abort the measurement and discard it?\n\nStop is the normal way: it ends the run and keeps the "
-                    "scans so far. Abort sends OPUS's Abort (BRK=1); on Harry the bench's answer to it made OPUS "
-                    "crash (2026-12-01). LibreIR sends it once and does not retry. Untested with LibreIR on Harry.",
+                    "Abort the measurement and discard it?\n\nStop is the normal way to end a run: it keeps the scans "
+                    "so far. Abort discards the run and is sent only once.",
                     QMessageBox::NoButton, this);
     QPushButton* abort = box.addButton("Abort", QMessageBox::DestructiveRole);
     box.addButton("Keep measuring", QMessageBox::RejectRole);
@@ -745,8 +739,7 @@ void MainWindow::advancedDialog() {
     d.setWindowTitle("Advanced settings");
     auto* v = new QVBoxLayout(&d);
     v->setSpacing(10);
-    auto* intro = label("Every setting OPUS sends with a measurement, sent the same way; the defaults are OPUS's on "
-                        "Harry. Untested on the real bench except the defaults.", "muted");
+    auto* intro = label("Instrument settings used for each measurement.", "muted");
     intro->setWordWrap(true);
     v->addWidget(intro);
     QMap<QString, QWidget*> w;
@@ -754,7 +747,9 @@ void MainWindow::advancedDialog() {
         auto* c = new QComboBox;
         const QJsonValue cur = s[key];
         fillChoices(c, ch[list].toArray(), cur.isString() ? cur.toString() : QString::number(cur.toInt()));
-        c->setToolTip(tip);
+        auto showTip = [c, tip] { c->setToolTip(c->currentText() + "\n\n" + tip); };   // the whole name if cut short
+        showTip();
+        connect(c, &QComboBox::currentIndexChanged, c, showTip);
         w[key] = c;
         return c;
     };
@@ -779,57 +774,61 @@ void MainWindow::advancedDialog() {
     grid->setVerticalSpacing(8);
     auto* optics = form();
     optics->addRow(section("Optics"));
-    optics->addRow("Source", combo("source", "SRC", "SRC: the IR source"));
-    optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "BMS: Harry lists only KBr"));
-    optics->addRow("Optical filter", combo("filter", "OPF", "OPF: the filter wheel (Open for normal work)"));
-    optics->addRow("Detector", combo("detector", "DTC", "DTC: RT-DLaTGS is the room-temperature detector used so far; "
-                                                        "the MCT detectors need liquid nitrogen"));
-    optics->addRow("Scanner velocity", combo("velocity", "VEL", "VEL: mirror speed as the laser fringe frequency; "
+    optics->addRow("Source", combo("source", "SRC", "The IR source"));
+    optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
+    optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter wheel (Open for normal work)"));
+    optics->addRow("Detector", combo("detector", "DTC", "RT-DLaTGS is the room-temperature detector; the MCT detectors "
+                                                        "need liquid nitrogen"));
+    optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency; "
                                                                 "10 kHz for the DLaTGS detector"));
-    optics->addRow(section("Range sent to the bench"));
-    optics->addRow("Wanted high", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "HFW: the bench's wanted high wavenumber "
-                                                                         "limit (not the range LibreIR shows)"));
-    optics->addRow("Wanted low", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "LFW: the bench's wanted low wavenumber limit"));
+    optics->addRow(section("Acquired range"));
+    optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired "
+                                                                         "data (not the range shown)"));
+    optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
     auto* signal = form();
     signal->addRow(section("Signal"));
-    signal->addRow("Gain, sample", combo("gain_sample", "GNS", "GNS for sample runs"));
-    signal->addRow("Gain, background", combo("gain_background", "GNS", "GNS for background runs"));
-    signal->addRow("Preamp, sample", combo("preamp_sample", "PGN", "PGN for sample runs"));
-    signal->addRow("Preamp, background", combo("preamp_background", "PGN", "PGN for background runs (and Check signal)"));
-    signal->addRow("High-pass filter", combo("high_pass", "HPF", "HPF"));
-    signal->addRow("Low-pass filter", combo("low_pass", "LPF", "LPF"));
+    signal->addRow("Gain, sample", combo("gain_sample", "GNS", "Signal gain for sample measurements"));
+    signal->addRow("Gain, background", combo("gain_background", "GNS", "Signal gain for background measurements"));
+    signal->addRow("Preamp, sample", combo("preamp_sample", "PGN", "Preamplifier gain for sample measurements"));
+    signal->addRow("Preamp, background", combo("preamp_background", "PGN", "Preamplifier gain for background measurements and Check signal"));
+    signal->addRow("High-pass filter", combo("high_pass", "HPF", "High-pass filter on the detector signal"));
+    signal->addRow("Low-pass filter", combo("low_pass", "LPF", "Low-pass filter on the detector signal"));
     signal->addRow(section("Bench"));
-    signal->addRow("Wait for", combo("wait_ready", "RDX", "RDX: wait until the bench reports this ready"));
-    signal->addRow("External trigger", combo("trigger", "SON", "SON"));
+    signal->addRow("Wait for", combo("wait_ready", "RDX", "Wait until the spectrometer reports this as ready"));
+    signal->addRow("External trigger", combo("trigger", "SON", "Start on an external trigger signal"));
     auto* acq = form();
     acq->addRow(section("Acquisition"));
-    acq->addRow("Mode", combo("acquisition", "AQM", "AQM. LibreIR's spectrum calculation was checked against OPUS for "
-                                                    "double sided, forward-backward (DD) only"));
-    acq->addRow("Correlation", combo("correlation", "CMA", "CMA: OPUS's correlation mode (scan checks)"));
+    acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode. Double sided, forward-backward "
+                                                    "is the standard mode."));
+    acq->addRow("Correlation", combo("correlation", "CMA", "Correlation mode (checks on each scan)"));
     auto* phr = new QComboBox;
     phr->addItem("32 cm⁻¹", "32");
     phr->addItem("16 cm⁻¹", "16");
     phr->setCurrentIndex(std::max(0, phr->findData(QString::number(s["phase_resolution"].toDouble()))));
-    phr->setToolTip("PHR: the phase resolution sent to the bench (LibreIR computes the magnitude spectrum)");
+    phr->setToolTip("Phase resolution. The spectrum is calculated as the magnitude spectrum.");
     w["phase_resolution"] = phr;
     acq->addRow("Phase resolution", phr);
     acq->addRow(section("Timing and repeats"));
     auto* timing = acq;
-    timing->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "DLY"));
-    timing->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "DEL"));
-    timing->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "REP: each repeat is its own file "
-                                                                         "(name_001, name_002 ...) against the same background"));
-    timing->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "DLR"));
+    timing->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "Wait after a source, detector or other device change"));
+    timing->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
+    timing->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Each repeat is saved as its own file "
+                                                                         "(name_001, name_002, …) against the same background"));
+    timing->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
     grid->addLayout(optics, 0, 0, Qt::AlignTop);
     grid->addLayout(signal, 0, 1, Qt::AlignTop);
     grid->addLayout(acq, 0, 2, Qt::AlignTop);
     v->addLayout(grid);
-    for (QWidget* x : w) {   // narrow enough for 1536x864 at 125 % (the lists show the whole names)
-        x->setFixedWidth(180);
-        if (auto* c = qobject_cast<QComboBox*>(x)) c->view()->setMinimumWidth(320);
+    // fits 1536x864 at 125 %: wide fields where the names are long (detector, acquisition mode), the lists show them whole
+    static const QSet<QString> optic = {"source", "beamsplitter", "filter", "detector", "velocity", "wanted_high", "wanted_low"},
+                               sig = {"gain_sample", "gain_background", "preamp_sample", "preamp_background",
+                                      "high_pass", "low_pass", "wait_ready", "trigger"};
+    for (auto it = w.begin(); it != w.end(); ++it) {
+        it.value()->setFixedWidth(optic.contains(it.key()) ? 285 : sig.contains(it.key()) ? 135 : 270);
+        if (auto* c = qobject_cast<QComboBox*>(it.value())) c->view()->setMinimumWidth(320);
     }
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    bb->button(QDialogButtonBox::RestoreDefaults)->setText("OPUS's defaults (Harry)");
+    bb->button(QDialogButtonBox::RestoreDefaults)->setText("Defaults");
     connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &d, [&] {
@@ -890,12 +889,13 @@ void MainWindow::refresh() {
         m_simFilm->setChecked(st["sim_sample"].toBool());
     }
     // pill
-    m_pillName->setText(connected ? QStringLiteral("Harry") : QStringLiteral("VERTEX 80v"));
+    m_pillName->setText(connected && !id["instrument"].toString().isEmpty() ? id["instrument"].toString()
+                                                                            : QStringLiteral("VERTEX 80v"));
     QString what = !connected ? QStringLiteral("not connected")
                               : busy ? (job == "measure" ? "measuring" : job == "background" ? "background" : job)
                                      : bench["state"].toString() == "IDL" ? QStringLiteral("ready") : bench["state"].toString().toLower();
     if (connected && st["simulated"].toBool()) what += " · simulator";
-    m_pillModel->setText((connected ? id["instrument"].toString() + " SN " + id["serial"].toString() + " · " : QString()) + what);
+    m_pillModel->setText((connected ? "SN " + id["serial"].toString() + " · " : QString()) + what);
     m_dot->setColor(!connected ? th.faint : busy ? th.accent : th.green);
     // vacuum
     auto vac = [&](const QString& state, const QJsonValue& p) {
@@ -904,7 +904,7 @@ void MainWindow::refresh() {
         return QStringLiteral("<b style='color:%1'>%2</b>%3").arg(changing ? th.accentHover.name() : th.text.name(), state, pr);
     };
     m_vacLabel->parentWidget()->setVisible(connected);
-    m_vacLabel->setText("Sample room: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
+    m_vacLabel->setText("Sample compartment: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
                         " · bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
     m_vacSample->setText(vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]));
     m_vacBench->setText(vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]));
@@ -978,14 +978,14 @@ void MainWindow::refresh() {
             diff << QStringLiteral("%1 %2").arg(k.what, name);
         }
         if (s["wanted_high"] != def["wanted_high"] || s["wanted_low"] != def["wanted_low"])
-            diff << QStringLiteral("wanted %1–%2 cm⁻¹").arg(s["wanted_low"].toDouble()).arg(s["wanted_high"].toDouble());
+            diff << QStringLiteral("acquired range %1–%2 cm⁻¹").arg(s["wanted_low"].toDouble()).arg(s["wanted_high"].toDouble());
         if (s["phase_resolution"] != def["phase_resolution"]) diff << QStringLiteral("phase resolution %1").arg(s["phase_resolution"].toDouble());
         if (s["delay_device"].toInt() || s["delay_measure"].toInt())
             diff << QStringLiteral("delays %1 s / %2 s").arg(s["delay_device"].toInt()).arg(s["delay_measure"].toInt());
         if (s["repeat"].toInt() > 1)
             diff << QStringLiteral("%1 repeats, %2 s apart").arg(s["repeat"].toInt()).arg(s["repeat_delay"].toInt());
-        m_advSummary->setText(diff.isEmpty() ? QStringLiteral("Advanced: as OPUS on Harry.")
-                                             : "Advanced (untested on Harry): " + diff.join(", ") + ".");
+        m_advSummary->setText(diff.isEmpty() ? QStringLiteral("Advanced: defaults")
+                                             : "Advanced: " + diff.join(", "));
     }
     if (!m_low->hasFocus()) m_low->setValue(s["low"].toDouble(400));
     if (!m_high->hasFocus()) m_high->setValue(s["high"].toDouble(4000));
@@ -1034,7 +1034,7 @@ void MainWindow::refresh() {
     m_sampleNo->setText("");
     if (m_tabs->currentIndex() != 2)
         m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
-                                     : "Not connected. Click the bench at the top left (or Instrument → Connect).");
+                                     : "Not connected. Click the spectrometer at the top left (or Instrument → Connect).");
     const QString folder = st["folder"].toString(), rootDir = st["data_root"].toString();
     m_saving->setText(QStringLiteral("Saving to <span style='font-family:\"%1\"; color:%2'>%3/</span>")
                           .arg(Theme::mono(13).family(), th.text.name(),
