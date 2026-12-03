@@ -1,8 +1,8 @@
 # LibreIR
 
 One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
-("Sally", Bruker interface card) later. C++17/Qt6 (0.3.3): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
-with its allowlist and simulator, Session, local API), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
+("Sally", Bruker interface card) later. C++17/Qt6 (0.4.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+with its allowlist and simulator, Session, local API, users/usage log/methods), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
 - Build/test: `source ~/opt/libreraman-env.sh`, `cmake -S . -B ~/opt/build-libreir -G Ninja`,
@@ -17,6 +17,12 @@ LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENT
   against it); pages recorded from Harry (cfg.htm ...) stay private and are passed with `--pages`.
 - Screenshots: `QT_SCALE_FACTOR=1.25 LIBREIR_SHOT=x.png,12[,1229x630[,advanced]] LibreIR --demo --settings S --data-root D`
   under `xvfb-run -s "-screen 0 1536x864x24"` (selenium's display; `advanced` also saves the dialog as x-advanced.png).
+- Multi-user (0.4.0, Harry is a shared platform instrument): sign-in page, `<data>/users.json`, files in
+  `<data>/<user>/<date>/`, methods in `<data>/<user>/methods/` and `<data>/methods/` (lab, admin only), usage log
+  `<data>/logs/usage.csv` + one session log per sign-in in `<data>/logs/sessions/`, admin password (PBKDF2) in
+  `<data>/admin.json`. Admin-only things are hidden for users, not greyed out; bench vent/evacuate is refused by
+  Session itself unless admin (GUI, API, CLI). Screenshot modes: see the top of `src/gui/main.cpp`
+  (`LIBREIR_SHOT_USER=<folder>|admin`, `admin[:tab]`, `newuser:NAME`, `warn`, `usermenu`, `methods`).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - Window text is plain, neutral lab language: no OPUS, recordings, protocol codes, nicknames (Harry), test dates or
   dev notes (only the traffic log is technical).

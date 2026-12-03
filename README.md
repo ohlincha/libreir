@@ -5,9 +5,38 @@ background and samples, computes the spectrum from the interferograms on the PC 
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS, JCAMP-DX and CSV files.
 
 **First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
-is untested on real hardware, including everything new in 0.3.0. The driver follows a recording of OPUS talking to the
+is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 (tested on
+the simulator only). The driver follows a recording of OPUS talking to the
 bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.4.0: several users on one instrument
+
+For a shared instrument with many users (untested on Harry; tested with the simulator):
+
+- **Sign in.** The program starts with *Who is measuring?*: the last user, when, and their notes; one search box
+  over the user list (type *and* or *ohl*), then **Start**. No password for users. **New user…** asks for a name and
+  a group; names that look like one already in the list (any case or accents, a shared word or start, initials,
+  a typo: *Andy*, *andy*, *CA Ohlin*) are offered first (*Is this you?*), so one person keeps one folder. The same
+  name twice is refused. The list is `users.json` in the data folder.
+- **Folders.** Spectra go to `<data>/<user>/<date>/` (files from before 0.4.0 stay in `<data>/<date>/<operator>/`
+  and open as before). **Method** in the side panel: all measurement settings (resolution, scans, aperture, range
+  and every advanced setting) with a name and a note, saved in `<data>/<user>/methods/`; the lab's methods in
+  `<data>/methods/` are listed for everyone and saved by the administrator.
+- **User menu** (top right): My folder, Report a problem (a short note, shown to the next user and in the admin
+  window), Sign out. **Auto sign-out** after an idle time the administrator sets (15 min by default, or off),
+  never during a measurement, background or Check signal, with a 60 s warning.
+- **Administrator** (*Admin…* on the sign-in page; the password is set the first time and kept salted and hashed
+  in `admin.json`): venting and evacuating the bench (hidden for users, who can vent and evacuate the sample
+  compartment), and the **admin window**: the usage log (start, end, user, group, spectra, vacuum at sign-out,
+  signal level, notes and errors, how the session ended; problems and a vented instrument highlighted; a row
+  opens that session's whole log with every measurement, its settings and file, vacuum changes, Check signal
+  levels, errors and the instrument traffic), users (add, rename, group, merge, retire), problems, the Check
+  signal trend, lab methods, and settings (data folder, instrument address, auto sign-out, password); Export CSV.
+- The usage log is `<data>/logs/usage.csv`, with one log per session in `<data>/logs/sessions/`.
+- Agents and scripts follow the same rule: `vacuum part=bench` is refused unless the session is the
+  administrator's (`admin password=...`, or `--admin-password` for the command line); nothing is measured from
+  outside while nobody is signed in.
 
 ## New in 0.3.3
 
@@ -38,14 +67,15 @@ built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded fi
 
 ## Using it
 
+0. Sign in: pick your name and press Start (see *New in 0.4.0*).
 1. Connect this computer to the bench's network (OPUS used 10.10.0.1 for the bench). Close OPUS.
 2. Click the bench at the top left and connect.
 
 **Without an instrument:** *Instrument → Use the simulator*, or start *LibreIR (simulator, no instrument)*
-(`LibreIR --demo`). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
+(`LibreIR --demo`: the simulator, and a background and a sample once you sign in). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
 take it out for the background, put it in for the sample (*Simulator: test film in the beam*).
 3. Measure a background with the empty beam, then put the sample in and press **Measure**.
-4. Everything is saved in `~/LibreIR/<date>/<operator>/`: the bench's own file (`.opus`, opens in OPUS), the spectrum
+4. Everything is saved in `~/LibreIR/<user>/<date>/` (the data folder is set in the admin window): the bench's own file (`.opus`, opens in OPUS), the spectrum
    as CSV and JCAMP-DX, the single channel, and a sidecar with all settings; a `log.csv` lists the day.
 
 **Baseline** (next to A / %T): *Rubberband* (automatic, stretched under the spectrum) or *Your own points* (click
@@ -61,7 +91,7 @@ pinch; double-click or 0 shows everything.
 Settings: resolution 4 or 2 cm⁻¹ (the values OPUS was seen to send), scans 1–1000 or minutes, aperture (the bench's
 list), and the range shown; the rest under *Advanced settings…* (see above). A background is needed again when a
 setting it depends on changes (not for the sample's own gain, preamp, repeats or live view). Vacuum: vent or evacuate
-the sample room or the bench (click the vacuum status in the top bar).
+the sample room (click the vacuum status in the top bar); the bench only as the administrator.
 
 ## For agents and scripts
 

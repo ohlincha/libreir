@@ -8,7 +8,11 @@ open (`LibreIRCLI --remote ...`), or a headless one (`LibreIRCLI serve`), or a o
 1. The operator decides what is measured. Don't vent or evacuate, or measure, unless asked.
 2. LibreIR refuses requests OPUS was not seen to send; don't try to work around it. Use `stop` (keeps the scans so
    far). `abort` (OPUS's Abort, BRK=1: its answer crashed OPUS on Harry) only when the operator explicitly asks for it.
-3. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum, with the default settings):
+3. The instrument is shared: the program has a signed-in user (`state.user`). While nobody is signed in, measuring,
+   Check signal and vacuum are refused. Venting or evacuating the **bench** needs the administrator (`admin` with the
+   password, which only the administrator knows; `--admin-password` for a one-shot); never ask a user for it.
+   The sample compartment is the user's. Lab methods (`<data>/methods/`) are saved by the administrator only.
+4. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum, with the default settings):
    everything else, including all of 0.3.0's settings, Check signal, live view and repeats, is untested on the bench.
 
 ## One-shot
@@ -32,12 +36,16 @@ LibreIRCLI convert run.0 run.jdx
 | `stop` | | OPUS's Stop: ends the run and keeps the scans so far; also leaves Check signal |
 | `abort` | `confirm` (true) | OPUS's Abort: discards the run. Only when the operator asks |
 | `check_signal` | [`count`] | one-scan previews until `stop` (or `count` of them); `state.check_signal` has the peak amplitude; a job |
-| `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job |
+| `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job; `bench` only for the administrator |
+| `admin` | `password`, or `off` (true) | the administrator's rights for this session (bench vacuum, lab methods) |
+| `methods` | | the signed-in user's methods and the lab's (name, note, path, settings) |
+| `method_save` | `name`, [`note`], [`lab` (true, administrator)], [`path`], [`replace` (true)] | the current settings as a method (`<data>/<user>/methods/<name>.json` by default) |
+| `method_load` | `name` or `path` | applies a method's settings (validated like `set`) |
 | `baseline` | `method` (none, rubberband, points), [`points` (list or "3800,1800")], [`add`], [`remove`], [`clear`] | corrects what is shown (A, %T); raw data kept; with a baseline set, measurements also save `_baseline_corrected.csv` |
 | `compare` | `add` (result or a file path), `remove` (index), `clear`, `offset` (true/false), `save` (path.csv) | the Compare tab: spectra side by side in the chosen ordinate, baseline applied |
 | `spectrum` | [`points`] | what is shown (baseline-corrected if set) |
 | `open` / `save` | `path` | OPUS, JCAMP-DX or CSV / CSV or JCAMP-DX |
-| `operator`, `sample` | `name` | |
+| `operator`, `sample` | `name` | `operator`: files go to `<data>/<operator>/<date>/`; refused while the program has a signed-in user |
 | `sim` | `sample` (true/false) | the simulator's test film in or out |
 | `log` | [`since`] | every request and answer |
 | `wait` | | until the job is done |
