@@ -44,6 +44,9 @@ Session commands (state, connect, set, background, measure, stop, abort, check_s
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
                     (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
   in the program:   LibreIRCLI --remote measure --name film
+  administrator:    venting or evacuating the bench and saving lab methods need the administrator's password:
+                    LibreIRCLI vacuum --host sim --part bench --action vent --admin-password ...
+                    (in the program: LibreIRCLI --remote admin --password ...)
 )";
 
 static QJsonValue parseValue(const QString& s) {
@@ -176,6 +179,11 @@ int main(int argc, char** argv) {
         s.waitIdle(60000);
         if (!s.isConnected()) return fail("connect: " + s.state()["last_error"].toString());
         if (args.contains("sample_in")) s.handle({{"cmd", "sim"}, {"sample", args["sample_in"].toBool()}});
+    }
+    if (args.contains("admin_password")) {   // the bench vacuum and lab methods need the administrator
+        const QJsonObject a = s.handle({{"cmd", "admin"}, {"password", args["admin_password"].toString()}});
+        if (!a["ok"].toBool()) return fail("admin: " + a["error"].toString());
+        req.remove("admin_password");
     }
     if (cmd == "measure" && args.contains("host") && !args["no_background"].toBool()) {   // one-shot: background first
         s.handle({{"cmd", "sim"}, {"sample", false}});

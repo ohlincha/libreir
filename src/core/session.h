@@ -47,9 +47,20 @@ public:
     bool waitIdle(int timeoutMs);
     QString dataRoot() const { return m_root; }
     void setDataRoot(const QString& dir) { if (!dir.isEmpty()) m_root = dir; }
-    QString folder() const;          // <root>/<yyyy-mm-dd>/<operator>
+    QString folder() const;          // <root>/<user>/<yyyy-mm-dd> (files from before 0.4.0: <root>/<date>/<operator>)
     QString operatorName() const { return m_operator; }
     void setOperator(const QString& n);
+    // Who is signed in (the program's log-in): files in <root>/<slug>/<date>, methods in <root>/<slug>/methods.
+    // admin: bench vent/evacuate and lab methods are allowed (also for agents using this session).
+    void setUser(const QString& name, const QString& slug, bool admin);
+    void clearUser();
+    void setRequireUser(bool on) { m_requireUser = on; }   // measuring and vacuum need a signed-in user
+    bool isAdmin() const { return m_admin; }
+    QString userSlug() const;
+    QString userFolder() const { return m_root + "/" + userSlug(); }
+    QString methodsDir() const { return userFolder() + "/methods"; }
+    QString labMethodsDir() const { return m_root + "/methods"; }
+    void resetForNextUser();   // forget the background, results, comparison and baseline (not the connection)
     QString sampleName() const { return m_sampleName; }
     void setSampleName(const QString& n) { m_sampleName = n; }
 
@@ -58,6 +69,8 @@ signals:
     void spectrumChanged();
     void jobFinished(const QString& job, bool ok, const QString& error);
     void idle();
+    // for the usage log: measurement, vacuum, vacuum_state, check_signal, error, aborted, connect, disconnect, method
+    void event(const QJsonObject& e);
 
 private:
     QJsonObject cmdConnect(const QJsonObject& r);
@@ -70,6 +83,9 @@ private:
     QJsonObject cmdSave(const QJsonObject& r);
     QJsonObject cmdBaseline(const QJsonObject& r);
     QJsonObject cmdCompare(const QJsonObject& r);
+    QJsonObject cmdAdmin(const QJsonObject& r);
+    QJsonObject cmdMethod(const QJsonObject& r, const QString& cmd);
+    void noteVacuum();
     void startJob(const QString& job, std::function<bool(QString*)> work);
     void pollStatus();
     bool save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
@@ -105,6 +121,9 @@ private:
     QVector<Spectrum> m_cmp;   // as opened or measured (raw)
     bool m_cmpOffset = false;
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
+    QString m_userSlug, m_vacSeen;
+    bool m_admin = false, m_requireUser = false;
+    QJsonObject m_method;   // the method loaded last: name, path, settings
     double m_simScale = 1;
     int m_pollMs = 2500;
 };
