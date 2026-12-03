@@ -120,6 +120,7 @@ QProgressBar { background: {{panel2}}; border: 0; border-radius: 3px; max-height
 QProgressBar::chunk { background: {{accent}}; border-radius: 3px; }
 QMessageBox { background: {{bg}}; }
 QMessageBox QLabel { color: {{text}}; font-size: 14px; }
+QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
 QDialogButtonBox QPushButton { min-width: 90px; }
 QGroupBox { border: 1px solid {{border}}; border-radius: 12px; margin-top: 18px; padding: 14px 12px 12px 12px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {{muted}}; }
@@ -143,3 +144,19 @@ QFrame#rule { background: {{border}}; border: 0; }
 QPushButton#clear { background: {{panel2}}; color: {{text}}; border: 2px solid {{border2}}; border-radius: 12px;
                     font-size: 15px; font-weight: 600; min-height: 50px; max-height: 50px; padding: 0 4px; }
 QPushButton#clear:hover { border-color: {{accent}}; }
+
+/* users: the sign-in page, the user chip, the admin window */
+QWidget#loginPage { background: {{bg}}; }
+QLabel#loginTitle { font-size: 28px; font-weight: 600; }
+QLineEdit#userSearch { min-height: 46px; font-size: 16px; }
+QListWidget#userList { background: {{panel}}; border: 1px solid {{border}}; border-radius: 10px; outline: 0; padding: 1px; }
+QListWidget { background: {{panel}}; border: 1px solid {{border}}; border-radius: 10px; color: {{text}}; outline: 0; }
+QPushButton#start { min-height: 50px; font-size: 16px; }
+QPushButton#adminLink { background: transparent; border: 0; color: {{muted}}; padding: 0; min-height: 22px; font-size: 13px; text-align: left; }
+QPushButton#adminLink:hover { color: {{accentHover}}; }
+QPushButton#userChip { min-height: 38px; max-height: 38px; padding: 0 14px; border-radius: 10px; background: {{panel2}};
+                       border: 1px solid {{border2}}; font-size: 15px; font-weight: 600; }
+QPushButton#userChip:hover { border-color: {{accent}}; color: {{text}}; }
+QPushButton[tab="true"] { min-height: 36px; max-height: 36px; padding: 0 16px; border-radius: 8px; }
+QPushButton[tab="true"]:checked { background: {{accentSoft}}; border: 1px solid {{accent}}; color: {{text}}; }
+QDialog#adminWindow QTableWidget { font-size: 14px; }

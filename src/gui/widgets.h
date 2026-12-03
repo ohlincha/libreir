@@ -2,6 +2,7 @@
 // Small widgets for the main window: the app mark, a wrapping layout for the header, the A(t) plot of a time
 // series, and a clickable frame.
 #include <QFrame>
+#include <QIcon>
 #include <QLayout>
 #include <QStringList>
 #include <QVector>
@@ -14,6 +15,10 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override;
 };
+
+// Small drawn icons (no font glyphs: they differ between systems)
+QIcon personIcon(const QColor& c);
+QIcon searchIcon(const QColor& c);
 
 // A dot (instrument state)
 class Dot : public QWidget {
