@@ -158,7 +158,7 @@ QJsonObject Session::commandHelp() {
         {"method_save", "name= [note=] [lab=true (administrator)] [path=FILE] [replace=true]: the current settings as a method"},
         {"method_load", "name= | path=FILE: apply a method's settings"},
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
-        {"sim", "sample=true|false: put the simulator's test film in or out"},
+        {"sim", "sample=true|false: insert or remove the simulator's test film"},
         {"log", "[since=seq]: the traffic log"},
         {"wait", "until the current job has finished"},
     };

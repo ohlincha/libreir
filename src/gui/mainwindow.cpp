@@ -735,7 +735,7 @@ QWidget* MainWindow::buildLeftPanel() {
     sv->setSpacing(8);
     sv->addWidget(section("Simulator"));
     m_simFilm = new QCheckBox("Test film in the beam");
-    m_simFilm->setToolTip("Put the simulator's polystyrene film in the beam.");
+    m_simFilm->setToolTip("Insert the simulator's polystyrene film.");
     connect(m_simFilm, &QCheckBox::toggled, this, [this](bool on) { run({{"cmd", "sim"}, {"sample", on}}, false); });
     sv->addWidget(m_simFilm);
     v->addWidget(m_simBox);
