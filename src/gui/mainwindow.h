@@ -4,6 +4,8 @@
 // settings, background, vacuum). Every action goes through Session::handle() with the JSON an agent would send.
 #include "core/api.h"
 #include "core/session.h"
+#include "core/usage.h"
+#include "core/users.h"
 
 #include <QMainWindow>
 #include <QSettings>
@@ -20,7 +22,9 @@ class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QTabBar;
+class QStackedWidget;
 class Dot;
+class LoginPage;
 class PlotWidget;
 
 class MainWindow : public QMainWindow {
@@ -32,6 +36,17 @@ public:
     QVariant setting(const QString& key, const QVariant& def = {}) const { return m_settings->value(key, def); }
     void setTheme(const QString& name, bool save);
     void runDemo();   // the simulator: a background, then a sample (screenshots, trying the program)
+    void setDemoPending();   // connect to the simulator now; run the demo when someone signs in
+    // users: the sign-in page, then the window; the administrator sees more
+    void signIn(const ir::User& user, bool admin);
+    bool signInBySlug(const QString& slug);   // screenshots: "admin" or a user's folder name
+    void signOut(const QString& how);         // "signed out", "auto sign-out", "program closed"
+    void openAdmin(int tab = 0);
+    ~MainWindow() override;
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override;
+    void closeEvent(QCloseEvent* e) override;
 
 private:
     QWidget* buildHeader();
@@ -47,6 +62,13 @@ private:
     void applySettings();
     void advancedDialog();
     void abortDialog();
+    void updateForUser();      // menus and admin-only controls shown or hidden
+    void refreshMethods();     // the Method list: the user's methods, then the lab's
+    void syncMethodBox();
+    void saveMethodDialog();
+    void reportProblem();
+    void idleTick();
+    void autoSignOut();
 
     ir::Session m_session;
     ir::ApiServer m_api;
@@ -56,7 +78,22 @@ private:
     // header
     Dot* m_dot = nullptr;
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
-    QComboBox* m_operator = nullptr;
+    QPushButton* m_userChip = nullptr;
+    QMenu* m_userMenu = nullptr;
+    // users
+    QStackedWidget* m_stack = nullptr;
+    LoginPage* m_login = nullptr;
+    QWidget* m_main = nullptr;
+    ir::UsageRecorder* m_recorder = nullptr;
+    bool m_signedIn = false, m_demoPending = false;
+    ir::User m_user;
+    QList<QAction*> m_userOnly;   // menu entries hidden on the sign-in page
+    QList<QMenu*> m_userMenus;
+    // auto sign-out
+    QDateTime m_lastInput;
+    QTimer* m_idleTimer = nullptr;
+    class QDialog* m_warn = nullptr;
+    QLabel* m_warnText = nullptr;
     // centre
     QLabel *m_title = nullptr, *m_readout = nullptr, *m_message = nullptr;
     QTabBar* m_tabs = nullptr;
@@ -82,6 +119,7 @@ private:
     QLabel* m_advSummary = nullptr;
     QLabel *m_estimate = nullptr, *m_bgState = nullptr, *m_vacSample = nullptr, *m_vacBench = nullptr;
     QPushButton *m_ventS = nullptr, *m_evacS = nullptr, *m_ventB = nullptr, *m_evacB = nullptr;
+    QComboBox* m_methodBox = nullptr;
     // log
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;

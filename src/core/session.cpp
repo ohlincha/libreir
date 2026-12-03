@@ -788,8 +788,9 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     }
     const QString labDir = QFileInfo(labMethodsDir()).absoluteFilePath();
     auto inLab = [&](const QString& path) {
-        return QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath() == QFileInfo(labDir).canonicalFilePath() ||
-               QFileInfo(path).absolutePath() == labDir;
+        const QString dir = QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath(),
+                      lab = QFileInfo(labDir).canonicalFilePath();
+        return (!dir.isEmpty() && dir == lab) || QDir::cleanPath(QFileInfo(path).absolutePath()) == QDir::cleanPath(labDir);
     };
     if (cmd == "method_save") {
         Method m;

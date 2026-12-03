@@ -1,7 +1,10 @@
 // LibreIR: the graphical program.
 //   LibreIR [--server NAME] [--settings FILE] [--data-root DIR] [--theme dark|light|system] [--demo] [FILE]
-// Environment: LIBREIR_SHOT=file.png[,seconds[,WxH[,advanced]]] saves a picture of the window (at that size; with the
-// Advanced settings dialog as file-advanced.png) and quits (tests, documentation).
+// Environment: LIBREIR_SHOT=file.png[,seconds[,WxH[,MODE]]] saves a picture of the window (at that size) and quits
+// (tests, documentation). MODE: advanced (the Advanced settings dialog as file-advanced.png), admin[:tab] (the admin
+// window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
+// the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
+// LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
 
@@ -11,7 +14,10 @@
 #include <QToolTip>
 #include <QCommandLineParser>
 #include <QStyleFactory>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QTimer>
 
 // Every tooltip: wrapped to a readable width and shown for 30 s (Qt's default is one line, a few seconds).
@@ -58,8 +64,9 @@ int main(int argc, char** argv) {
     w.show();
     if (!cl.positionalArguments().isEmpty())
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
-    if (cl.isSet(demo))
-        QTimer::singleShot(100, &w, [&w] { w.runDemo(); });
+    if (cl.isSet(demo)) w.setDemoPending();   // the simulator; a background and a sample once someone signs in
+    if (qEnvironmentVariableIsSet("LIBREIR_SHOT_USER"))   // screenshots: sign in as this user (folder name, or admin)
+        QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER")); });
 
     const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
     if (!shot.isEmpty()) {
@@ -67,6 +74,71 @@ int main(int argc, char** argv) {
         const int ms = int((p.size() > 1 ? p[1].toDouble() : 3) * 1000);
         if (p.size() > 2 && p[2].contains('x'))   // a window size (logical pixels), e.g. 1229x630 for 1536x864 at 125 %
             w.resize(p[2].section('x', 0, 0).toInt(), p[2].section('x', 1, 1).toInt());
+        auto clickText = [](const QString& text) {   // a button in the dialog on top (or the window)
+            QWidget* top = QApplication::activeModalWidget();
+            const QList<QPushButton*> bs = top ? top->findChildren<QPushButton*>() : QList<QPushButton*>();
+            for (QPushButton* b : bs)
+                if (b->text().startsWith(text) && b->isVisible()) return b->click(), true;
+            for (QWidget* tl : QApplication::topLevelWidgets())
+                for (QPushButton* b : tl->findChildren<QPushButton*>())
+                    if (b->text().startsWith(text) && b->isVisible()) return b->click(), true;
+            return false;
+        };
+        auto grabTop = [p](const QString& suffix) {
+            if (QWidget* d = QApplication::activeModalWidget()) d->grab().save(QString(p[0]).replace(".png", suffix + ".png"));
+        };
+        const QString mode = p.size() > 3 ? p[3] : QString();
+        if (mode.startsWith("admin")) {   // the admin window (admin[:tab]; tab 0 also opens the first session's log)
+            const int tab = mode.section(':', 1, 1).toInt();
+            QTimer::singleShot(ms - 2500, &w, [&w, tab] { w.openAdmin(tab); });
+            if (tab == 0)
+                QTimer::singleShot(ms - 1800, &w, [grabTop] {
+                    grabTop("-admin");
+                    for (QTableWidget* t : QApplication::activeModalWidget()->findChildren<QTableWidget*>())
+                        if (t->isVisible() && t->rowCount()) return void(emit t->cellClicked(t->rowCount() > 1 ? 1 : 0, 0));
+                });
+            QTimer::singleShot(ms - 900, &w, [grabTop, tab] {
+                grabTop(tab == 0 ? "-session" : "-admin");
+                while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            });
+        }
+        if (mode.startsWith("newuser:")) {   // New user… with this name: the "Is this you?" question
+            const QString name = mode.section(':', 1);
+            QTimer::singleShot(ms - 2500, &w, [&w, name, clickText] {
+                if (auto* s = w.findChild<QLineEdit*>("userSearch")) s->setText(name);
+                clickText("New user");
+            });
+            QTimer::singleShot(ms - 1900, &w, [clickText, grabTop] { grabTop("-newuser"); clickText("Create"); });
+            QTimer::singleShot(ms - 900, &w, [grabTop] {
+                grabTop("-similar");
+                while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            });
+        }
+        if (mode == "warn")   // LIBREIR_AUTO_SIGNOUT_S short: the sign-out warning
+            QTimer::singleShot(ms - 600, &w, [grabTop] { grabTop("-warn"); });
+        if (mode == "usermenu") {   // the user menu, file-menu.png
+            QTimer::singleShot(ms - 800, &w, [p] {
+                if (QWidget* m = QApplication::activePopupWidget()) {
+                    m->grab().save(QString(p[0]).replace(".png", "-menu.png"));
+                    m->close();
+                }
+            });
+            QTimer::singleShot(ms - 1500, &w, [&w] {
+                if (auto* c = w.findChild<QPushButton*>("userChip")) c->click();
+            });
+        }
+        if (mode == "methods") {   // the Method list open, file-methods.png
+            QTimer::singleShot(ms - 1500, &w, [&w] {
+                for (QComboBox* c : w.findChildren<QComboBox*>())
+                    if (c->itemText(0) == "Current settings") c->showPopup();
+            });
+            QTimer::singleShot(ms - 800, &w, [p] {
+                if (QWidget* m = QApplication::activePopupWidget()) {
+                    m->grab().save(QString(p[0]).replace(".png", "-methods.png"));
+                    m->close();
+                }
+            });
+        }
         if (p.size() > 3 && p[3] == "advanced") {   // also a picture of the Advanced settings dialog
             QTimer::singleShot(ms - 1500, &w, [&w] {
                 for (QPushButton* b : w.findChildren<QPushButton*>())
