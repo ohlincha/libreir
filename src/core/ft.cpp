@@ -50,10 +50,10 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         if (error) *error = QStringLiteral("interferogram too short (%1 points)").arg(ifg.size());
         return false;
     }
-    // the next power of two above a sweep is OPUS's ZFF=2 (14730 points -> 16384); ZFF=4 doubles it
+    // the next power of two above a sweep is the vendor software's ZFF=2 (14730 points -> 16384); ZFF=4 doubles it
     const int N = nextPow2(len) * std::max(1, p.zeroFill / 2);
     const double dnu = 2 * p.laserWavenumber / N;
-    // OPUS's range for LFQ 400 / HFQ 4000 at 4 cm-1: 399.24 to 3996.24 (the grid points floor(400/d) .. floor(4000/d)-1)
+    // The vendor software's range for LFQ 400 / HFQ 4000 at 4 cm-1: 399.24 to 3996.24 (the grid points floor(400/d) .. floor(4000/d)-1)
     const int kLow = std::max(1, int(std::floor(p.low / dnu))), kHigh = std::min(N / 2, int(std::floor(p.high / dnu)) - 1);
     if (kHigh <= kLow) {
         if (error) *error = "empty wavenumber range";
@@ -74,11 +74,11 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         QVector<cplx> a(N, cplx(0));
         for (int i = 0; i < len; ++i) a[((i - z) % N + N) % N] = (h[i] - mean) * win[i];
         fft(a);
-        // The magnitude (power-spectrum phase correction): it matches OPUS's single channel as closely as Mertz
+        // The magnitude (power-spectrum phase correction): it matches the vendor software's single channel as closely as Mertz
         // does on the recorded files, and it cannot flip sign on a 180-degree phase jump (as Mertz did on one file).
         for (int k = 0; k <= N / 2; ++k) sum[k] += std::abs(a[k]);
     }
-    const double scale = 0.0625 * p.csf * 2.0 / sweeps;   // OPUS's single-channel units (empirical, see the header)
+    const double scale = 0.0625 * p.csf * 2.0 / sweeps;   // The vendor software's single-channel units (empirical, see the header)
     Spectrum s;
     s.ordinate = kSingleChannel;
     for (int k = kHigh; k >= kLow; --k) {

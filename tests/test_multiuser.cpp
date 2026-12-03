@@ -254,7 +254,7 @@ private slots:
         bool withSettings = false, statusShown = false;
         for (const QJsonObject& o : ev) {
             if (o["kind"] == "measurement") withSettings |= o["settings"].toObject()["resolution"].toDouble() == 4 &&
-                                                            o["file"].toString().endsWith(".opus");
+                                                            o["file"].toString().endsWith(".0");
             if (o["kind"] == "traffic") statusShown |= o["dir"] == "out" && o["text"].toString() == "/stat.htm";
         }
         QVERIFY(withSettings);

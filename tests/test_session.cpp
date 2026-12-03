@@ -39,9 +39,9 @@ private slots:
         double x, y;
         QVERIFY(strongestBand(a, &x, &y, 650, 750));
         QVERIFY(std::abs(x - 698) < 4);
-        // autosaved: raw OPUS file, CSV, JCAMP, single channel, sidecar, day log
+        // autosaved: raw spectrometer file, CSV, JCAMP, single channel, sidecar, day log
         const QString f = s.folder();
-        for (const char* n : {"background_001.opus", "background_001.csv", "polystyrene_001.opus", "polystyrene_001.csv",
+        for (const char* n : {"background_001.0", "background_001.csv", "polystyrene_001.0", "polystyrene_001.csv",
                               "polystyrene_001.jdx", "polystyrene_001_single_channel.csv", "polystyrene_001.json", "log.csv"})
             QVERIFY2(QFile::exists(f + "/" + n), n);
         // the next one is _002
@@ -76,7 +76,7 @@ private slots:
         r = s.handle({{"cmd", "set"}, {"resolution", 2}});
         QVERIFY(r["ok"].toBool());
         QVERIFY(!s.handle({{"cmd", "measure"}})["ok"].toBool());
-        QVERIFY(!s.handle({{"cmd", "set"}, {"resolution", 1}})["ok"].toBool());   // not seen from OPUS
+        QVERIFY(!s.handle({{"cmd", "set"}, {"resolution", 1}})["ok"].toBool());   // not seen from the vendor software
         // vacuum
         r = s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
@@ -93,7 +93,7 @@ private slots:
         QVERIFY(s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "evacuate"}})["ok"].toBool());
         QVERIFY(s.waitIdle(30000));
         QTRY_VERIFY_WITH_TIMEOUT(!s.sampleVented(), 20000);   // evacuating: measuring is allowed again
-        // Stop during a background: the scans so far are kept (as OPUS's Stop)
+        // Stop during a background: the scans so far are kept (as the vendor software's Stop)
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 200}});
         s.handle({{"cmd", "background"}});
         QTRY_VERIFY_WITH_TIMEOUT(s.state()["progress"].toObject()["done"].toInt() >= 2, 20000);

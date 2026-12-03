@@ -1,5 +1,5 @@
-// Reading spectra: JCAMP-DX (our own files and compressed X++(Y..Y)), OPUS single channels.
-#include "core/opus.h"
+// Reading spectra: JCAMP-DX (our own files and compressed X++(Y..Y)), the vendor software's single channels.
+#include "core/specfile.h"
 #include "core/spectrum.h"
 
 #include <QtTest>
@@ -45,20 +45,20 @@ private slots:
         QCOMPARE(r.size(), 4);
         QVERIFY(std::abs(r.y[0] - 0.015) < 1e-12 && std::abs(r.y[1] + 0.002) < 1e-12 && r.y[3] == 4);
     }
-    void opusSingleChannelOnly() {
-        OpusFile f;
-        OpusBlock p;
-        p.type = opus::kSampleSc | 0x10;
+    void specFileSingleChannelOnly() {
+        SpecFile f;
+        SpecBlock p;
+        p.type = specfile::kSampleSc | 0x10;
         p.isParams = true;
         p.params = {{"NPT", 3}, {"FXV", 4000.0}, {"LXV", 400.0}};
-        OpusBlock d;
-        d.type = opus::kSampleSc;
+        SpecBlock d;
+        d.type = specfile::kSampleSc;
         d.data = {1, 2, 3};
         f.blocks = {p, d};
         const QString path = QDir::temp().filePath("libreir_test_sc.0");
         QFile out(path);
         QVERIFY(out.open(QIODevice::WriteOnly));
-        out.write(writeOpus(f));
+        out.write(writeSpecFile(f));
         out.close();
         Spectrum s;
         QString e;

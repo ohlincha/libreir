@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreIR VERSION 0.4.3 LANGUAGES CXX)
+project(LibreIR VERSION 0.4.4 LANGUAGES CXX)
 
-# LibreIR: one program for the lab's Bruker FTIR benches (VERTEX 80v now; IFS 66v/S later).
-# Layout:  src/core  library: OPUS files, the FT, the VERTEX driver and simulator, session, local API (Qt Core, Network)
+# LibreIR: one program for the lab's FTIR benches (Harry now; Sally later).
+# Layout:  src/core  library: spectrometer files, the FT, the Harry driver and simulator, session, local API (Qt Core, Network)
 #          src/cli   libreir-cli (LibreIRCLI): JSON command line, also a client of a running program
 #          src/gui   Qt Widgets program
 #          tests     QtTest unit and end-to-end tests (simulators, synthetic fixtures only)

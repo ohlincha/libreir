@@ -27,18 +27,18 @@ static int fail(const QString& m, int code = 1) {
     return code;
 }
 
-static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - Bruker FTIR (VERTEX 80v). C. André Ohlin, Umeå University\n"
+static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - FTIR spectrometers. C. André Ohlin, Umeå University\n"
 R"(Output: one JSON object per line.
 
   help                          this text and the session commands
-  open FILE [--csv]             an OPUS (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
-  convert IN OUT                OPUS/JCAMP-DX/CSV -> .csv or .jdx
+  open FILE [--csv]             a spectrometer file (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
+  convert IN OUT                spectrometer/JCAMP-DX/CSV -> .csv or .jdx
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
   emulate --http PORT [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
-                                the simulated bench as a real HTTP server (for OPUS or LibreIR on another
+                                the simulated bench as a real HTTP server (for the vendor software or LibreIR on another
                                 computer); every exchange printed as JSON. --pages: serve static pages
-                                (cfg.htm, ...) from files. The film is in for runs with DDM=1 (OPUS's samples),
+                                (cfg.htm, ...) from files. The film is in for runs with DDM=1 (the vendor software's samples),
                                 or as set from this computer: GET /_emulator/sample=1 (or =0)
 Session commands (state, connect, set, background, measure, stop, abort, check_signal, vacuum, spectrum, ...):
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
         return app.exec();
     }
     if (cmd == "emulate") {
-        auto sim = std::make_shared<VertexSimulator>();
+        auto sim = std::make_shared<HarrySimulator>();
         sim->setSampleFollowsDdm(true);
         if (args.contains("time_scale")) sim->setTimeScale(args["time_scale"].toDouble(1));
         HttpEmulator emu(sim);
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
         const int port = args["http"].toInt(8080);
         QString e;
         if (!emu.listen(addr, quint16(port), &e)) return fail(QStringLiteral("listen on %1:%2: %3").arg(addr.toString()).arg(port).arg(e));
-        print({{"ok", true}, {"emulating", "VERTEX 80V (simulated)"}, {"listen", addr.toString() + ":" + QString::number(emu.port())}});
+        print({{"ok", true}, {"emulating", "Harry (simulated)"}, {"listen", addr.toString() + ":" + QString::number(emu.port())}});
         return app.exec();
     }
     QJsonObject req = args;

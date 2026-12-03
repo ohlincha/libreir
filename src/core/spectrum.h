@@ -1,5 +1,5 @@
 #pragma once
-// An IR spectrum: wavenumber axis (cm-1, highest first as OPUS stores it) and one ordinate, plus metadata.
+// An IR spectrum: wavenumber axis (cm-1, highest first as the vendor software stores it) and one ordinate, plus metadata.
 #include <QDateTime>
 #include <QJsonObject>
 #include <QString>
@@ -24,7 +24,7 @@ struct Spectrum {
     QJsonObject toJson(bool withPoints = true) const;
 };
 
-// sample / background on the same axis: A = -log10(S/B) (OPUS block 0x100f), or %T = 100 S/B.
+// sample / background on the same axis: A = -log10(S/B) (block 0x100f), or %T = 100 S/B.
 bool ratio(const Spectrum& sample, const Spectrum& background, const QString& ordinate, Spectrum* out, QString* error);
 
 bool writeCsv(const Spectrum& s, const QString& path, QString* error);
@@ -32,12 +32,12 @@ bool writeJcamp(const Spectrum& s, const QString& path, QString* error);
 QByteArray toCsv(const Spectrum& s);
 QByteArray toJcamp(const Spectrum& s);
 bool readCsv(const QString& path, Spectrum* out, QString* error);
-// An OPUS file: its absorbance if OPUS computed one, else the spectrum LibreIR computes from its interferogram.
-bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error);
-// JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as OPUS exports.
+// A spectrometer file: its absorbance if the vendor software computed one, else the spectrum LibreIR computes from its interferogram.
+bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error);
+// JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as the vendor software exports.
 bool readJcamp(const QString& path, Spectrum* out, QString* error);
 bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error);
-bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // OPUS, JCAMP-DX or CSV (by content)
+bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // spectrometer, JCAMP-DX or CSV (by content)
 bool saveSpectrumFile(const Spectrum& s, const QString& path, QString* error);   // .jdx/.dx: JCAMP-DX, else CSV
 
 // The band maximum within [lo, hi] cm-1 (for A: the strongest band), NaN if none.

@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     QApplication::setOrganizationName("LibreIR");
     QApplication::setApplicationVersion(LIBREIR_VERSION);
     QCommandLineParser cl;
-    cl.setApplicationDescription("Bruker FTIR spectrometers (VERTEX 80v). C. André Ohlin, Umeå University");
+    cl.setApplicationDescription("FTIR spectrometers. C. André Ohlin, Umeå University");
     cl.addHelpOption();
     cl.addVersionOption();
     QCommandLineOption server("server", "Local API name for agents (default libreir-<user>).", "name",
@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
     QCommandLineOption theme("theme", "dark, light or system (default: as chosen in Settings → Appearance).", "name");
     QCommandLineOption demo("demo", "Connect to the simulator and measure a background and a sample.");
     for (const auto& o : {server, settings, dataRoot, theme, demo}) cl.addOption(o);
-    cl.addPositionalArgument("file", "A spectrum to open (OPUS or CSV).");
+    cl.addPositionalArgument("file", "A spectrum to open (spectrometer file, JCAMP-DX or CSV).");
     cl.process(app);
 
     QApplication::setStyle(QStyleFactory::create("Fusion"));

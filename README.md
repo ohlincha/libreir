@@ -1,14 +1,19 @@
 # LibreIR
 
-Open software for Bruker FTIR spectrometers. It drives a **VERTEX 80v** over its Ethernet link, measures a
-background and samples, computes the spectrum from the interferograms on the PC (the same way OPUS does), shows
-absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS, JCAMP-DX and CSV files.
+Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link, measures a
+background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
+absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
 **First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
-layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of OPUS talking to the
-bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
-built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
+layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
+bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
+built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.4.4
+
+- Neutral names throughout: the instrument is listed as Harry (and Harry (simulator)); the bench's own files are
+  called spectrometer files and are saved as `.0`. Raw files saved by earlier versions still open (read by content).
 
 ## New in 0.4.3
 
@@ -29,7 +34,7 @@ built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded fi
 - **Nothing scrolls** at 1536×864 (125 %): the measurement buttons, the background, the scan settings and the sample
   compartment are on the right; method, advanced settings, the bench (administrator) and the simulator's test film
   on a panel on the left that folds away to a thin strip (« / », *View → Hide side panel*, F9).
-- **Connect bar:** pick the instrument (VERTEX 80v or the simulator) at the top and press *Connect*; it then shows
+- **Connect bar:** pick the instrument (Harry or the simulator) at the top and press *Connect*; it then shows
   *Connected* (click it to disconnect). A red **SIMULATOR** banner shows while the simulator is in use.
 - **Scans or time** can change without a new background; resolution, range, aperture and the other settings of the
   spectral axis still need one.
@@ -77,15 +82,15 @@ For a shared instrument with many users (untested on Harry; tested with the simu
 
 ## New in 0.3.0 (all untested on Harry)
 
-- **Every measurement setting OPUS sends**, sent the same way and in the same order (checked against OPUS's own
+- **Every measurement setting the vendor software sends**, sent the same way and in the same order (checked against the vendor software's own
   requests): resolution, scans or a time in minutes, aperture, the range shown and *Live view during the sample* in
   the panel; under **Advanced settings…**: source, beamsplitter, optical filter, detector, scanner velocity, gain and
   preamp (sample and background apart), high- and low-pass filters, the wanted range sent to the bench, acquisition
   mode (DD, SD, DN), correlation mode, phase resolution, delays, wait-for-ready, external trigger, repeated
-  measurements. The choices come from the bench's own lists, read on connect. Defaults are what OPUS sent on Harry.
-- **Stop** keeps the scans measured so far (as OPUS's Stop); **Measure → Abort** discards the run, after a
-  warning (the bench's answer to OPUS's Abort crashed OPUS on Harry; LibreIR sends it once and never retries).
-- **Check signal**: one-scan previews over and over (as OPUS 6.5's Check Signal), with the interferogram's peak
+  measurements. The choices come from the bench's own lists, read on connect. Defaults are what the vendor software sent on Harry.
+- **Stop** keeps the scans measured so far (as the vendor software's Stop); **Measure → Abort** discards the run, after a
+  warning (the bench's answer to the vendor software's Abort crashed the vendor software on Harry; LibreIR sends it once and never retries).
+- **Check signal**: one-scan previews over and over (as the vendor software 6.5's Check Signal), with the interferogram's peak
   amplitude; nothing is saved.
 - **Live view**: the sample's spectrum as the scans come in. **Repeat the sample**: n files against one background.
 - Only the defaults, 4 and 2 cm⁻¹, 8 and 4 mm, and 10 and 20 scans have been used on Harry. LibreIR's spectrum
@@ -94,27 +99,27 @@ For a shared instrument with many users (untested on Harry; tested with the simu
 ## Using it
 
 0. Sign in: pick your name and press Start (see *New in 0.4.0*).
-1. Connect this computer to the bench's network (OPUS used 10.10.0.1 for the bench). Close OPUS.
-2. Pick VERTEX 80v at the top left and press **Connect**.
+1. Connect this computer to the bench's network (the vendor software used 10.10.0.1 for the bench). Close the vendor software.
+2. Pick Harry at the top left and press **Connect**.
 
 **Without an instrument:** pick *Simulator* at the top left and press *Connect*, or start *LibreIR (simulator, no instrument)*
 (`LibreIR --demo`: the simulator, and a background and a sample once you sign in). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
 take it out for the background, put it in for the sample (*Test film in the beam* on the left panel).
 3. Measure a background with the empty beam, then put the sample in and press **Measure**.
-4. Everything is saved in `~/LibreIR/<user>/<date>/` (the data folder is set in the admin window): the bench's own file (`.opus`, opens in OPUS), the spectrum
+4. Everything is saved in `~/LibreIR/<user>/<date>/` (the data folder is set in the admin window): the bench's own file (`.0`, opens in the vendor software), the spectrum
    as CSV and JCAMP-DX, the single channel, and a sidecar with all settings; a `log.csv` lists the day.
 
 **Baseline** (next to A / %T): *Rubberband* (automatic, stretched under the spectrum) or *Your own points* (click
 where the spectrum should be zero; Done shows the result). The raw data are always kept; with a baseline chosen, each
 measurement is also saved corrected (`_baseline_corrected.csv`).
 
-**Compare** (third tab): add the result or open files (OPUS, JCAMP-DX, CSV; several at once); one chip per spectrum
+**Compare** (third tab): add the result or open files (spectrometer, JCAMP-DX, CSV; several at once); one chip per spectrum
 (✕ removes it); *Offset* stacks them apart; *Save all as CSV*. A / %T and the baseline apply to all.
 
 **Zoom:** drag a box; Ctrl+wheel or + / − for the cm⁻¹ axis; the wheel stretches the y axis (0 stays put); a touchpad
 pinch; double-click or 0 shows everything.
 
-Settings: resolution 4 or 2 cm⁻¹ (the values OPUS was seen to send), scans 1–1000 or minutes, aperture (the bench's
+Settings: resolution 4 or 2 cm⁻¹ (the values the vendor software was seen to send), scans 1–1000 or minutes, aperture (the bench's
 list), and the range shown; the rest under *Advanced settings…* (see above). A background is needed again when a
 setting it depends on changes (not for the number of scans or the time, nor the sample's own gain, preamp, repeats or
 live view). Vacuum: vent or evacuate the sample compartment on the right panel; measuring waits until it is evacuated;
@@ -127,13 +132,12 @@ simulator; `LibreIRCLI --remote state` reads the running program's session. See 
 
 ## Safety
 
-- LibreIR sends only requests OPUS was seen to send (checked right before each one), with each value from the
-  bench's lists or among those OPUS sent. OPUS's *Abort* (`BRK=1`, whose answer crashed OPUS on Harry) is sent only
-  when the operator chooses *Measure → Abort* and confirms; *Stop* is the normal way. Nothing from OPUS's service,
+- LibreIR sends only requests the vendor software was seen to send (checked right before each one), with each value from the
+  bench's lists or among those the vendor software sent. The vendor software's *Abort* (`BRK=1`, whose answer crashed the vendor software on Harry) is sent only
+  when the operator chooses *Measure → Abort* and confirms; *Stop* is the normal way. Nothing from the vendor software's service,
   diagnostics, alignment or direct-command pages is ever sent.
 - Nothing is sent without an action by the operator (or an agent acting for them).
 
 Author: C. André Ohlin, Umeå University.
 
-License: MIT. The bundled fonts (Inter, JetBrains Mono) are under the SIL Open Font License 1.1. Not affiliated with
-Bruker; OPUS is a trademark of Bruker.
+License: MIT. The bundled fonts (Inter, JetBrains Mono) are under the SIL Open Font License 1.1.

@@ -206,7 +206,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     refresh();
     showSpectra();
     updateForUser();
-    m_login->reload(m_session.dataRoot(), "VERTEX 80v");
+    m_login->reload(m_session.dataRoot(), "Harry");
 }
 
 MainWindow::~MainWindow() {
@@ -240,8 +240,8 @@ QWidget* MainWindow::buildHeader() {
     // connect bar: the spectrometer, Connect/Disconnect, the connection state
     m_instBox = new QComboBox;
     m_instBox->setObjectName("instBox");
-    m_instBox->addItem("VERTEX 80v", "vertex");
-    m_instBox->addItem("Simulator", "sim");
+    m_instBox->addItem("Harry", "harry");
+    m_instBox->addItem("Harry (simulator)", "sim");
     m_instBox->setToolTip("The spectrometer to connect to");
     m_instBox->setMinimumWidth(150);
     m_instBox->setCurrentIndex(m_settings->value("gui/sim", false).toBool() ? 1 : 0);
@@ -413,7 +413,7 @@ QWidget* MainWindow::buildCentre() {
         m_cmpChips->addWidget(b);
     }
     addRes->setToolTip("Add the spectrum on the Result tab");
-    addFiles->setToolTip("OPUS, JCAMP-DX or CSV files; several at once");
+    addFiles->setToolTip("Spectrometer, JCAMP-DX or CSV files; several at once");
     connect(addRes, &QPushButton::clicked, this, [this] { run({{"cmd", "compare"}, {"add", "result"}}); });
     connect(addFiles, &QPushButton::clicked, this, [this] {
         const QStringList fs = QFileDialog::getOpenFileNames(this, "Add spectra to compare", m_session.folder(), "Spectra (*)");
@@ -835,7 +835,7 @@ void MainWindow::setLeftPanelHidden(bool hidden) {
 
 void MainWindow::buildMenus() {
     auto* file = menuBar()->addMenu("&File");
-    m_userOnly << file->addAction("&Open a spectrum… (OPUS, JCAMP-DX, CSV)", QKeySequence::Open, this, [this] {
+    m_userOnly << file->addAction("&Open a spectrum… (spectrometer, JCAMP-DX, CSV)", QKeySequence::Open, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, "Open a spectrum", m_session.folder(), "Spectra (*)");
         if (!f.isEmpty()) {
             run({{"cmd", "open"}, {"path", f}});
@@ -920,13 +920,13 @@ void MainWindow::buildMenus() {
     auto* help = menuBar()->addMenu("&Help");
     help->addAction("About LibreIR", this, [this] {
         QMessageBox::about(this, "About LibreIR",
-                           "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for Bruker FTIR spectrometers "
-                           "(VERTEX 80v).<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
+                           "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for FTIR spectrometers."
+                           "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "Tested with: VERTEX 80v (connection, background, sample, vacuum).<br><br>"
+                           "Tested with: Harry (connection, background, sample, vacuum).<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
-                           "<br><br>" + m_serverInfo + "<br><br>Not affiliated with Bruker. OPUS is a trademark of Bruker.");
+                           "<br><br>" + m_serverInfo);
     });
 }
 
@@ -964,7 +964,7 @@ void MainWindow::connectDialog() {
     auto* host = new QLineEdit(m_settings->value("gui/host", "10.10.0.1").toString());
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
-    f->addRow("VERTEX 80v at", host);
+    f->addRow("Harry at", host);
     v->addLayout(f);
     auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
                           "spectrometer.");
@@ -1292,7 +1292,7 @@ void MainWindow::refresh() {
         QSignalBlocker b(m_live);
         m_live->setChecked(s["live_view"].toBool());
     }
-    {   // what differs from OPUS's defaults on Harry, in words
+    {   // what differs from the vendor software's defaults on Harry, in words
         const QJsonObject def = ScanSettings().toJson(), choices = st["capabilities"].toObject()["choices"].toObject();
         struct K { const char* key; const char* list; const char* what; };
         static const K keys[] = {{"source", "SRC", "source"}, {"beamsplitter", "BMS", "beamsplitter"},
@@ -1548,7 +1548,7 @@ void MainWindow::signOut(const QString& how) {
     m_tabs->setCurrentIndex(0);
     message({});
     m_stack->setCurrentWidget(m_login);
-    m_login->reload(m_session.dataRoot(), "VERTEX 80v");
+    m_login->reload(m_session.dataRoot(), "Harry");
     updateForUser();
     refresh();
     showSpectra();

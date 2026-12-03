@@ -54,10 +54,10 @@ else()
   set(CPACK_PACKAGE_NAME libreir)
   set(CPACK_PACKAGE_VENDOR "LibreIR contributors")
   set(CPACK_PACKAGE_CONTACT "LibreIR contributors <https://github.com/ohlincha/libreir/issues>")
-  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Open software for Bruker FTIR spectrometers (VERTEX 80v)")
-  set(CPACK_PACKAGE_DESCRIPTION "Drives a Bruker VERTEX 80v over its Ethernet link: background and sample scans,\n"
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Open software for FTIR spectrometers")
+  set(CPACK_PACKAGE_DESCRIPTION "Drives Harry over its Ethernet link: background and sample scans,\n"
       " absorbance or %T computed from the interferograms on the PC, vacuum control; saves CSV, JCAMP-DX and the\n"
-      " raw OPUS file, and reads OPUS files. A JSON command line and a local socket let an AI agent drive the session.")
+      " raw spectrometer file, and reads spectrometer files. A JSON command line and a local socket let an AI agent drive the session.")
   string(REPLACE ";" "" CPACK_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
   set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/ohlincha/libreir")
   set(CPACK_PACKAGING_INSTALL_PREFIX /usr)

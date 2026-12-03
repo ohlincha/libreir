@@ -2,7 +2,7 @@
 // Baseline correction. Always done on absorbance, so A and %T agree:
 //   A_corrected = A - b,   %T_corrected = %T * 10^b   (b: the baseline in absorbance)
 // Methods:
-//   rubberband  the lower convex hull of the spectrum (as OPUS's rubberband, without its "bowing")
+//   rubberband  the lower convex hull of the spectrum (as the vendor software's rubberband, without its "bowing")
 //   points      straight lines through points the operator chose (each: the spectrum's mean within ±2 points);
 //               level beyond the first and last point; one point = a constant offset
 // The raw spectrum is never changed; a single channel is never corrected.

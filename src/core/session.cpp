@@ -145,7 +145,7 @@ QJsonObject Session::commandHelp() {
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
         {"spectrum", "[points=true] the spectrum shown"},
-        {"open", "path=FILE: an OPUS (.0, .1 ...), JCAMP-DX or CSV file"},
+        {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
         {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | save=PATH.csv: spectra side by side "
                     "(the Compare tab)"},
@@ -195,9 +195,9 @@ QJsonObject Session::state() const {
     }
     o["background"] = bg;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
-    o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(vertex::resolutions())},
+    o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", QJsonArray{16, 32}},
-                                    {"choices", vertex::choicesToJson(m_choices)}};
+                                    {"choices", harry::choicesToJson(m_choices)}};
     if (!m_method.isEmpty())
         o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
                                   {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
@@ -359,23 +359,23 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     const double scale = r["time_scale"].toDouble(m_simScale);
     startJob("connect", [this, host, sim, scale](QString* e) {
         std::unique_ptr<HttpTransport> io;
-        std::shared_ptr<VertexSimulator> s;
+        std::shared_ptr<HarrySimulator> s;
         if (sim) {
-            s = std::make_shared<VertexSimulator>();
+            s = std::make_shared<HarrySimulator>();
             s->setTimeScale(scale);
             io = std::make_unique<SimHttpTransport>(s);
         } else {
             io = std::make_unique<TcpHttpTransport>(host);
         }
         io->setLog(&m_log);
-        auto drv = std::make_unique<VertexDriver>(io.get());
+        auto drv = std::make_unique<HarryDriver>(io.get());
         QJsonObject id;
         m_log.note("connecting to " + io->describe());
         if (!drv->connectBench(&id, e)) return false;
         BenchStatus st;
         drv->status(&st, e);
         QMutexLocker l(&m_mutex);
-        m_choices = vertex::offeredChoices(drv->choices());
+        m_choices = harry::offeredChoices(drv->choices());
         m_sim = s;
         m_io = std::move(io);
         m_driver = std::move(drv);
@@ -412,7 +412,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
             if (want[k] != now[k]) return err(k + " is set by the administrator");
     }
     QString why;
-    if (!vertex::validate(s, &why)) return err(why);
+    if (!harry::validate(s, &why)) return err(why);
     {
         QMutexLocker l(&m_mutex);
         m_settings = s;
@@ -448,19 +448,19 @@ QString Session::nextName(const QString& name) const {
     return QStringLiteral("%1_%2").arg(name).arg(best + 1, 3, 10, QChar('0'));
 }
 
-bool Session::save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
+bool Session::save(const QString& kind, const QString& name, const QByteArray& specFile, const Spectrum& sc,
                    const Spectrum& result, QJsonObject* row, QString* error) {
     if (!QDir().mkpath(folder())) {
         if (error) *error = "can't create " + folder();
         return false;
     }
     const QString base = folder() + "/" + name;
-    QFile raw(base + ".opus");   // the bench's file as it came (interferogram; OPUS opens it)
+    QFile raw(base + ".0");   // the bench's file as it came (interferogram; the vendor software opens it)
     if (raw.exists() || !raw.open(QIODevice::WriteOnly)) {
         if (error) *error = "can't write " + raw.fileName();
         return false;
     }
-    raw.write(opusFile);
+    raw.write(specFile);
     raw.close();
     const Spectrum& data = result.isEmpty() ? sc : result;
     if (!writeCsv(data, base + ".csv", error) || !writeJcamp(data, base + ".jdx", error)) return false;
@@ -519,7 +519,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
         };
-        // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as OPUS)
+        // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as the vendor software)
         const int runs = isBackground ? 1 : s.repeat;
         for (int k = 0; k < runs; ++k) {
             const QString runName = k == 0 ? name : nextName(base0);
@@ -528,7 +528,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 m_run = k + 1;
                 m_runs = runs;
             }
-            VertexDriver::Run run;
+            HarryDriver::Run run;
             run.sample = !isBackground;
             run.repLeft = runs - k;
             run.abort = &m_abort;
@@ -565,7 +565,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             QJsonObject row;
             if (!save(isBackground ? "background" : "sample", runName, file, sc, result, &row, e)) return false;
             QJsonObject ev{{"kind", "measurement"}, {"type", isBackground ? "background" : "sample"}, {"name", runName},
-                                 {"file", folder() + "/" + runName + ".opus"}, {"scans", sc.meta["scans"]},
+                                 {"file", folder() + "/" + runName + ".0"}, {"scans", sc.meta["scans"]},
                                  {"settings", s.toJson()}};
             if (!isBackground) {
                 QMutexLocker l(&m_mutex);   // how old the background was (an old one is a warning in the session log)

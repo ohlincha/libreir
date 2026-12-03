@@ -1,5 +1,5 @@
 // The emulated bench on a real TCP port: LibreIR's driver measures through it as through Harry; the answers have the
-// bench's HTTP/1.0 form; OPUS's preview (WRK=3) and progress files (DDM=1) are simulated; pages can come from a folder.
+// bench's HTTP/1.0 form; the vendor software's preview (WRK=3) and progress files (DDM=1) are simulated; pages can come from a folder.
 #include "core/emulator.h"
 
 #include <QTemporaryDir>
@@ -20,7 +20,7 @@ class TestEmulator : public QObject {
     }
 private slots:
     void measureOverTcp() {
-        auto sim = std::make_shared<VertexSimulator>();
+        auto sim = std::make_shared<HarrySimulator>();
         sim->setTimeScale(0.02);
         HttpEmulator emu(sim);
         QStringList seen;
@@ -31,7 +31,7 @@ private slots:
         Spectrum bg;
         runClient([&] {
             TcpHttpTransport io("127.0.0.1", emu.port());
-            VertexDriver d(&io);
+            HarryDriver d(&io);
             QJsonObject id;
             std::atomic_bool stop{false};
             QByteArray file;
@@ -43,8 +43,8 @@ private slots:
         QVERIFY(seen.last().startsWith("GET /w"));
     }
 
-    void opusFeatures() {
-        auto sim = std::make_shared<VertexSimulator>();
+    void vendorFeatures() {
+        auto sim = std::make_shared<HarrySimulator>();
         sim->setTimeScale(0.01);
         sim->setSampleFollowsDdm(true);
         QTemporaryDir pages;
