@@ -25,7 +25,8 @@ QString sessionsDir(const QString& root) { return root + "/logs/sessions"; }
 QString csvFile(const QString& root) { return root + "/logs/usage.csv"; }
 
 static const QStringList kColumns = {"start", "end", "user", "folder", "group", "spectra", "vacuum", "signal",
-                                     "problems", "errors", "notes", "ended", "log"};
+                                     "problems", "errors", "notes", "ended", "log", "duration_min",
+                                     "warnings", "level"};
 
 static QString field(QString s) {
     s.replace('\n', ' ').replace('\r', ' ');
@@ -62,7 +63,8 @@ QByteArray toCsv(const QVector<UsageRow>& rows) {
     for (const UsageRow& r : rows) {
         const QStringList f = {r.start.toString(Qt::ISODate), r.end.toString(Qt::ISODate), r.user, r.slug, r.group,
                                QString::number(r.spectra), r.vacuum, r.signal < 0 ? QString() : QString::number(r.signal, 'f', 0),
-                               r.problems.join(" | "), QString::number(r.errors), r.notes.join("; "), r.ended, r.log};
+                               r.problems.join(" | "), QString::number(r.errors), r.notes.join("; "), r.ended, r.log,
+                               QString::number(r.minutes()), QString::number(r.warnings), QString::number(r.level())};
         QStringList q;
         for (const QString& s : f) q << field(s);
         out += q.join(',') + "\n";
@@ -98,6 +100,8 @@ QVector<UsageRow> read(const QString& root) {
         if (!get("notes").isEmpty()) r.notes = get("notes").split("; ");
         r.ended = get("ended");
         r.log = get("log");
+        r.warnings = get("warnings").toInt();
+        r.worst = get("level").toInt();
         if (r.start.isValid()) v << r;
     }
     return v;
@@ -161,7 +165,37 @@ QString describe(const QJsonObject& e) {
     if (k == "method") return "Method " + e["action"].toString() + ": " + e["name"].toString() + " (" + e["path"].toString() + ")";
     if (k == "traffic") return (e["dir"].toString() == "out" ? "→ " : "← ") + e["text"].toString();
     if (k == "traffic_note") return "· " + e["text"].toString();
+    if (k == "traffic_error") return "· Error: " + e["text"].toString();
     return k + " " + QString::fromUtf8(QJsonDocument(e).toJson(QJsonDocument::Compact));
+}
+
+int level(const QJsonObject& e) {
+    const QString k = e["kind"].toString(), text = e["text"].toString();
+    if (k == "error" || k == "traffic_error") return 2;
+    if (k == "problem" || k == "aborted") return 1;
+    if (k == "sign_out") return e["vacuum"].toString().contains("vent") ? 1 : 0;
+    if (k == "measurement") return e["background_age_min"].toDouble() > 60 ? 1 : 0;   // an old background
+    static const QRegularExpression slow(QStringLiteral("timeout|timed out|retry|retrying|slow"), QRegularExpression::CaseInsensitiveOption);
+    if (k == "traffic_note") {
+        if (text.contains("failed") && !text.endsWith(": stopped")) return text.endsWith(": aborted") ? 1 : 2;
+        if (text.startsWith("refused")) return 2;
+        return slow.match(text).hasMatch() ? 1 : 0;
+    }
+    if (k == "traffic" && e["dir"].toString() == "in") {   // an error reply: an HTTP error status or an error message
+        static const QRegularExpression status(QStringLiteral("^HTTP/\\d\\.\\d [45]\\d\\d")),
+            bad(QStringLiteral("\\b(error|failed|failure|not allowed|invalid)\\b"), QRegularExpression::CaseInsensitiveOption);
+        if (status.match(text).hasMatch()) return 2;
+        QString t = text;
+        t.remove(QRegularExpression(QStringLiteral("no error"), QRegularExpression::CaseInsensitiveOption));
+        return bad.match(t).hasMatch() ? 2 : 0;
+    }
+    return 0;
+}
+
+int worstLevel(const QVector<QJsonObject>& events) {
+    int w = 0;
+    for (const QJsonObject& e : events) w = std::max(w, level(e));
+    return w;
 }
 
 QVector<QJsonObject> readSession(const QString& root, const QString& logName, bool withTraffic) {
@@ -190,7 +224,8 @@ QVector<QJsonObject> readSession(const QString& root, const QString& logName, bo
                     }
                     v << QJsonObject{{"t", o["t"]}, {"kind", "traffic"}, {"dir", o["dir"]}, {"text", text.left(400)}};
                 } else {
-                    v << QJsonObject{{"t", o["t"]}, {"kind", "traffic_note"}, {"text", o["text"]}};
+                    v << QJsonObject{{"t", o["t"]}, {"kind", o["kind"].toString() == "error" ? "traffic_error" : "traffic_note"},
+                                     {"text", o["text"]}};
                 }
             }
     }
@@ -252,6 +287,7 @@ void UsageRecorder::signOut(const QString& how) {
     m_row.ended = how;
     if (how == "signed out") m_row.end = QDateTime::currentDateTime();
     write({{"kind", "sign_out"}, {"how", how}, {"vacuum", m_row.vacuum}});
+    m_row.worst = usage::worstLevel(usage::readSession(m_root, m_row.log));
     usage::upsert(m_root, m_row);
     m_session->log()->setFile({});
     m_row = UsageRow();
@@ -278,6 +314,7 @@ void UsageRecorder::onEvent(const QJsonObject& e) {
     const QString k = e["kind"].toString();
     if (k == "measurement") ++m_row.spectra;
     else if (k == "error") ++m_row.errors;
+    if (usage::level(e) == 1 && k != "problem") ++m_row.warnings;
     else if (k == "check_signal") m_row.signal = e["peak"].toDouble();
     else if (k == "vacuum" && e["part"].toString() == "bench") {
         const QString n = e["action"].toString() == "vent" ? QStringLiteral("bench vented") : QStringLiteral("bench evacuated");

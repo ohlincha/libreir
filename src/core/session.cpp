@@ -393,11 +393,24 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     return ok({{"job", "connect"}, {"started", true}, {"host", host}});
 }
 
-QJsonObject Session::cmdSet(const QJsonObject& r) {
+const QStringList& Session::adminSettings() {
+    static const QStringList k{"source", "beamsplitter", "filter", "velocity", "wanted_high", "wanted_low",
+                               "gain_sample", "gain_background", "preamp_sample", "preamp_background", "high_pass",
+                               "low_pass", "wait_ready", "trigger", "acquisition", "correlation", "phase_resolution",
+                               "delay_device"};
+    return k;
+}
+
+QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
     // A / %T may change any time; scan settings not while the bench works with them
     if (m_busy && (r.size() > 2 || (r.size() == 2 && !r.contains("ordinate"))))
         return err("busy with " + m_job + ": change the settings when it has finished");
     ScanSettings s = ScanSettings::fromJson(r, m_settings);
+    if (restricted() && !adminValues) {   // the same values are fine (the window sends them all)
+        const QJsonObject now = m_settings.toJson(), want = s.toJson();
+        for (const QString& k : adminSettings())
+            if (want[k] != now[k]) return err(k + " is set by the administrator");
+    }
     QString why;
     if (!vertex::validate(s, &why)) return err(why);
     {
@@ -551,9 +564,13 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             QJsonObject row;
             if (!save(isBackground ? "background" : "sample", runName, file, sc, result, &row, e)) return false;
-            const QJsonObject ev{{"kind", "measurement"}, {"type", isBackground ? "background" : "sample"}, {"name", runName},
+            QJsonObject ev{{"kind", "measurement"}, {"type", isBackground ? "background" : "sample"}, {"name", runName},
                                  {"file", folder() + "/" + runName + ".opus"}, {"scans", sc.meta["scans"]},
                                  {"settings", s.toJson()}};
+            if (!isBackground) {
+                QMutexLocker l(&m_mutex);   // how old the background was (an old one is a warning in the session log)
+                ev["background_age_min"] = std::round(m_background.time.secsTo(QDateTime::currentDateTime()) / 6.0) / 10;
+            }
             QMetaObject::invokeMethod(this, [this, ev] { emit event(ev); });
             {
                 QMutexLocker l(&m_mutex);
@@ -808,6 +825,9 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
             QMutexLocker l(&m_mutex);
             m.settings = m_settings.toJson();
         }
+        const bool labSave = r["lab"].toBool() || (r.contains("path") && inLab(r["path"].toString()));
+        if (!m_admin && !labSave)   // a user's own method: the user's settings only
+            for (const QString& k : adminSettings()) m.settings.remove(k);
         if (m.name.isEmpty()) return err("method_save needs name=");
         QString path = r["path"].toString();
         if (path.isEmpty()) path = (r["lab"].toBool() ? labMethodsDir() : methodsDir()) + "/" + methodFileName(m.name);
@@ -821,6 +841,7 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
         {
             QMutexLocker l(&m_mutex);
             m_method = toJson(m);
+            m_method["settings"] = m_settings.toJson();
         }
         emit event({{"kind", "method"}, {"action", "saved"}, {"name", m.name}, {"path", m.path}});
         emit stateChanged();
@@ -842,7 +863,14 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     m.lab = inLab(path);
     QJsonObject set = m.settings;
     set["cmd"] = "set";
-    const QJsonObject res = cmdSet(set);
+    QStringList ignored;
+    if (!m.lab && restricted())   // a user's own method: the administrator's settings stay as they are
+        for (const QString& k : adminSettings())
+            if (set.contains(k)) {
+                set.remove(k);
+                ignored << k;
+            }
+    const QJsonObject res = cmdSet(set, m.lab);
     if (!res["ok"].toBool()) return err(m.name + ": " + res["error"].toString());
     {
         QMutexLocker l(&m_mutex);
@@ -851,7 +879,12 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     }
     emit event({{"kind", "method"}, {"action", "loaded"}, {"name", m.name}, {"path", m.path}});
     emit stateChanged();
-    return ok({{"method", toJson(m)}, {"settings", res["settings"]}});
+    QJsonObject out{{"method", toJson(m)}, {"settings", res["settings"]}};
+    if (!ignored.isEmpty()) {
+        out["ignored"] = QJsonArray::fromStringList(ignored);
+        out["note"] = "Settings set by the administrator were not changed: " + ignored.join(", ");
+    }
+    return ok(out);
 }
 
 }  // namespace ir

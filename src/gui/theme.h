@@ -9,7 +9,8 @@ class QApplication;
 
 struct Theme {
     QString name = "dark";
-    QColor bg, panel, panel2, border, border2, text, muted, faint, accent, accentHover, onAccent, green, blue;
+    QColor bg, panel, panel2, border, border2, text, muted, faint, accent, accentHover, onAccent, green, blue,
+        adminAccent;   // admin-only controls (blue: red is for warnings)
     QColor series(int i) const;   // one colour per series: amber, blue, green, then more
     QString qss() const;
 

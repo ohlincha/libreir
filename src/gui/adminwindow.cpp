@@ -26,7 +26,12 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
+#include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTimer>
 #include <QUrl>
+#include <memory>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -92,6 +97,43 @@ static QTableWidgetItem* cell(const QString& text, bool bold = false) {
     return it;
 }
 
+// a table cell that sorts by a number (Qt::UserRole + 1) when it has one
+class SortItem : public QTableWidgetItem {
+public:
+    using QTableWidgetItem::QTableWidgetItem;
+    bool operator<(const QTableWidgetItem& o) const override {
+        const QVariant a = data(Qt::UserRole + 1), b = o.data(Qt::UserRole + 1);
+        if (a.isValid() && b.isValid()) return a.toDouble() < b.toDouble();
+        return QTableWidgetItem::operator<(o);
+    }
+};
+
+static QTableWidgetItem* sortCell(const QString& text, double key) {
+    auto* it = new SortItem(text);
+    it->setData(Qt::UserRole + 1, key);
+    return it;
+}
+
+// the traffic light: 0 normal (green), 1 warning (orange), 2 error (red)
+static QColor levelColour(int level) {
+    const Theme& th = Theme::current();
+    return level >= 2 ? QColor("#E5484D") : level == 1 ? QColor(th.name == "dark" ? "#F5A524" : "#D97706") : th.green;
+}
+
+static QIcon levelDot(int level) {
+    QPixmap pm(24, 24);
+    pm.setDevicePixelRatio(2);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(levelColour(level));
+    p.drawEllipse(QPointF(6, 6), 4.5, 4.5);
+    return QIcon(pm);
+}
+
+static QString hmm(int minutes) { return QStringLiteral("%1:%2").arg(minutes / 60).arg(minutes % 60, 2, 10, QChar('0')); }
+
 static QPushButton* button(const QString& text) {
     auto* b = new QPushButton(text);
     b->setCursor(Qt::PointingHandCursor);
@@ -146,13 +188,32 @@ void AdminWindow::showTab(int i) {
 // ---------------------------------------------------------------- usage log
 
 QWidget* AdminWindow::buildUsage() {
-    m_usage = table({"Start", "End", "User", "Group", "Spectra", "Vacuum at sign-out", "Signal", "Ended", "Notes / errors"});
+    m_usage = table({"Start", "End", "Duration", "User", "Group", "Spectra", "Vacuum at sign-out", "Signal", "Ended",
+                     "Notes / errors"});
     m_usage->setCursor(Qt::PointingHandCursor);
-    m_usage->setToolTip("Click a session to see its log");
+    m_usage->setToolTip("Click a session to see its log. Green: normal; orange: warnings; red: errors.");
+    m_usage->setSortingEnabled(true);
+    m_usage->setIconSize(QSize(12, 12));
     connect(m_usage, &QTableWidget::cellClicked, this, [this](int r) {
-        if (r >= 0 && r < m_rows.size()) openSession(m_rows[r]);
+        const QTableWidgetItem* it = m_usage->item(r, 0);
+        const int i = it ? it->data(Qt::UserRole).toInt() : -1;
+        if (i >= 0 && i < m_rows.size()) openSession(m_rows[i]);
     });
-    return m_usage;
+    auto* w = new QWidget;
+    auto* v = new QVBoxLayout(w);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(8);
+    m_usageFilter = new QLineEdit;
+    m_usageFilter->setPlaceholderText("Filter by user or group");
+    m_usageFilter->setClearButtonEnabled(true);
+    m_usageFilter->setMaximumWidth(360);
+    connect(m_usageFilter, &QLineEdit::textChanged, this, &AdminWindow::filterUsage);
+    v->addWidget(m_usageFilter);
+    v->addWidget(m_usage, 1);
+    m_usageTotal = new QLabel;
+    m_usageTotal->setProperty("role", "muted");
+    v->addWidget(m_usageTotal);
+    return w;
 }
 
 void AdminWindow::reload() {
@@ -162,9 +223,13 @@ void AdminWindow::reload() {
     const Theme& th = Theme::current();
     QColor flag("#E5484D");
     flag.setAlphaF(th.name == "dark" ? 0.16 : 0.12);
+    QColor warnTint = levelColour(1);
+    warnTint.setAlphaF(th.name == "dark" ? 0.14 : 0.12);
+    m_usage->setSortingEnabled(false);
     m_usage->setRowCount(0);
     m_problemRows.clear();
-    for (const UsageRow& r : m_rows) {
+    for (int ri = 0; ri < m_rows.size(); ++ri) {
+        const UsageRow& r = m_rows[ri];
         const int i = m_usage->rowCount();
         m_usage->insertRow(i);
         QStringList notes;
@@ -174,17 +239,29 @@ void AdminWindow::reload() {
         const QString ended = !r.ended.isEmpty() ? r.ended : r.log == m_hooks.currentLog ? QStringLiteral("signed in")
                                                                                        : QStringLiteral("not signed out");
         const bool vented = r.vacuum.contains("vent");
+        const int level = r.level();
+        auto* start = sortCell(r.start.toString("yyyy-MM-dd HH:mm"), double(r.start.toSecsSinceEpoch()));
+        start->setIcon(levelDot(level));
+        start->setData(Qt::UserRole, ri);
+        start->setToolTip(level >= 2 ? QStringLiteral("Errors in this session") : level == 1 ? QStringLiteral("Warnings in this session")
+                                                                                                : QString());
         const QList<QTableWidgetItem*> items = {
-            cell(r.start.toString("yyyy-MM-dd HH:mm")),
-            cell(r.end.date() == r.start.date() ? r.end.toString("HH:mm") : r.end.toString("yyyy-MM-dd HH:mm")),
-            cell(r.user), cell(r.group), cell(QString::number(r.spectra)), cell(r.vacuum.isEmpty() ? "—" : r.vacuum, vented),
-            cell(r.signal < 0 ? QString() : thousands(r.signal)), cell(ended), cell(notes.join(" · "))};
+            start,
+            sortCell(r.end.date() == r.start.date() ? r.end.toString("HH:mm") : r.end.toString("yyyy-MM-dd HH:mm"),
+                     double(r.end.toSecsSinceEpoch())),
+            sortCell(hmm(r.minutes()), r.minutes()),
+            cell(r.user), cell(r.group), sortCell(QString::number(r.spectra), r.spectra), cell(r.vacuum.isEmpty() ? "—" : r.vacuum, vented),
+            sortCell(r.signal < 0 ? QString() : thousands(r.signal), r.signal), cell(ended), cell(notes.join(" · "))};
         for (int c = 0; c < items.size(); ++c) {
-            if (r.flagged()) items[c]->setBackground(flag);
+            if (level >= 2 || (r.flagged() && !r.problems.isEmpty())) items[c]->setBackground(flag);
+            else if (level == 1) items[c]->setBackground(warnTint);
             m_usage->setItem(i, c, items[c]);
         }
         if (!r.problems.isEmpty()) m_problemRows << r;
     }
+    m_usage->setSortingEnabled(true);
+    m_usage->sortItems(0, Qt::DescendingOrder);
+    filterUsage();
     // problems: one row per note, newest first
     m_problems->setRowCount(0);
     int n = 0;
@@ -213,6 +290,19 @@ void AdminWindow::reload() {
     reloadMethods();
 }
 
+void AdminWindow::filterUsage() {
+    const QString f = m_usageFilter ? m_usageFilter->text().trimmed() : QString();
+    int n = 0, minutes = 0;
+    for (int i = 0; i < m_usage->rowCount(); ++i) {
+        const int ri = m_usage->item(i, 0)->data(Qt::UserRole).toInt();
+        const UsageRow& r = m_rows[ri];
+        const bool show = f.isEmpty() || r.user.contains(f, Qt::CaseInsensitive) || r.group.contains(f, Qt::CaseInsensitive);
+        m_usage->setRowHidden(i, !show);
+        if (show) ++n, minutes += r.minutes();
+    }
+    m_usageTotal->setText(QStringLiteral("%1 session%2 · %3 h:mm in total").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
+}
+
 void AdminWindow::openSession(const UsageRow& r) {
     QDialog d(this);
     d.setWindowTitle("Session log");
@@ -222,31 +312,81 @@ void AdminWindow::openSession(const UsageRow& r) {
                              r.start.toString("yyyy-MM-dd HH:mm"), r.end.toString("HH:mm"), r.log.toHtmlEscaped()));
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
     v->addWidget(title);
+    auto* bar = new QHBoxLayout;
+    bar->setSpacing(12);
+    auto* show = new QComboBox;
+    show->addItems({"All", "Warnings and errors", "Errors"});
+    show->setToolTip("Which entries are listed");
+    bar->addWidget(new QLabel("Show"));
+    bar->addWidget(show);
     auto* traffic = new QCheckBox("Instrument traffic");
     traffic->setChecked(true);
-    v->addWidget(traffic);
+    bar->addWidget(traffic);
+    auto* firstErr = button("First error");
+    firstErr->setToolTip("Go to the first error in this session");
+    bar->addWidget(firstErr);
+    bar->addStretch(1);
+    auto* counts = new QLabel;
+    counts->setProperty("role", "muted");
+    bar->addWidget(counts);
+    v->addLayout(bar);
     auto* text = new QPlainTextEdit;
     text->setObjectName("trafficLog");
     text->setReadOnly(true);
     text->setLineWrapMode(QPlainTextEdit::NoWrap);
     v->addWidget(text, 1);
     const QVector<QJsonObject> ev = usage::readSession(m_session->dataRoot(), r.log);
+    int nWarn = 0, nErr = 0;
+    for (const QJsonObject& e : ev) {
+        const int l = usage::level(e);
+        if (l >= 2) ++nErr;
+        else if (l == 1) ++nWarn;
+    }
+    counts->setText(QStringLiteral("%1 error%2 · %3 warning%4").arg(nErr).arg(nErr == 1 ? "" : "s").arg(nWarn).arg(nWarn == 1 ? "" : "s"));
+    firstErr->setEnabled(nErr > 0);
+    auto firstErrorLine = std::make_shared<int>(-1);
     auto fill = [=] {
-        QStringList lines;
+        const int minLevel = show->currentIndex();   // 0 all, 1 warnings and errors, 2 errors
+        text->clear();
+        *firstErrorLine = -1;
+        int line = 0;
+        QTextCursor cur(text->document());
+        QTextCharFormat plain;
+        plain.setForeground(Theme::current().text);
         for (const QJsonObject& e : ev) {
             const bool tr = e["kind"].toString().startsWith("traffic");
-            if (tr && !traffic->isChecked()) continue;
-            lines << QDateTime::fromMSecsSinceEpoch(qint64(e["t"].toDouble() * 1000)).toString("HH:mm:ss") + "  " +
-                         (tr ? "    " : "") + usage::describe(e);
+            const int level = usage::level(e);
+            if ((tr && !traffic->isChecked() && level < 2) || level < minLevel) continue;
+            const QString when = QDateTime::fromMSecsSinceEpoch(qint64(e["t"].toDouble() * 1000)).toString("HH:mm:ss");
+            if (line) cur.insertBlock();
+            QTextCharFormat dot = plain, body = plain;
+            dot.setForeground(levelColour(level));
+            if (level >= 2) body.setForeground(levelColour(2));
+            cur.insertText(QStringLiteral("● "), dot);
+            cur.insertText(when + "  " + (tr ? "    " : ""), plain);
+            cur.insertText(usage::describe(e), body);
+            if (level >= 2 && *firstErrorLine < 0) *firstErrorLine = line;
+            ++line;
         }
-        text->setPlainText(lines.isEmpty() ? QStringLiteral("This session's log is not in the logs folder.") : lines.join('\n'));
+        if (line == 0) text->setPlainText(ev.isEmpty() ? QStringLiteral("This session's log is not in the logs folder.")
+                                                       : QStringLiteral("Nothing to show."));
+        text->moveCursor(QTextCursor::Start);
+    };
+    auto goFirstError = [=] {
+        if (*firstErrorLine < 0) return;
+        QTextCursor c(text->document()->findBlockByNumber(*firstErrorLine));
+        text->setTextCursor(c);
+        text->centerCursor();
     };
     fill();
-    connect(traffic, &QCheckBox::toggled, &d, fill);
+    connect(traffic, &QCheckBox::toggled, &d, [=] { fill(); });
+    connect(show, &QComboBox::currentIndexChanged, &d, [=] { fill(); });
+    connect(firstErr, &QPushButton::clicked, &d, goFirstError);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     v->addWidget(bb);
     d.resize(1080, 620);
+    if (nErr) QTimer::singleShot(0, &d, goFirstError);   // opened from a session with errors: at the first one
     d.exec();
 }
 
