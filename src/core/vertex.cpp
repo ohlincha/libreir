@@ -92,7 +92,8 @@ QJsonObject ScanSettings::toJson() const {
 
 QJsonObject ScanSettings::backgroundKey() const {
     QJsonObject o = toJson();
-    for (const char* k : {"gain_sample", "preamp_sample", "repeat", "repeat_delay", "live_view"}) o.remove(k);
+    // what a background does not depend on: the sample's own gain and preamp, how long it is measured, repeats
+    for (const char* k : {"gain_sample", "preamp_sample", "scans", "minutes", "repeat", "repeat_delay", "live_view"}) o.remove(k);
     return o;
 }
 

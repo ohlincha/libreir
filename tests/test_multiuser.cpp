@@ -130,8 +130,8 @@ private slots:
         QVERIFY(s.waitIdle(30000));
         s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}});
         QVERIFY(s.waitIdle(30000));
-        s.handle({{"cmd", "measure"}});   // vented: still works on the simulator; then a failing request
-        QVERIFY(s.waitIdle(30000));
+        const QJsonObject r0 = s.handle({{"cmd", "measure"}});   // vented: refused
+        QCOMPARE(r0["error"].toString(), QString(Session::kVentedMessage));
         rec.problem("Signal low, ATR crystal?");
         QTest::qWait(50);
         rec.signOut("auto sign-out");
@@ -142,7 +142,7 @@ private slots:
         QCOMPARE(r.user, QString("Anna Berg"));
         QCOMPARE(r.group, QString("Ohlin group"));
         QCOMPARE(r.slug, QString("anna-berg"));
-        QCOMPARE(r.spectra, 3);   // background and two samples
+        QCOMPARE(r.spectra, 2);   // background and the sample
         QVERIFY(r.signal > 0);
         QCOMPARE(r.problems, QStringList({"Signal low, ATR crystal?"}));
         QCOMPARE(r.ended, QString("auto sign-out"));

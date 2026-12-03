@@ -83,6 +83,16 @@ private slots:
         QVERIFY(s.waitIdle(10000));
         QCOMPARE(s.state()["status"].toObject()["vacuum_sample"].toString(), QString("venting"));
         QVERIFY(s.waitIdle(30000));
+        // vented: no background or sample, Check signal still allowed
+        r = s.handle({{"cmd", "background"}});
+        QVERIFY(!r["ok"].toBool());
+        QCOMPARE(r["error"].toString(), QString(Session::kVentedMessage));
+        QVERIFY(!s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "check_signal"}, {"count", 1}})["ok"].toBool());
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY(s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "evacuate"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(30000));
+        QTRY_VERIFY_WITH_TIMEOUT(!s.sampleVented(), 20000);   // evacuating: measuring is allowed again
         // Stop during a background: the scans so far are kept (as OPUS's Stop)
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 200}});
         s.handle({{"cmd", "background"}});
@@ -127,6 +137,14 @@ private slots:
         QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
         // the sample's own gain does not need a new background
         QVERIFY(s.handle({{"cmd", "set"}, {"gain_sample", 4}})["ok"].toBool());
+        QVERIFY(s.state()["background"].toObject()["matches_settings"].toBool());
+        // nor the number of scans; the range does
+        QVERIFY(s.handle({{"cmd", "set"}, {"scans", 7}})["ok"].toBool());
+        QVERIFY(s.state()["background"].toObject()["matches_settings"].toBool());
+        QVERIFY(s.handle({{"cmd", "set"}, {"low", 600}})["ok"].toBool());
+        QVERIFY(!s.state()["background"].toObject()["matches_settings"].toBool());
+        QVERIFY(!s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "set"}, {"low", 400}})["ok"].toBool());
         QVERIFY(s.state()["background"].toObject()["matches_settings"].toBool());
         s.handle({{"cmd", "sim"}, {"sample", true}});
         s.handle({{"cmd", "sample"}, {"name", "film"}});
