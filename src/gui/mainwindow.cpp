@@ -221,30 +221,36 @@ QWidget* MainWindow::buildHeader() {
     bl->addWidget(new LogoMark);
     bl->addWidget(label("LibreIR", "brand"));
     row->addWidget(brand);
-    auto* pill = new QFrame;
-    pill->setObjectName("pill");
-    auto* pl = new QHBoxLayout(pill);
-    pl->setContentsMargins(12, 1, 14, 1);
-    pl->setSpacing(8);
-    m_dot = new Dot;
+    // connect bar: the spectrometer, Connect/Disconnect, the connection state
     m_instBox = new QComboBox;
     m_instBox->setObjectName("instBox");
     m_instBox->addItem("VERTEX 80v", "vertex");
     m_instBox->addItem("Simulator", "sim");
     m_instBox->setToolTip("The spectrometer to connect to");
+    m_instBox->setMinimumWidth(150);
     m_instBox->setCurrentIndex(m_settings->value("gui/sim", false).toBool() ? 1 : 0);
     connect(m_instBox, QOverload<int>::of(&QComboBox::activated), this, [this](int i) { m_settings->setValue("gui/sim", i == 1); });
-    m_pillModel = new QLabel;
-    m_pillModel->setObjectName("pillModel");
-    pl->addWidget(m_dot);
-    pl->addWidget(m_instBox);
-    pl->addWidget(m_pillModel);
-    row->addWidget(pill);
+    row->addWidget(m_instBox);
     m_connectBtn = new QPushButton("Connect");
     m_connectBtn->setObjectName("connectBtn");
     m_connectBtn->setCursor(Qt::PointingHandCursor);
+    m_connectBtn->setMinimumWidth(110);
     connect(m_connectBtn, &QPushButton::clicked, this, &MainWindow::connectDialog);
     row->addWidget(m_connectBtn);
+    auto* pill = new QFrame;
+    pill->setObjectName("pill");
+    auto* pl = new QHBoxLayout(pill);
+    pl->setContentsMargins(12, 4, 14, 4);
+    pl->setSpacing(8);
+    m_dot = new Dot;
+    m_pillName = new QLabel;
+    m_pillName->setObjectName("pillName");
+    m_pillModel = new QLabel;
+    m_pillModel->setObjectName("pillModel");
+    pl->addWidget(m_dot);
+    pl->addWidget(m_pillName);
+    pl->addWidget(m_pillModel);
+    row->addWidget(pill);
     m_simBanner = new QLabel("SIMULATOR");
     m_simBanner->setObjectName("simBanner");
     m_simBanner->setToolTip("Simulated spectra, not measurements.");
@@ -893,11 +899,11 @@ void MainWindow::vacuumMenu(QMenu* m) {
 }
 
 void MainWindow::connectDialog() {
-    if (m_session.isConnected()) {
-        QMenu m(this);
-        m.addAction("Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
-        m.addAction("Traffic log", this, [this] { m_logDock->show(); });
-        m.exec(m_connectBtn->mapToGlobal(QPoint(0, m_connectBtn->height() + 4)));
+    if (m_session.isConnected()) {   // the same button disconnects; asked only while a measurement runs
+        if (m_session.state()["busy"].toBool() &&
+            QMessageBox::question(this, "Disconnect", "Disconnect? The measurement in progress stops.") != QMessageBox::Yes)
+            return;
+        run({{"cmd", "disconnect"}});
         return;
     }
     if (m_instBox->currentData().toString() == "sim") {
@@ -1150,16 +1156,17 @@ void MainWindow::refresh() {
     m_pillModel->setText(connected && !simulated && !id["serial"].toString().isEmpty() ? "SN " + id["serial"].toString() + " · " + what : what);
     m_pillModel->setVisible(!what.isEmpty());
     const bool connecting = busy && job == "connect";
-    m_connectBtn->setText(connecting ? QStringLiteral("Connecting…") : connected ? QStringLiteral("Connected  ▾") : QStringLiteral("Connect"));
+    m_connectBtn->setText(connecting ? QStringLiteral("Connecting…") : connected ? QStringLiteral("Disconnect") : QStringLiteral("Connect"));
     m_connectBtn->setEnabled(!connecting);
-    m_connectBtn->setToolTip(connected ? QStringLiteral("Disconnect, or show the traffic log") : QStringLiteral("Connect to the selected spectrometer"));
+    m_connectBtn->setToolTip(connected ? QStringLiteral("Disconnect from the spectrometer") : QStringLiteral("Connect to the selected spectrometer"));
+    m_pillName->setText(connected ? QStringLiteral("Connected") : connecting ? QStringLiteral("Connecting") : QStringLiteral("Not connected"));
     if (m_connectBtn->property("connected").toBool() != connected) {
         m_connectBtn->setProperty("connected", connected);
         repolish(m_connectBtn);
     }
     m_simBanner->setVisible(simulated);
     setWindowTitle(simulated ? QStringLiteral("LibreIR — SIMULATOR") : QStringLiteral("LibreIR"));
-    m_dot->setColor(!connected ? th.faint : busy ? th.accent : th.green);
+    m_dot->setColor(connected ? th.green : connecting ? th.accent : th.faint);
     // vacuum
     auto vac = [&](const QString& state, const QJsonValue& p) {
         const QString pr = p.isDouble() ? QStringLiteral(" (%1 hPa)").arg(p.toDouble(), 0, 'f', 0) : QString();
