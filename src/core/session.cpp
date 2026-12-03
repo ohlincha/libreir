@@ -25,6 +25,7 @@ static QJsonObject ok(QJsonObject o = {}) {
     return o;
 }
 static QJsonObject err(const QString& m) { return {{"ok", false}, {"error", m}}; }
+const char* const Session::kVentedMessage = "The sample compartment is vented. Evacuate it before measuring.";
 static double nowEpoch() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 
 static QString safeName(QString n) {
@@ -336,6 +337,11 @@ void Session::pollStatus() {
     QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
 }
 
+bool Session::sampleVented() const {   // vented or venting (1, 0x101); unknown (-1) or evacuating is not
+    QMutexLocker l(&m_mutex);
+    return m_status.vacuumSample > 0 && (m_status.vacuumSample & 0xff) == 1;
+}
+
 void Session::noteVacuum() {   // a vacuum_state event when the sample compartment or the bench changes state
     QMutexLocker l(&m_mutex);
     const QJsonObject st = m_status.toJson();
@@ -476,6 +482,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
+    if (sampleVented()) return err(kVentedMessage);
     if (!isBackground) {
         QMutexLocker l(&m_mutex);
         if (m_background.isEmpty()) return err("measure a background first (empty beam)");

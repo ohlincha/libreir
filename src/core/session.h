@@ -29,6 +29,9 @@ public:
 
     QJsonObject handle(const QJsonObject& request);
     static QJsonObject commandHelp();
+    // measuring (sample or background) is refused while the sample compartment is vented or venting
+    static const char* const kVentedMessage;
+    bool sampleVented() const;
     QJsonObject state() const;
     bool isActive() const { return m_busy; }
     bool isConnected() const;

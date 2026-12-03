@@ -197,7 +197,12 @@ private slots:
         b.preampSample = 1;
         b.repeat = 3;
         b.liveView = true;
+        b.scans = a.scans + 50;   // more or fewer scans: the same background
+        b.minutes = 2;
         QCOMPARE(a.backgroundKey(), b.backgroundKey());
+        ScanSettings c;
+        c.low = a.low + 100;   // the spectral axis: a new one
+        QVERIFY(a.backgroundKey() != c.backgroundKey());
         b.gainBackground = 4;
         QVERIFY(a.backgroundKey() != b.backgroundKey());
     }
