@@ -1,7 +1,8 @@
 #pragma once
-// The LibreIR window, laid out like LibreUVVis: a one-line header (instrument, vacuum, background, operator), the
-// plot in the middle, and on the right everything for one measurement (sample, Measure / Clear / Stop, scan
-// settings, background, vacuum). Every action goes through Session::handle() with the JSON an agent would send.
+// The LibreIR window, laid out like LibreUVVis: a one-line header (instrument and Connect, vacuum, background, user),
+// a collapsible panel on the left (method, advanced settings, the bench for the administrator; F9), the plot in the
+// middle, and on the right everything for one measurement (sample, Measure / Stop, Check signal, background, scan
+// settings, sample compartment). Nothing in the window scrolls at 1536x864 (125 %). Every action goes through Session::handle() with the JSON an agent would send.
 #include "core/api.h"
 #include "core/session.h"
 #include "core/usage.h"
@@ -42,6 +43,7 @@ public:
     bool signInBySlug(const QString& slug);   // screenshots: "admin" or a user's folder name
     void signOut(const QString& how);         // "signed out", "auto sign-out", "program closed"
     void openAdmin(int tab = 0);
+    void setLeftPanelHidden(bool hidden);
     ~MainWindow() override;
 
 protected:
@@ -51,6 +53,8 @@ protected:
 private:
     QWidget* buildHeader();
     QWidget* buildPanel();
+    QWidget* buildLeftPanel();
+    bool ventedBlocks();   // the sample compartment is vented: say so, offer Evacuate; true if measuring must wait
     QWidget* buildCentre();
     void buildMenus();
     QJsonObject run(QJsonObject request, bool showError = true);
@@ -79,6 +83,12 @@ private:
     Dot* m_dot = nullptr;
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
+    QComboBox* m_instBox = nullptr;
+    QPushButton* m_connectBtn = nullptr;
+    QLabel* m_simBanner = nullptr;
+    // left panel (collapsible)
+    QWidget *m_leftExpanded = nullptr, *m_leftStrip = nullptr, *m_benchBox = nullptr, *m_simBox = nullptr;
+    class QAction* m_hideLeft = nullptr;
     QMenu* m_userMenu = nullptr;
     // users
     QStackedWidget* m_stack = nullptr;
@@ -111,7 +121,8 @@ private:
     QLabel* m_sampleNo = nullptr;
     QLabel* m_scansLabel = nullptr;
     QCheckBox* m_simFilm = nullptr;
-    QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr;
+    QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
+                *m_clear = nullptr, *m_abort = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;
     QSpinBox* m_scans = nullptr;
     QDoubleSpinBox *m_low = nullptr, *m_high = nullptr, *m_minutes = nullptr;
