@@ -12,8 +12,16 @@ open (`LibreIRCLI --remote ...`), or a headless one (`LibreIRCLI serve`), or a o
    Check signal and vacuum are refused. Venting or evacuating the **bench** needs the administrator (`admin` with the
    password, which only the administrator knows; `--admin-password` for a one-shot); never ask a user for it.
    The sample compartment is the user's. Lab methods (`<data>/methods/`) are saved by the administrator only.
+   `background` and `measure` are refused while the sample compartment is vented or venting ("The sample compartment
+   is vented. Evacuate it before measuring."); `check_signal` is allowed. Evacuate only when the operator asks.
 4. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum, with the default settings):
    everything else, including all of 0.3.0's settings, Check signal, live view and repeats, is untested on the bench.
+
+## Design rule (window)
+
+Nothing in the window needs scrolling at 1536×864 (125 %): measurement buttons and immediate settings on the
+permanent right panel, everything else on the collapsible left panel (F9) or behind menus and buttons; only long
+lists and logs scroll inside their own box. Check user and admin views, dark and light, at that size.
 
 ## One-shot
 
@@ -29,7 +37,7 @@ LibreIRCLI convert run.0 run.jdx
 |---|---|---|
 | `state` | | connection, bench status (state, scans left, vacuum, pressures), settings, background, last result |
 | `connect` | `host` (10.10.0.1 or `sim`) | a job |
-| `set` | `resolution` (4, 2), `scans` (1–1000) or `minutes` (0.1–600; 0 = scans), `aperture_mm` / `aperture_um` (the bench's list), `low`, `high`, `ordinate` (A, %T), `live_view` (true/false) | a background measured with other settings must be redone (not for the sample's own gain, preamp, repeats, live view) |
+| `set` | `resolution` (4, 2), `scans` (1–1000) or `minutes` (0.1–600; 0 = scans), `aperture_mm` / `aperture_um` (the bench's list), `low`, `high`, `ordinate` (A, %T), `live_view` (true/false) | a background measured with other settings must be redone (not for scans or minutes, nor the sample's own gain, preamp, repeats, live view) |
 | `set` (advanced) | `source`, `filter`, `detector` (e.g. `0x4040`), `beamsplitter`, `velocity` (10, 20 ...), `gain_sample`, `gain_background` (1, 2, 4, 8, 16, -1 auto), `preamp_sample`, `preamp_background` (0–3), `high_pass` (0, 1), `low_pass` (5, 10, 20, 40, 80), `wanted_high`, `wanted_low`, `phase_resolution` (16, 32), `delay_device`, `delay_measure` (s), `wait_ready`, `trigger`, `acquisition` (DD, SD, DN), `correlation` (0, 8, 44, 512), `repeat` (1–100), `repeat_delay` (s) | codes and names: `state` → `capabilities.choices` (the bench's lists); defaults = OPUS on Harry |
 | `background` | [`name`] | the empty beam; a job; autosaved |
 | `measure` | [`name`] | the sample against the background (`repeat` times, one file each); a job; autosaved as `<name>_NNN` |

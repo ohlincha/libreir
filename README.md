@@ -5,10 +5,22 @@ background and samples, computes the spectrum from the interferograms on the PC 
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens OPUS, JCAMP-DX and CSV files.
 
 **First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
-is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 (tested on
-the simulator only). The driver follows a recording of OPUS talking to the
+is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
+layout and rules of 0.4.1 (tested on the simulator only). The driver follows a recording of OPUS talking to the
 bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.4.1
+
+- **Nothing scrolls** at 1536×864 (125 %): the measurement buttons, the background, the scan settings and the sample
+  compartment are on the right; method, advanced settings, the bench (administrator) and the simulator's test film
+  on a panel on the left that folds away to a thin strip (« / », *View → Hide side panel*, F9).
+- **Connect bar:** pick the instrument (VERTEX 80v or the simulator) at the top and press *Connect*; it then shows
+  *Connected* (click it to disconnect). A red **SIMULATOR** banner shows while the simulator is in use.
+- **Scans or time** can change without a new background; resolution, range, aperture and the other settings of the
+  spectral axis still need one.
+- **Vented sample compartment:** Measure and Measure background are refused until it is evacuated (the message has an
+  Evacuate button); Check signal still works. The same rule holds for scripts and agents.
 
 ## New in 0.4.0: several users on one instrument
 
@@ -69,11 +81,11 @@ For a shared instrument with many users (untested on Harry; tested with the simu
 
 0. Sign in: pick your name and press Start (see *New in 0.4.0*).
 1. Connect this computer to the bench's network (OPUS used 10.10.0.1 for the bench). Close OPUS.
-2. Click the bench at the top left and connect.
+2. Pick VERTEX 80v at the top left and press **Connect**.
 
-**Without an instrument:** *Instrument → Use the simulator*, or start *LibreIR (simulator, no instrument)*
+**Without an instrument:** pick *Simulator* at the top left and press *Connect*, or start *LibreIR (simulator, no instrument)*
 (`LibreIR --demo`: the simulator, and a background and a sample once you sign in). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
-take it out for the background, put it in for the sample (*Simulator: test film in the beam*).
+take it out for the background, put it in for the sample (*Test film in the beam* on the left panel).
 3. Measure a background with the empty beam, then put the sample in and press **Measure**.
 4. Everything is saved in `~/LibreIR/<user>/<date>/` (the data folder is set in the admin window): the bench's own file (`.opus`, opens in OPUS), the spectrum
    as CSV and JCAMP-DX, the single channel, and a sidecar with all settings; a `log.csv` lists the day.
@@ -90,8 +102,9 @@ pinch; double-click or 0 shows everything.
 
 Settings: resolution 4 or 2 cm⁻¹ (the values OPUS was seen to send), scans 1–1000 or minutes, aperture (the bench's
 list), and the range shown; the rest under *Advanced settings…* (see above). A background is needed again when a
-setting it depends on changes (not for the sample's own gain, preamp, repeats or live view). Vacuum: vent or evacuate
-the sample room (click the vacuum status in the top bar); the bench only as the administrator.
+setting it depends on changes (not for the number of scans or the time, nor the sample's own gain, preamp, repeats or
+live view). Vacuum: vent or evacuate the sample compartment on the right panel; measuring waits until it is evacuated;
+the bench only as the administrator (left panel).
 
 ## For agents and scripts
 

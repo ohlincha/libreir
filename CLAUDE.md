@@ -1,7 +1,7 @@
 # LibreIR
 
 One open program for the lab's Bruker FTIR benches: the VERTEX 80v ("Harry", Ethernet/HTTP) now, the IFS 66v/S
-("Sally", Bruker interface card) later. C++17/Qt6 (0.4.0): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
+("Sally", Bruker interface card) later. C++17/Qt6 (0.4.1): `src/core` (OPUS files, the FT, the VERTEX driver over HTTP
 with its allowlist and simulator, Session, local API, users/usage log/methods), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
@@ -24,5 +24,7 @@ LibreUVVis). Protocol in `protocols/bruker-vertex-80v.md`; agent usage in `AGENT
   Session itself unless admin (GUI, API, CLI). Screenshot modes: see the top of `src/gui/main.cpp`
   (`LIBREIR_SHOT_USER=<folder>|admin`, `admin[:tab]`, `newuser:NAME`, `warn`, `usermenu`, `methods`).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
+- No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
+  immediate settings, sample compartment), collapsible left panel (F9) or menus for the rest; lists/logs scroll in their box.
 - Window text is plain, neutral lab language: no OPUS, recordings, protocol codes, nicknames (Harry), test dates or
   dev notes (only the traffic log is technical).
