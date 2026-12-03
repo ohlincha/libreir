@@ -46,12 +46,11 @@ private slots:
 
     // Private data (never in the repository): files saved by the vendor software from Harry, with the vendor software's single channel.
     void matchesVendor() {
-        const QString dir = qEnvironmentVariable("LIBREIR_SPEC_FILES",
-            QDir::homePath() + "/LibreTap-from-laptop/20261201-laptop-tarballs/x-instruments-laptop-20261201-1159/opus-saved-harry");
+        const QString dir = qEnvironmentVariable("LIBREIR_SPEC_FILES");   // set locally; empty: skipped
         QStringList files;
         for (int i = 1; i <= 7; ++i)
             if (QFile::exists(dir + QStringLiteral("/demo_deleteme.%1").arg(i))) files << dir + QStringLiteral("/demo_deleteme.%1").arg(i);
-        if (files.isEmpty()) QSKIP("the private spectrometer files are not on this machine");
+        if (dir.isEmpty() || files.isEmpty()) QSKIP("the private spectrometer files are not on this machine");
         for (const QString& path : files) {
             SpecFile f;
             QString e;
