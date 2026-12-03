@@ -1,0 +1,291 @@
+#include "core/usage.h"
+
+#include "core/session.h"
+#include "core/trafficlog.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <algorithm>
+#include <cmath>
+
+namespace ir {
+
+static double nowEpoch() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
+
+namespace usage {
+
+QString logsDir(const QString& root) { return root + "/logs"; }
+QString sessionsDir(const QString& root) { return root + "/logs/sessions"; }
+QString csvFile(const QString& root) { return root + "/logs/usage.csv"; }
+
+static const QStringList kColumns = {"start", "end", "user", "folder", "group", "spectra", "vacuum", "signal",
+                                     "problems", "errors", "notes", "ended", "log"};
+
+static QString field(QString s) {
+    s.replace('\n', ' ').replace('\r', ' ');
+    if (s.contains(',') || s.contains('"')) s = '"' + s.replace('"', "\"\"") + '"';
+    return s;
+}
+
+static QVector<QStringList> parseCsv(const QString& text) {
+    QVector<QStringList> rows;
+    QStringList row;
+    QString cur;
+    bool quoted = false;
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (quoted) {
+            if (c == '"' && i + 1 < text.size() && text[i + 1] == '"') cur += '"', ++i;
+            else if (c == '"') quoted = false;
+            else cur += c;
+        } else if (c == '"') quoted = true;
+        else if (c == ',') row << cur, cur.clear();
+        else if (c == '\n') {
+            row << cur;
+            cur.clear();
+            rows << row;
+            row.clear();
+        } else if (c != '\r') cur += c;
+    }
+    if (!cur.isEmpty() || !row.isEmpty()) rows << (row << cur);
+    return rows;
+}
+
+QByteArray toCsv(const QVector<UsageRow>& rows) {
+    QString out = kColumns.join(',') + "\n";
+    for (const UsageRow& r : rows) {
+        const QStringList f = {r.start.toString(Qt::ISODate), r.end.toString(Qt::ISODate), r.user, r.slug, r.group,
+                               QString::number(r.spectra), r.vacuum, r.signal < 0 ? QString() : QString::number(r.signal, 'f', 0),
+                               r.problems.join(" | "), QString::number(r.errors), r.notes.join("; "), r.ended, r.log};
+        QStringList q;
+        for (const QString& s : f) q << field(s);
+        out += q.join(',') + "\n";
+    }
+    return out.toUtf8();
+}
+
+QVector<UsageRow> read(const QString& root) {
+    QVector<UsageRow> v;
+    QFile f(csvFile(root));
+    if (!f.open(QIODevice::ReadOnly)) return v;
+    const QVector<QStringList> rows = parseCsv(QString::fromUtf8(f.readAll()));
+    if (rows.isEmpty()) return v;
+    const QStringList head = rows[0];
+    for (int i = 1; i < rows.size(); ++i) {
+        auto get = [&](const char* k) {
+            const int c = head.indexOf(k);
+            return c >= 0 && c < rows[i].size() ? rows[i][c] : QString();
+        };
+        UsageRow r;
+        r.start = QDateTime::fromString(get("start"), Qt::ISODate);
+        r.end = QDateTime::fromString(get("end"), Qt::ISODate);
+        r.user = get("user");
+        r.slug = get("folder");
+        r.group = get("group");
+        r.spectra = get("spectra").toInt();
+        r.vacuum = get("vacuum");
+        bool ok = false;
+        r.signal = get("signal").toDouble(&ok);
+        if (!ok) r.signal = -1;
+        if (!get("problems").isEmpty()) r.problems = get("problems").split(" | ");
+        r.errors = get("errors").toInt();
+        if (!get("notes").isEmpty()) r.notes = get("notes").split("; ");
+        r.ended = get("ended");
+        r.log = get("log");
+        if (r.start.isValid()) v << r;
+    }
+    return v;
+}
+
+bool upsert(const QString& root, const UsageRow& row, QString* error) {
+    QVector<UsageRow> rows = read(root);
+    bool found = false;
+    for (UsageRow& r : rows)
+        if (!row.log.isEmpty() && r.log == row.log) {
+            r = row;
+            found = true;
+        }
+    if (!found) rows << row;
+    QDir().mkpath(logsDir(root));
+    QSaveFile f(csvFile(root));
+    if (!f.open(QIODevice::WriteOnly) || f.write(toCsv(rows)) < 0 || !f.commit()) {
+        if (error) *error = "can't write " + csvFile(root);
+        return false;
+    }
+    return true;
+}
+
+static QString settingsText(const QJsonObject& s) {
+    QStringList parts;
+    parts << QStringLiteral("resolution %1 cm-1").arg(s["resolution"].toDouble());
+    if (s["minutes"].toDouble() > 0) parts << QStringLiteral("%1 min").arg(s["minutes"].toDouble());
+    else parts << QStringLiteral("%1 scans").arg(s["scans"].toInt());
+    parts << QStringLiteral("aperture %1 mm").arg(s["aperture_um"].toInt() / 1000.0);
+    parts << QStringLiteral("range %1-%2 cm-1").arg(s["low"].toDouble()).arg(s["high"].toDouble());
+    static const QSet<QString> shown = {"resolution", "minutes", "scans", "aperture_um", "low", "high"};
+    for (auto it = s.begin(); it != s.end(); ++it)
+        if (!shown.contains(it.key()))
+            parts << it.key() + " " + (it.value().isString() ? it.value().toString()
+                                       : it.value().isBool() ? QString(it.value().toBool() ? "on" : "off")
+                                                             : QString::number(it.value().toDouble()));
+    return parts.join(", ");
+}
+
+QString describe(const QJsonObject& e) {
+    const QString k = e["kind"].toString();
+    if (k == "sign_in")
+        return "Signed in: " + e["user"].toString() + (e["group"].toString().isEmpty() ? QString() : " (" + e["group"].toString() + ")") +
+               (e["admin"].toBool() ? " as administrator" : QString());
+    if (k == "sign_out") return e["how"].toString().left(1).toUpper() + e["how"].toString().mid(1) + "; vacuum: " + e["vacuum"].toString();
+    if (k == "connect") return e["simulated"].toBool() ? QStringLiteral("Connected to the simulator") : "Connected to " + e["host"].toString();
+    if (k == "disconnect") return "Disconnected";
+    if (k == "measurement")
+        return (e["type"].toString() == "background" ? "Background " : "Sample ") + e["name"].toString() + " saved: " +
+               e["file"].toString() + " · " + settingsText(e["settings"].toObject());
+    if (k == "vacuum")
+        return (e["part"].toString() == "bench" ? QStringLiteral("Bench: ") : QStringLiteral("Sample compartment: ")) +
+               e["action"].toString();
+    if (k == "vacuum_state")
+        return "Vacuum: sample compartment " + e["sample"].toString() + ", bench " + e["bench"].toString();
+    if (k == "check_signal")
+        return QStringLiteral("Check signal: peak amplitude %1 (%2 previews)").arg(e["peak"].toDouble(), 0, 'f', 0).arg(e["previews"].toInt());
+    if (k == "error") return "Error (" + e["job"].toString() + "): " + e["error"].toString();
+    if (k == "aborted") return "Measurement aborted";
+    if (k == "problem") return "Problem reported: " + e["note"].toString();
+    if (k == "method") return "Method " + e["action"].toString() + ": " + e["name"].toString() + " (" + e["path"].toString() + ")";
+    if (k == "traffic") return (e["dir"].toString() == "out" ? "→ " : "← ") + e["text"].toString();
+    if (k == "traffic_note") return "· " + e["text"].toString();
+    return k + " " + QString::fromUtf8(QJsonDocument(e).toJson(QJsonDocument::Compact));
+}
+
+QVector<QJsonObject> readSession(const QString& root, const QString& logName, bool withTraffic) {
+    QVector<QJsonObject> v;
+    const QString base = sessionsDir(root) + "/" + logName;
+    QFile f(base);
+    if (f.open(QIODevice::ReadOnly))
+        while (!f.atEnd()) {
+            const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
+            if (!o.isEmpty()) v << o;
+        }
+    if (withTraffic) {
+        QFile t(QString(base).replace(QRegularExpression("\\.jsonl$"), ".traffic.jsonl"));
+        bool skipAnswer = false;
+        if (t.open(QIODevice::ReadOnly))
+            while (!t.atEnd()) {
+                const QJsonObject o = QJsonDocument::fromJson(t.readLine()).object();
+                if (o.isEmpty()) continue;
+                if (o["kind"].toString() == "data") {
+                    const QString text = TrafficLog::render(QByteArray::fromHex(o["hex"].toString().toLatin1()));
+                    const bool out = o["dir"].toString() == "out";
+                    if (out) skipAnswer = text.contains("stat.htm");   // the idle status polling and its answer
+                    if (skipAnswer) {
+                        if (!out) skipAnswer = false;
+                        continue;
+                    }
+                    v << QJsonObject{{"t", o["t"]}, {"kind", "traffic"}, {"dir", o["dir"]}, {"text", text.left(400)}};
+                } else {
+                    v << QJsonObject{{"t", o["t"]}, {"kind", "traffic_note"}, {"text", o["text"]}};
+                }
+            }
+    }
+    std::stable_sort(v.begin(), v.end(), [](const QJsonObject& a, const QJsonObject& b) { return a["t"].toDouble() < b["t"].toDouble(); });
+    return v;
+}
+
+}  // namespace usage
+
+UsageRecorder::UsageRecorder(Session* session, QObject* parent) : QObject(parent), m_session(session) {
+    connect(session, &Session::event, this, &UsageRecorder::onEvent);
+}
+
+UsageRecorder::~UsageRecorder() {
+    if (active()) signOut("program closed");
+}
+
+QString UsageRecorder::vacuumNow() const {
+    const QJsonObject st = m_session->state();
+    if (!st["connected"].toBool()) return "not connected";
+    const QJsonObject b = st["status"].toObject();
+    const QString s = b["vacuum_sample"].toString(), bench = b["vacuum_bench"].toString();
+    QStringList parts;
+    if (!s.isEmpty() && s != "evacuated") parts << "sample compartment " + s;
+    if (!bench.isEmpty() && bench != "evacuated") parts << "bench " + bench;
+    return parts.isEmpty() ? QStringLiteral("evacuated") : parts.join(", ");
+}
+
+bool UsageRecorder::signIn(const QString& name, const QString& slug, const QString& group, bool admin, QString* error) {
+    if (active()) signOut("signed out");
+    m_root = m_session->dataRoot();
+    if (!QDir().mkpath(usage::sessionsDir(m_root))) {
+        if (error) *error = "can't create " + usage::sessionsDir(m_root);
+        return false;
+    }
+    m_row = UsageRow();
+    m_row.start = m_row.end = QDateTime::currentDateTime();
+    m_row.user = name;
+    m_row.slug = slug;
+    m_row.group = group;
+    m_row.log = m_row.start.toString("yyyy-MM-dd_HHmmss") + "-" + slug + ".jsonl";
+    m_session->log()->setFile(usage::sessionsDir(m_root) + "/" + QString(m_row.log).replace(".jsonl", ".traffic.jsonl"));
+    write({{"kind", "sign_in"}, {"user", name}, {"folder", slug}, {"group", group}, {"admin", admin}});
+    const QJsonObject st = m_session->state();
+    if (st["connected"].toBool())
+        write({{"kind", "vacuum_state"}, {"sample", st["status"].toObject()["vacuum_sample"]},
+               {"bench", st["status"].toObject()["vacuum_bench"]}});
+    QString e;
+    if (!usage::upsert(m_root, m_row, &e)) {
+        if (error) *error = e;
+        return false;
+    }
+    return true;
+}
+
+void UsageRecorder::signOut(const QString& how) {
+    if (!active()) return;
+    m_row.vacuum = vacuumNow();
+    m_row.ended = how;
+    if (how == "signed out") m_row.end = QDateTime::currentDateTime();
+    write({{"kind", "sign_out"}, {"how", how}, {"vacuum", m_row.vacuum}});
+    usage::upsert(m_root, m_row);
+    m_session->log()->setFile({});
+    m_row = UsageRow();
+}
+
+void UsageRecorder::problem(const QString& note) {
+    if (!active() || note.trimmed().isEmpty()) return;
+    write({{"kind", "problem"}, {"note", note.simplified()}});
+    m_row.problems << note.simplified();
+    m_row.end = QDateTime::currentDateTime();
+    usage::upsert(m_root, m_row);
+}
+
+void UsageRecorder::write(QJsonObject e) {
+    e["t"] = nowEpoch();
+    e["time"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    QFile f(usage::sessionsDir(m_root) + "/" + m_row.log);
+    if (f.open(QIODevice::Append)) f.write(QJsonDocument(e).toJson(QJsonDocument::Compact) + "\n");
+}
+
+void UsageRecorder::onEvent(const QJsonObject& e) {
+    if (!active()) return;
+    write(e);
+    const QString k = e["kind"].toString();
+    if (k == "measurement") ++m_row.spectra;
+    else if (k == "error") ++m_row.errors;
+    else if (k == "check_signal") m_row.signal = e["peak"].toDouble();
+    else if (k == "vacuum" && e["part"].toString() == "bench") {
+        const QString n = e["action"].toString() == "vent" ? QStringLiteral("bench vented") : QStringLiteral("bench evacuated");
+        if (!m_row.notes.contains(n)) m_row.notes << n;
+    }
+    if (k != "vacuum_state") m_row.end = QDateTime::currentDateTime();   // polling is not activity
+    if (k != "vacuum_state" || e["sample"].toString().contains("vent") || e["bench"].toString().contains("vent"))
+        usage::upsert(m_root, m_row);
+}
+
+}  // namespace ir

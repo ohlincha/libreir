@@ -1,5 +1,8 @@
 #include "core/session.h"
 
+#include "core/methods.h"
+#include "core/users.h"
+
 #include <QCoreApplication>
 #include <QDate>
 #include <QDir>
@@ -54,14 +57,46 @@ bool Session::isConnected() const {
     return m_connected;
 }
 
-QString Session::folder() const {
-    QString op = m_operator.toLower();
-    op.replace(QRegularExpression("[^a-z0-9]+"), "-");
-    return m_root + "/" + QDate::currentDate().toString("yyyy-MM-dd") + "/" + (op.isEmpty() ? "guest" : op);
+QString Session::userSlug() const {
+    if (!m_userSlug.isEmpty()) return m_userSlug;
+    const QString s = slugify(m_operator);
+    return s.isEmpty() ? QStringLiteral("guest") : s;
 }
+
+QString Session::folder() const { return userFolder() + "/" + QDate::currentDate().toString("yyyy-MM-dd"); }
 
 void Session::setOperator(const QString& n) {
     m_operator = n.trimmed().isEmpty() ? QStringLiteral("Guest") : n.trimmed();
+    emit stateChanged();
+}
+
+void Session::setUser(const QString& name, const QString& slug, bool admin) {
+    m_operator = name;
+    m_userSlug = slug;
+    m_admin = admin;
+    emit stateChanged();
+}
+
+void Session::clearUser() {
+    m_userSlug.clear();
+    m_operator = "Guest";
+    m_admin = false;
+    emit stateChanged();
+}
+
+void Session::resetForNextUser() {
+    {
+        QMutexLocker l(&m_mutex);
+        m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
+        m_cmp.clear();
+        m_baseline = Baseline();
+        m_shownKind.clear();
+        m_checkCount = 0;
+        m_checkPeak = 0;
+        m_method = {};
+    }
+    m_sampleName = "sample";
+    emit spectrumChanged();
     emit stateChanged();
 }
 
@@ -107,7 +142,7 @@ QJsonObject Session::commandHelp() {
         {"abort", "confirm=true: abort (BRK=1), nothing kept. Only when the operator asks for it; sent once, "
                   "not retried"},
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
-        {"vacuum", "part=sample|bench action=vent|evacuate (a job)"},
+        {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: an OPUS (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
@@ -115,7 +150,12 @@ QJsonObject Session::commandHelp() {
                     "(the Compare tab)"},
         {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
                      "correction of what is shown (A and %T; the raw data are kept)"},
-        {"operator", "name=: who is measuring (files go to <data>/<date>/<operator>)"},
+        {"operator", "name=: who is measuring (files go to <data>/<operator>/<date>); not while a user is signed in "
+                     "in the program"},
+        {"admin", "password= (the administrator's, set in the program) | off=true: bench vent/evacuate and lab methods"},
+        {"methods", "the signed-in user's methods and the lab's"},
+        {"method_save", "name= [note=] [lab=true (administrator)] [path=FILE] [replace=true]: the current settings as a method"},
+        {"method_load", "name= | path=FILE: apply a method's settings"},
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
         {"sim", "sample=true|false: put the simulator's test film in or out"},
         {"log", "[since=seq]: the traffic log"},
@@ -131,6 +171,8 @@ QJsonObject Session::state() const {
                   {"progress", QJsonObject{{"done", m_done}, {"total", m_total}, {"run", m_run}, {"runs", m_runs}}},
                   {"settings", m_settings.toJson()},
                   {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
+                  {"user", QJsonObject{{"name", m_operator}, {"folder", userSlug()}, {"admin", m_admin},
+                                       {"signed_in", !m_userSlug.isEmpty()}}},
                   {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind},
                   {"baseline", m_baseline.toJson()}};
     {
@@ -155,6 +197,10 @@ QJsonObject Session::state() const {
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(vertex::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", QJsonArray{16, 32}},
                                     {"choices", vertex::choicesToJson(m_choices)}};
+    if (!m_method.isEmpty())
+        o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
+                                  {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
+                                                           m_settings.toJson()}};
     o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint}};
     return o;
 }
@@ -166,6 +212,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "connect") return cmdConnect(r);
     if (cmd == "disconnect") {
         if (m_busy) return err("busy with " + m_job);
+        if (isConnected()) emit event({{"kind", "disconnect"}});
         m_pollTimer->stop();
         QMetaObject::invokeMethod(m_workerObj, [this] {
             QMutexLocker l(&m_mutex);
@@ -191,7 +238,10 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "save") return cmdSave(r);
     if (cmd == "baseline") return cmdBaseline(r);
     if (cmd == "compare") return cmdCompare(r);
+    if (cmd == "admin") return cmdAdmin(r);
+    if (cmd == "methods" || cmd == "method_save" || cmd == "method_load") return cmdMethod(r, cmd);
     if (cmd == "operator") {
+        if (r.contains("name") && m_requireUser) return err("signed in as " + m_operator + "; sign out in the program to change");
         if (r.contains("name")) setOperator(r["name"].toString());
         return ok({{"operator", m_operator}, {"folder", folder()}});
     }
@@ -241,6 +291,12 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             }
             m_busy = false;
             m_log.note("job " + job + (good ? " done" : " failed: " + e));
+            if (good && job == "connect")
+                emit event({{"kind", "connect"}, {"host", m_host}, {"simulated", m_io && m_io->isSimulated()}});
+            else if (e == "aborted") emit event({{"kind", "aborted"}, {"job", job}});
+            else if (!good && e != "stopped") emit event({{"kind", "error"}, {"job", job}, {"error", e}});
+            if (job == "check_signal" && m_checkCount > 0)
+                emit event({{"kind", "check_signal"}, {"peak", m_checkPeak}, {"previews", m_checkCount}});
             emit jobFinished(job, good, e);
             emit stateChanged();
             emit idle();
@@ -275,7 +331,19 @@ void Session::pollStatus() {
         m_status = st;
         m_statusTime = nowEpoch();
     }
+    l2.unlock();
+    noteVacuum();
     QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
+}
+
+void Session::noteVacuum() {   // a vacuum_state event when the sample compartment or the bench changes state
+    QMutexLocker l(&m_mutex);
+    const QJsonObject st = m_status.toJson();
+    const QString now = st["vacuum_sample"].toString() + "|" + st["vacuum_bench"].toString();
+    if (now == m_vacSeen || now == "|") return;
+    m_vacSeen = now;
+    const QJsonObject e{{"kind", "vacuum_state"}, {"sample", st["vacuum_sample"]}, {"bench", st["vacuum_bench"]}};
+    QMetaObject::invokeMethod(this, [this, e] { emit event(e); });
 }
 
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
@@ -310,6 +378,9 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         m_statusTime = nowEpoch();
         m_host = sim ? QStringLiteral("sim") : host;
         m_connected = true;
+        m_vacSeen.clear();
+        l.unlock();
+        noteVacuum();
         return true;
     });
     QMetaObject::invokeMethod(this, [this] { if (m_pollMs > 0) m_pollTimer->start(m_pollMs); }, Qt::QueuedConnection);
@@ -402,6 +473,7 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& o
 }
 
 QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     if (!isBackground) {
@@ -472,6 +544,10 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             QJsonObject row;
             if (!save(isBackground ? "background" : "sample", runName, file, sc, result, &row, e)) return false;
+            const QJsonObject ev{{"kind", "measurement"}, {"type", isBackground ? "background" : "sample"}, {"name", runName},
+                                 {"file", folder() + "/" + runName + ".opus"}, {"scans", sc.meta["scans"]},
+                                 {"settings", s.toJson()}};
+            QMetaObject::invokeMethod(this, [this, ev] { emit event(ev); });
             {
                 QMutexLocker l(&m_mutex);
                 if (isBackground) {
@@ -492,9 +568,11 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
 }
 
 QJsonObject Session::cmdVacuum(const QJsonObject& r) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     const QString part = r["part"].toString(), action = r["action"].toString();
+    if (part == "bench" && !m_admin) return err("venting or evacuating the bench needs the administrator");
     int code = 0;
     if (part == "bench" && action == "evacuate") code = 1;
     if (part == "bench" && action == "vent") code = 2;
@@ -506,6 +584,7 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
         pollStatus();
         return true;
     });
+    emit event({{"kind", "vacuum"}, {"part", part}, {"action", action}});
     return ok({{"job", "vacuum"}, {"started", true}, {"code", code}});
 }
 
@@ -519,6 +598,7 @@ QJsonObject Session::cmdAbort(const QJsonObject& r) {
 }
 
 QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     const int count = r["count"].toInt(0);
@@ -681,6 +761,89 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
     emit stateChanged();
     emit spectrumChanged();
     return ok({{"compare", state()["compare"]}});
+}
+
+QJsonObject Session::cmdAdmin(const QJsonObject& r) {
+    if (r["off"].toBool()) {
+        m_admin = false;
+        emit stateChanged();
+        return ok({{"admin", false}});
+    }
+    if (!admin::hasPassword(m_root)) return err("no administrator password is set; set one in the program (Admin…)");
+    if (!admin::checkPassword(m_root, r["password"].toString())) return err("wrong password");
+    m_admin = true;
+    emit stateChanged();
+    return ok({{"admin", true}});
+}
+
+QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
+    auto toJson = [](const Method& m) {
+        return QJsonObject{{"name", m.name}, {"note", m.note}, {"path", m.path}, {"lab", m.lab}, {"settings", m.settings}};
+    };
+    if (cmd == "methods") {
+        QJsonArray a;
+        for (const Method& m : listMethods(methodsDir(), false)) a.append(toJson(m));
+        for (const Method& m : listMethods(labMethodsDir(), true)) a.append(toJson(m));
+        return ok({{"methods", a}, {"folder", methodsDir()}, {"lab_folder", labMethodsDir()}});
+    }
+    const QString labDir = QFileInfo(labMethodsDir()).absoluteFilePath();
+    auto inLab = [&](const QString& path) {
+        return QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath() == QFileInfo(labDir).canonicalFilePath() ||
+               QFileInfo(path).absolutePath() == labDir;
+    };
+    if (cmd == "method_save") {
+        Method m;
+        m.name = r["name"].toString().trimmed();
+        m.note = r["note"].toString();
+        m.savedBy = m_operator;
+        {
+            QMutexLocker l(&m_mutex);
+            m.settings = m_settings.toJson();
+        }
+        if (m.name.isEmpty()) return err("method_save needs name=");
+        QString path = r["path"].toString();
+        if (path.isEmpty()) path = (r["lab"].toBool() ? labMethodsDir() : methodsDir()) + "/" + methodFileName(m.name);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        if (inLab(path) && !m_admin) return err("lab methods are saved by the administrator");
+        if (QFile::exists(path) && !r["replace"].toBool()) return err(QFileInfo(path).fileName() + " exists (replace=true to overwrite)");
+        QString e;
+        if (!saveMethod(path, m, &e)) return err(e);
+        m.path = QFileInfo(path).absoluteFilePath();
+        m.lab = inLab(path);
+        {
+            QMutexLocker l(&m_mutex);
+            m_method = toJson(m);
+        }
+        emit event({{"kind", "method"}, {"action", "saved"}, {"name", m.name}, {"path", m.path}});
+        emit stateChanged();
+        return ok({{"method", toJson(m)}});
+    }
+    // method_load
+    QString path = r["path"].toString();
+    if (path.isEmpty()) {
+        const QString name = r["name"].toString();
+        for (const QString& dir : {methodsDir(), labMethodsDir()})
+            for (const Method& m : listMethods(dir, false))
+                if (path.isEmpty() && (m.name.compare(name, Qt::CaseInsensitive) == 0 || QFileInfo(m.path).completeBaseName() == name))
+                    path = m.path;
+        if (path.isEmpty()) return err("no method " + name);
+    }
+    Method m;
+    QString e;
+    if (!readMethod(path, &m, &e)) return err(e);
+    m.lab = inLab(path);
+    QJsonObject set = m.settings;
+    set["cmd"] = "set";
+    const QJsonObject res = cmdSet(set);
+    if (!res["ok"].toBool()) return err(m.name + ": " + res["error"].toString());
+    {
+        QMutexLocker l(&m_mutex);
+        m_method = toJson(m);
+        m_method["settings"] = m_settings.toJson();   // as applied (anything missing from the file: as before)
+    }
+    emit event({{"kind", "method"}, {"action", "loaded"}, {"name", m.name}, {"path", m.path}});
+    emit stateChanged();
+    return ok({{"method", toJson(m)}, {"settings", res["settings"]}});
 }
 
 }  // namespace ir
