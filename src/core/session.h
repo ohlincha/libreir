@@ -10,6 +10,7 @@
 #include "core/vertex.h"
 
 #include <QJsonObject>
+#include <QStringList>
 #include <QMutex>
 #include <QObject>
 #include <atomic>
@@ -59,6 +60,9 @@ public:
     void clearUser();
     void setRequireUser(bool on) { m_requireUser = on; }   // measuring and vacuum need a signed-in user
     bool isAdmin() const { return m_admin; }
+    // Settings only the administrator changes while a user is signed in (refused by set; a lab method applies them).
+    static const QStringList& adminSettings();
+    bool restricted() const { return (m_requireUser || !m_userSlug.isEmpty()) && !m_admin; }
     QString userSlug() const;
     QString userFolder() const { return m_root + "/" + userSlug(); }
     QString methodsDir() const { return userFolder() + "/methods"; }
@@ -81,7 +85,7 @@ private:
     QJsonObject cmdVacuum(const QJsonObject& r);
     QJsonObject cmdAbort(const QJsonObject& r);
     QJsonObject cmdCheckSignal(const QJsonObject& r);
-    QJsonObject cmdSet(const QJsonObject& r);
+    QJsonObject cmdSet(const QJsonObject& r, bool adminValues = false);   // adminValues: a lab method's
     QJsonObject cmdOpen(const QJsonObject& r);
     QJsonObject cmdSave(const QJsonObject& r);
     QJsonObject cmdBaseline(const QJsonObject& r);

@@ -6,6 +6,7 @@
 #include "core/users.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -61,7 +62,7 @@ private slots:
         Session s(dir.path());
         s.setUser("Anna Berg", "anna-berg", false);
         QJsonObject r = s.handle({{"cmd", "set"}, {"resolution", 2}, {"scans", 32}, {"aperture_mm", 4}, {"low", 600},
-                                  {"high", 3800}, {"velocity", 20}, {"gain_background", -1}, {"repeat", 3}});
+                                  {"high", 3800}, {"repeat", 3}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         const QJsonObject want = s.state()["settings"].toObject();
         r = s.handle({{"cmd", "method_save"}, {"name", "Polymer film"}, {"note", "thin films, 4 mm"}});
@@ -74,10 +75,12 @@ private slots:
         QVERIFY(readMethod(path, &m, &e));
         QCOMPARE(m.name, QString("Polymer film"));
         QCOMPARE(m.note, QString("thin films, 4 mm"));
-        QCOMPARE(m.settings, want);
+        QJsonObject userWant = want;   // a user's method: the user's settings only
+        for (const QString& k : Session::adminSettings()) userWant.remove(k);
+        QCOMPARE(m.settings, userWant);
         // back to the defaults, then load it
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 10}, {"aperture_mm", 8}, {"low", 400}, {"high", 4000},
-                  {"velocity", 10}, {"gain_background", 1}, {"repeat", 1}});
+                  {"repeat", 1}});
         QVERIFY(s.state()["settings"].toObject() != want);
         QVERIFY(!s.state()["method"].toObject()["matches_settings"].toBool());
         r = s.handle({{"cmd", "method_load"}, {"name", "polymer film"}});
@@ -106,6 +109,97 @@ private slots:
         QVERIFY(list[1].toObject()["lab"].toBool());
         QVERIFY(s.handle({{"cmd", "method_load"}, {"name", "KBr pellet"}})["ok"].toBool());
         QVERIFY(s.state()["method"].toObject()["lab"].toBool());
+    }
+
+    void adminSettings() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setRequireUser(true);
+        s.setUser("Anna Berg", "anna-berg", false);
+        // a user: the user's settings yes, the administrator's no (the same value is fine)
+        QVERIFY(s.handle({{"cmd", "set"}, {"resolution", 2}, {"repeat", 2}, {"delay_measure", 5}})["ok"].toBool());
+        const QString vel = s.state()["settings"].toObject()["velocity"].toString();
+        QJsonObject r = s.handle({{"cmd", "set"}, {"velocity", 20}});
+        QVERIFY(!r["ok"].toBool());
+        QVERIFY2(r["error"].toString().contains("administrator"), qPrintable(r["error"].toString()));
+        QVERIFY(!s.handle({{"cmd", "set"}, {"gain_sample", 4}, {"resolution", 4}})["ok"].toBool());
+        QCOMPARE(s.state()["settings"].toObject()["resolution"].toDouble(), 2.0);   // nothing applied
+        QVERIFY(s.handle({{"cmd", "set"}, {"velocity", vel}})["ok"].toBool());
+        // the administrator can, and saves a lab method with them
+        s.setUser("Admin", "admin", true);
+        QVERIFY(s.handle({{"cmd", "set"}, {"velocity", 20}, {"gain_sample", 4}, {"preamp_sample", 2}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "method_save"}, {"name", "ATR"}, {"lab", true}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "set"}, {"velocity", 10}, {"gain_sample", 1}, {"preamp_sample", 0}})["ok"].toBool());
+        // a user loading the lab method gets its values, and cannot change them
+        s.setUser("Anna Berg", "anna-berg", false);
+        QVERIFY(s.handle({{"cmd", "method_load"}, {"name", "ATR"}})["ok"].toBool());
+        QJsonObject st = s.state()["settings"].toObject();
+        QCOMPARE(st["velocity"].toString(), QString("20.0"));
+        QCOMPARE(st["gain_sample"].toInt(), 4);
+        QCOMPARE(st["preamp_sample"].toInt(), 2);
+        QVERIFY(!s.handle({{"cmd", "set"}, {"gain_sample", 1}})["ok"].toBool());
+        // a user's own method keeps the user's settings only; admin values in one are ignored with a note
+        QVERIFY(s.handle({{"cmd", "method_save"}, {"name", "Mine"}})["ok"].toBool());
+        Method m;
+        QString e;
+        QVERIFY(readMethod(dir.path() + "/anna-berg/methods/mine.json", &m, &e));
+        QVERIFY(m.settings.contains("resolution"));
+        QVERIFY(!m.settings.contains("velocity"));
+        m.settings["velocity"] = 40;
+        QVERIFY(saveMethod(dir.path() + "/anna-berg/methods/mine.json", m, &e));
+        r = s.handle({{"cmd", "method_load"}, {"name", "Mine"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QCOMPARE(r["ignored"].toArray(), QJsonArray{"velocity"});
+        QCOMPARE(s.state()["settings"].toObject()["velocity"].toString(), QString("20.0"));
+    }
+
+    void sessionLogLevels() {
+        QTemporaryDir dir;
+        QDir().mkpath(usage::sessionsDir(dir.path()));
+        const QString log = "2026-12-03T10-00-00-anna-berg.jsonl";
+        QFile ev(usage::sessionsDir(dir.path()) + "/" + log);
+        QVERIFY(ev.open(QIODevice::WriteOnly));
+        ev.write(R"({"t":100,"kind":"sign_in","user":"Anna Berg"})" "\n");
+        ev.write(R"({"t":105,"kind":"measurement","type":"sample","name":"a","background_age_min":90})" "\n");
+        ev.close();
+        QFile tr(usage::sessionsDir(dir.path()) + "/2026-12-03T10-00-00-anna-berg.traffic.jsonl");
+        QVERIFY(tr.open(QIODevice::WriteOnly));
+        auto data = [&](double t, const char* dir, const QByteArray& b) {
+            tr.write(QJsonDocument(QJsonObject{{"t", t}, {"kind", "data"}, {"dir", dir}, {"hex", QString::fromLatin1(b.toHex())}})
+                         .toJson(QJsonDocument::Compact) + "\n");
+        };
+        data(101, "out", "GET /msg.htm HTTP/1.1\r\n\r\n");
+        data(102, "in", "HTTP/1.1 200 OK\r\n\r\n<HTML>No error</HTML>");
+        data(103, "out", "GET /cmd.htm?CMD=X HTTP/1.1\r\n\r\n");
+        data(104, "in", "HTTP/1.1 200 OK\r\n\r\n<HTML>Error 12: command not accepted</HTML>");
+        tr.close();
+        const QVector<QJsonObject> v = usage::readSession(dir.path(), log);
+        QCOMPARE(usage::worstLevel(v), 2);
+        int errors = 0, warnings = 0;
+        for (const QJsonObject& e : v) {
+            const int l = usage::level(e);
+            if (l == 2) {
+                ++errors;
+                QVERIFY2(e["text"].toString().contains("Error 12"), qPrintable(e["text"].toString()));   // the reply is marked
+            }
+            if (l == 1) ++warnings;
+        }
+        QCOMPARE(errors, 1);     // "No error" is normal
+        QCOMPARE(warnings, 1);   // the old background
+        QCOMPARE(usage::level(QJsonObject{{"kind", "error"}, {"job", "measure"}, {"error", "timeout"}}), 2);
+        QCOMPARE(usage::level(QJsonObject{{"kind", "problem"}, {"note", "x"}}), 1);
+        // the usage row keeps the worst level and the duration
+        UsageRow r;
+        r.start = QDateTime(QDate(2026, 12, 3), QTime(10, 0));
+        r.end = QDateTime(QDate(2026, 12, 3), QTime(11, 25));
+        r.user = "Anna Berg";
+        r.log = log;
+        r.worst = usage::worstLevel(v);
+        QVERIFY(usage::upsert(dir.path(), r));
+        const UsageRow back = usage::read(dir.path()).first();
+        QCOMPARE(back.level(), 2);
+        QCOMPARE(back.minutes(), 85);
+        QVERIFY(usage::toCsv({back}).contains(",85,"));
     }
 
     void usageLog() {

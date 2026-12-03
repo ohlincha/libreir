@@ -26,6 +26,7 @@ Theme Theme::dark() {
     t.onAccent = QColor("#1A1206");
     t.green = QColor("#4CC38A");
     t.blue = QColor("#6FA8FF");
+    t.adminAccent = QColor("#5B9BFF");
     return t;
 }
 
@@ -45,6 +46,7 @@ Theme Theme::light() {
     t.onAccent = QColor("#1A1206");
     t.green = QColor("#2E9E6A");
     t.blue = QColor("#2F6FD6");
+    t.adminAccent = QColor("#2563D0");
     return t;
 }
 
@@ -69,6 +71,7 @@ QString Theme::qss() const {
         {"accent", accent.name()}, {"accentHover", accentHover.name()}, {"onAccent", onAccent.name()},
         {"green", green.name()}, {"blue", blue.name()}, {"accentSoft", rgba(accent, 0.13)},
         {"accentFaint", rgba(accent, 0.07)}, {"segText", name == "dark" ? QStringLiteral("#FFFFFF") : text.name()}, {"greenSoft", rgba(green, 0.13)},
+        {"adminAccent", adminAccent.name()}, {"adminSoft", rgba(adminAccent, 0.14)},
         {"ui", g_uiFamily.isEmpty() ? QStringLiteral("sans-serif") : g_uiFamily},
         {"mono", g_monoFamily.isEmpty() ? QStringLiteral("monospace") : g_monoFamily}};
     for (const auto& t : tokens) s.replace("{{" + t.first + "}}", t.second);

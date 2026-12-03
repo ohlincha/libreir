@@ -67,5 +67,7 @@ private:
     QCheckBox* m_showRetired = nullptr;
     QPushButton* m_retire = nullptr;
     TrendPlot* m_trend = nullptr;
-    QLabel *m_trendNote = nullptr, *m_dataDir = nullptr;
+    QLabel *m_trendNote = nullptr, *m_dataDir = nullptr, *m_usageTotal = nullptr;
+    QLineEdit* m_usageFilter = nullptr;
+    void filterUsage();
 };

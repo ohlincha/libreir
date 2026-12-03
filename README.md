@@ -6,9 +6,23 @@ absorbance or %T, controls the vacuum, and saves every measurement. It also open
 
 **First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
-layout and rules of 0.4.1 (tested on the simulator only). The driver follows a recording of OPUS talking to the
+layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of OPUS talking to the
 bench and what OPUS 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches OPUS's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.4.3
+
+- Settings are split between users and the administrator. Users set resolution, scans, range, aperture, the sample
+  compartment's vacuum, the detector, the delay before measuring and repeats; source, beamsplitter, optical filter,
+  scanner velocity, data limits, gains, preamps, signal filters, wait for, external trigger, acquisition mode,
+  correlation, phase resolution, the delay after a device change, the bench vacuum and lab methods are the
+  administrator's. Users don't see them; the program (and the API) refuses them unless in admin mode. A lab method
+  applies its administrator settings for a user; users' own methods keep only the user settings.
+- In admin mode, admin-only controls have a blue left border and an "Admin" tag; an Admin section in the side panel
+  (bench vacuum, Usage log…, Admin settings…) and an Admin menu open the admin window's tabs.
+- Usage log: a green/orange/red marker per session (normal, warnings, errors), a Duration column, sorting, a filter by
+  user or group with the total time under the table, and the duration (minutes) in the CSV export. The session log
+  marks every entry the same way, shows errors in red, filters to warnings or errors, and opens at the first error.
 
 ## New in 0.4.1
 

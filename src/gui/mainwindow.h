@@ -99,6 +99,8 @@ private:
     ir::User m_user;
     QList<QAction*> m_userOnly;   // menu entries hidden on the sign-in page
     QList<QMenu*> m_userMenus;
+    QMenu* m_adminMenu = nullptr;
+    QWidget* m_adminIcon = nullptr;
     // auto sign-out
     QDateTime m_lastInput;
     QTimer* m_idleTimer = nullptr;

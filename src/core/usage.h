@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QVector>
+#include <algorithm>
 
 namespace ir {
 
@@ -22,10 +23,15 @@ struct UsageRow {
     double signal = -1;       // the last Check signal peak amplitude; -1: none
     QStringList problems;     // notes from Report a problem
     int errors = 0;
+    int warnings = 0;         // entries marked as warnings (see usage::level)
+    int worst = 0;            // the worst entry in the whole session log (with traffic), set at sign-out
     QStringList notes;        // bench vacuum actions and the like
     QString ended;            // "signed out", "auto sign-out", "program closed", "" (still on, or the program stopped)
     QString log;              // the session log's file name (in logs/sessions)
     bool flagged() const { return !problems.isEmpty() || vacuum.contains("vent"); }
+    // 0 normal, 1 warnings, 2 errors (the traffic light in the usage log)
+    int level() const { return std::max(worst, errors ? 2 : (warnings || flagged()) ? 1 : 0); }
+    int minutes() const { return start.isValid() && end.isValid() ? int(start.secsTo(end) / 60) : 0; }
 };
 
 namespace usage {
@@ -38,6 +44,10 @@ QByteArray toCsv(const QVector<UsageRow>& rows);
 // one session's log, events and traffic merged by time: {"t", "kind", "text", ...}; status polling left out
 QVector<QJsonObject> readSession(const QString& dataRoot, const QString& logName, bool withTraffic = true);
 QString describe(const QJsonObject& event);      // one readable line
+// 0 normal, 1 warning (an old background, vented at sign-out, a slow reply or timeout, a retry, a problem note, an
+// abort), 2 error (failed commands, error replies from the instrument, refused requests)
+int level(const QJsonObject& event);
+int worstLevel(const QVector<QJsonObject>& events);
 }  // namespace usage
 
 // Follows a Session while a user is signed in and writes the usage row and the session log.

@@ -58,6 +58,22 @@ static QLabel* label(const QString& text, const char* role = nullptr) {
     return l;
 }
 static QLabel* section(const QString& text) { return label(text.toUpper(), "section"); }
+// An administrator-only group (shown in admin mode only): a blue left border, headed by its title and an "Admin" tag.
+static QFrame* adminFrame(const QString& title, QVBoxLayout** inner) {
+    auto* f = new QFrame;
+    f->setProperty("admin", true);
+    auto* v = new QVBoxLayout(f);
+    v->setContentsMargins(10, 2, 0, 2);
+    v->setSpacing(6);
+    auto* head = new QHBoxLayout;
+    head->setSpacing(6);
+    if (!title.isEmpty()) head->addWidget(section(title));
+    head->addWidget(label("Admin", "adminTag"));
+    head->addStretch(1);
+    v->addLayout(head);
+    *inner = v;
+    return f;
+}
 static QPushButton* chip(const QString& text) {
     auto* b = new QPushButton(text);
     b->setProperty("chip", true);
@@ -437,7 +453,8 @@ QWidget* MainWindow::buildCentre() {
 }
 
 namespace {
-// A symbol in the collapsed left panel (the theme's text colour): 0 a list (methods), 1 sliders (advanced settings).
+// A symbol in the collapsed left panel (the theme's text colour): 0 a list (methods), 1 sliders (advanced settings),
+// 2 a shield (the administrator's section).
 class PanelIcon : public QPushButton {
 public:
     explicit PanelIcon(int kind) : m_kind(kind) {}
@@ -449,6 +466,17 @@ protected:
         const QColor c = palette().color(QPalette::WindowText);
         p.setPen(QPen(c, 1.6, Qt::SolidLine, Qt::RoundCap));
         const QPointF o(width() / 2.0, height() / 2.0);
+        if (m_kind == 2) {   // the administrator: a shield
+            p.setPen(QPen(Theme::current().adminAccent, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            QPainterPath sh;
+            sh.moveTo(o.x(), o.y() - 8);
+            sh.lineTo(o.x() + 7, o.y() - 5);
+            sh.quadTo(o.x() + 7, o.y() + 5, o.x(), o.y() + 9);
+            sh.quadTo(o.x() - 7, o.y() + 5, o.x() - 7, o.y() - 5);
+            sh.closeSubpath();
+            p.drawPath(sh);
+            return;
+        }
         const double r = 8;
         for (int i = -1; i <= 1; ++i) {
             const double y = o.y() + i * 5;
@@ -718,11 +746,9 @@ QWidget* MainWindow::buildLeftPanel() {
     connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
     v->addWidget(m_live);
 
-    m_benchBox = new QWidget;   // the administrator only (hidden for users)
-    auto* bv = new QVBoxLayout(m_benchBox);
-    bv->setContentsMargins(0, 4, 0, 0);
-    bv->setSpacing(8);
-    bv->addWidget(section("Bench"));
+    v->addSpacing(4);
+    QVBoxLayout* bv = nullptr;
+    m_benchBox = adminFrame("Bench", &bv);   // the administrator only (hidden for users)
     m_vacBench = new QLabel;
     m_vacBench->setTextFormat(Qt::RichText);
     bv->addWidget(m_vacBench);
@@ -733,6 +759,14 @@ QWidget* MainWindow::buildLeftPanel() {
     brow->addWidget(m_ventB, 1);
     brow->addWidget(m_evacB, 1);
     bv->addLayout(brow);
+    auto* usageB = ghost("Usage log…");
+    usageB->setToolTip("Who used the instrument, when, and each session's log");
+    connect(usageB, &QPushButton::clicked, this, [this] { openAdmin(0); });
+    auto* adminB = ghost("Admin settings…");
+    adminB->setToolTip("Users, problems, signal trend, lab methods and settings");
+    connect(adminB, &QPushButton::clicked, this, [this] { openAdmin(1); });
+    bv->addWidget(usageB);
+    bv->addWidget(adminB);
     v->addWidget(m_benchBox);
 
     m_simBox = new QWidget;
@@ -769,7 +803,12 @@ QWidget* MainWindow::buildLeftPanel() {
     auto* advIcon = new PanelIcon(1);
     advIcon->setToolTip("Advanced settings…");
     connect(advIcon, &QPushButton::clicked, this, &MainWindow::advancedDialog);
-    for (QPushButton* b : {static_cast<QPushButton*>(methodIcon), static_cast<QPushButton*>(advIcon)}) {
+    auto* adminIcon = new PanelIcon(2);
+    adminIcon->setToolTip("Admin");
+    connect(adminIcon, &QPushButton::clicked, this, [this] { setLeftPanelHidden(false); });
+    m_adminIcon = adminIcon;
+    for (QPushButton* b : {static_cast<QPushButton*>(methodIcon), static_cast<QPushButton*>(advIcon),
+                           static_cast<QPushButton*>(adminIcon)}) {
         b->setProperty("modeIcon", true);
         b->setFixedSize(30, 32);
         b->setCursor(Qt::PointingHandCursor);
@@ -858,6 +897,13 @@ void MainWindow::buildMenus() {
     m_hideLeft->setCheckable(true);
     m_hideLeft->setShortcut(Qt::Key_F9);
     connect(m_hideLeft, &QAction::toggled, this, [this](bool on) { setLeftPanelHidden(on); });
+
+    m_adminMenu = menuBar()->addMenu("&Admin");   // the administrator only (hidden for users)
+    {
+        const QStringList tabs = {"&Usage log…", "U&sers…", "&Problems…", "Signal &trend…", "&Lab methods…", "S&ettings…"};
+        for (int i = 0; i < tabs.size(); ++i) m_adminMenu->addAction(tabs[i], this, [this, i] { openAdmin(i); });
+    }
+    m_adminMenu->menuAction()->setVisible(false);
 
     auto* settings = menuBar()->addMenu("&Settings");
     auto* look = settings->addMenu("&Appearance");
@@ -1024,50 +1070,63 @@ void MainWindow::advancedDialog() {
         f->setVerticalSpacing(6);
         return f;
     };
+    const bool admin = m_session.isAdmin();   // the administrator's groups are hidden for users
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(22);
     grid->setVerticalSpacing(8);
-    auto* optics = form();
-    optics->addRow(section("Optics"));
-    optics->addRow("Source", combo("source", "SRC", "The IR source"));
-    optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
-    optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
-    optics->addRow("Detector", combo("detector", "DTC", "The detector; MCT detectors need liquid nitrogen"));
-    optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
-    optics->addRow(section("Acquired range"));
-    optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
-    optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
-    auto* signal = form();
-    signal->addRow(section("Signal"));
-    signal->addRow("Gain, sample", combo("gain_sample", "GNS", "Signal gain for sample measurements"));
-    signal->addRow("Gain, background", combo("gain_background", "GNS", "Signal gain for background measurements"));
-    signal->addRow("Preamp, sample", combo("preamp_sample", "PGN", "Preamplifier gain for sample measurements"));
-    signal->addRow("Preamp, background", combo("preamp_background", "PGN", "Preamplifier gain for background measurements and Check signal"));
-    signal->addRow("High-pass filter", combo("high_pass", "HPF", "High-pass filter on the detector signal"));
-    signal->addRow("Low-pass filter", combo("low_pass", "LPF", "Low-pass filter on the detector signal"));
-    signal->addRow(section("Bench"));
-    signal->addRow("Wait for", combo("wait_ready", "RDX", "Wait until the spectrometer reports this as ready"));
-    signal->addRow("External trigger", combo("trigger", "SON", "Start on an external trigger signal"));
-    auto* acq = form();
-    acq->addRow(section("Acquisition"));
-    acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode"));
-    acq->addRow("Correlation", combo("correlation", "CMA", "Correlation mode (checks on each scan)"));
-    auto* phr = new QComboBox;
-    phr->addItem("32 cm⁻¹", "32");
-    phr->addItem("16 cm⁻¹", "16");
-    phr->setCurrentIndex(std::max(0, phr->findData(QString::number(s["phase_resolution"].toDouble()))));
-    phr->setToolTip("Phase resolution");
-    w["phase_resolution"] = phr;
-    acq->addRow("Phase resolution", phr);
-    acq->addRow(section("Timing and repeats"));
-    auto* timing = acq;
-    timing->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "Wait after a source, detector or other device change"));
-    timing->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
-    timing->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
-    timing->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
-    grid->addLayout(optics, 0, 0, Qt::AlignTop);
-    grid->addLayout(signal, 0, 1, Qt::AlignTop);
-    grid->addLayout(acq, 0, 2, Qt::AlignTop);
+    auto adminGroup = [&](const QString& title, QFormLayout* f) {
+        QVBoxLayout* in = nullptr;
+        QFrame* fr = adminFrame(title, &in);
+        in->addLayout(f);
+        return fr;
+    };
+    auto* mine = form();
+    mine->addRow(section("Measurement"));
+    mine->addRow("Detector", combo("detector", "DTC", "The detector; MCT detectors need liquid nitrogen"));
+    mine->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
+    mine->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
+    mine->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
+    if (admin) {
+        auto* optics = form();
+        optics->addRow("Source", combo("source", "SRC", "The IR source"));
+        optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
+        optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
+        optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
+        optics->addRow(section("Acquired range"));
+        optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
+        optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
+        auto* signal = form();
+        signal->addRow("Gain, sample", combo("gain_sample", "GNS", "Signal gain for sample measurements"));
+        signal->addRow("Gain, background", combo("gain_background", "GNS", "Signal gain for background measurements"));
+        signal->addRow("Preamp, sample", combo("preamp_sample", "PGN", "Preamplifier gain for sample measurements"));
+        signal->addRow("Preamp, background", combo("preamp_background", "PGN", "Preamplifier gain for background measurements and Check signal"));
+        signal->addRow("High-pass filter", combo("high_pass", "HPF", "High-pass filter on the detector signal"));
+        signal->addRow("Low-pass filter", combo("low_pass", "LPF", "Low-pass filter on the detector signal"));
+        signal->addRow(section("Bench"));
+        signal->addRow("Wait for", combo("wait_ready", "RDX", "Wait until the spectrometer reports this as ready"));
+        signal->addRow("External trigger", combo("trigger", "SON", "Start on an external trigger signal"));
+        auto* acq = form();
+        acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode"));
+        acq->addRow("Correlation", combo("correlation", "CMA", "Correlation mode (checks on each scan)"));
+        auto* phr = new QComboBox;
+        phr->addItem("32 cm⁻¹", "32");
+        phr->addItem("16 cm⁻¹", "16");
+        phr->setCurrentIndex(std::max(0, phr->findData(QString::number(s["phase_resolution"].toDouble()))));
+        phr->setToolTip("Phase resolution");
+        w["phase_resolution"] = phr;
+        acq->addRow("Phase resolution", phr);
+        acq->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "Wait after a source, detector or other device change"));
+        grid->addWidget(adminGroup("Optics", optics), 0, 0, Qt::AlignTop);
+        grid->addWidget(adminGroup("Signal", signal), 0, 1, Qt::AlignTop);
+        auto* col = new QVBoxLayout;
+        col->setSpacing(14);
+        col->addWidget(adminGroup("Acquisition", acq));
+        col->addLayout(mine);
+        col->addStretch(1);
+        grid->addLayout(col, 0, 2);
+    } else {
+        grid->addLayout(mine, 0, 0, Qt::AlignTop);
+    }
     v->addLayout(grid);
     // fits 1536x864 at 125 %: wide fields where the names are long (detector, acquisition mode), the lists show them whole
     static const QSet<QString> optic = {"source", "beamsplitter", "filter", "detector", "velocity", "wanted_high", "wanted_low"},
@@ -1503,7 +1562,16 @@ void MainWindow::updateForUser() {
     m_userChip->setText("  " + (m_signedIn ? m_user.name : QStringLiteral("—")) + "  ▾");
     m_userChip->setIcon(personIcon(Theme::current().text));
     m_userMenu->clear();
-    if (admin) m_userMenu->addAction("Admin window…", this, [this] { openAdmin(0); });
+    m_adminMenu->menuAction()->setVisible(m_signedIn && admin);
+    m_adminIcon->setVisible(admin);
+    m_advBtn->setToolTip(admin ? QStringLiteral("Source, detector, filters, scanner velocity, gains, acquisition mode, "
+                                                "delays, trigger and repeated measurements.")
+                               : QStringLiteral("Detector, delay before measuring and repeated measurements."));
+    if (admin) {
+        m_userMenu->addAction("Usage log…", this, [this] { openAdmin(0); });
+        m_userMenu->addAction("Admin window…", this, [this] { openAdmin(1); });
+        m_userMenu->addSeparator();
+    }
     m_userMenu->addAction("My folder", this, [this] {
         QDir().mkpath(m_session.userFolder());
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_session.userFolder()));
