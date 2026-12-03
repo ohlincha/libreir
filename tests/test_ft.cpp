@@ -1,6 +1,6 @@
-// The FT against synthetic data, and (when the private files are on this machine) against OPUS's own results.
+// The FT against synthetic data, and (when the private files are on this machine) against the vendor software's own results.
 #include "core/ft.h"
-#include "core/opus.h"
+#include "core/specfile.h"
 
 #include <QDir>
 #include <QtTest>
@@ -23,48 +23,48 @@ private slots:
         }
     }
 
-    void opusWriteRead() {
-        OpusFile f;
-        OpusBlock p;
-        p.type = opus::kAcquisition;
+    void specFileWriteRead() {
+        SpecFile f;
+        SpecBlock p;
+        p.type = specfile::kAcquisition;
         p.isParams = true;
         p.params["NSS"] = 10;
         p.params["RES"] = 4.0;
         p.params["AQM"] = QString("DD");
-        OpusBlock d;
-        d.type = opus::kSampleIfg;
+        SpecBlock d;
+        d.type = specfile::kSampleIfg;
         d.data = {1.5f, -2.0f, 3.25f};
         f.blocks = {p, d};
-        OpusFile g;
+        SpecFile g;
         QString e;
-        QVERIFY2(parseOpus(writeOpus(f), &g, &e), qPrintable(e));
+        QVERIFY2(parseSpecFile(writeSpecFile(f), &g, &e), qPrintable(e));
         QCOMPARE(g.param("NSS").toInt(), 10);
         QCOMPARE(g.param("RES").toDouble(), 4.0);
         QCOMPARE(g.param("AQM").toString(), QString("DD"));
-        QCOMPARE(*g.data(opus::kSampleIfg), d.data);
+        QCOMPARE(*g.data(specfile::kSampleIfg), d.data);
     }
 
-    // Private data (never in the repository): OPUS-saved files from the VERTEX 80v, with OPUS's single channel.
-    void matchesOpus() {
-        const QString dir = qEnvironmentVariable("LIBREIR_OPUS_FILES",
+    // Private data (never in the repository): files saved by the vendor software from Harry, with the vendor software's single channel.
+    void matchesVendor() {
+        const QString dir = qEnvironmentVariable("LIBREIR_SPEC_FILES",
             QDir::homePath() + "/LibreTap-from-laptop/20261201-laptop-tarballs/x-instruments-laptop-20261201-1159/opus-saved-harry");
         QStringList files;
         for (int i = 1; i <= 7; ++i)
             if (QFile::exists(dir + QStringLiteral("/demo_deleteme.%1").arg(i))) files << dir + QStringLiteral("/demo_deleteme.%1").arg(i);
-        if (files.isEmpty()) QSKIP("the private OPUS files are not on this machine");
+        if (files.isEmpty()) QSKIP("the private spectrometer files are not on this machine");
         for (const QString& path : files) {
-            OpusFile f;
+            SpecFile f;
             QString e;
-            QVERIFY2(readOpus(path, &f, &e), qPrintable(e));
-            for (auto [ifgType, scType] : {std::pair<quint32, quint32>{opus::kSampleIfg, opus::kSampleSc},
-                                           {opus::kBackgroundIfg, opus::kBackgroundSc}}) {
+            QVERIFY2(readSpecFile(path, &f, &e), qPrintable(e));
+            for (auto [ifgType, scType] : {std::pair<quint32, quint32>{specfile::kSampleIfg, specfile::kSampleSc},
+                                           {specfile::kBackgroundIfg, specfile::kBackgroundSc}}) {
                 const QVector<float>* ifg = f.data(ifgType);
                 const QVector<float>* sc = f.data(scType);
                 if (!ifg || !sc) continue;
                 FtParams p;
                 p.laserWavenumber = f.param("LWN").toDouble();
                 p.csf = f.param("CSF", ifgType | 0x10).toDouble();
-                const double a = f.param("LFQ", opus::kFt).toDouble(), b = f.param("HFQ", opus::kFt).toDouble();
+                const double a = f.param("LFQ", specfile::kFt).toDouble(), b = f.param("HFQ", specfile::kFt).toDouble();
                 if (a > 0 && b > 0) { p.low = std::min(a, b); p.high = std::max(a, b); }
                 Spectrum s;
                 QVERIFY2(singleChannel(*ifg, p, &s, &e), qPrintable(e));

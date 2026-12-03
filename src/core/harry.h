@@ -1,20 +1,20 @@
 #pragma once
-// Bruker VERTEX 80v over Ethernet: plain HTTP/1.0 to the bench's own web server ("MicroWeb/1.0", 10.10.0.1:80),
-// as OPUS does it (protocols/bruker-vertex-80v.md; recorded 2026-12-01 with a mirrored switch port).
+// Harry over Ethernet: plain HTTP/1.0 to the bench's own web server ("MicroWeb/1.0", 10.10.0.1:80),
+// as the vendor software does it (protocols/harry.md; recorded 2026-12-01 with a mirrored switch port).
 //
 //   connect:  opuslinks.htm, cfg.htm?UTC=..&TIZ=..&DAL=0&IAM=.., msg.htm, opt_comp.htm, diag.htm,
 //             cmd.htm?WRK=8&UNI=ITC%3d1
 //   status:   stat.htm (an HTML table: MSTCO state SET/SCN/IDL..., SCAN, SRSC rest scans, DAFI result file,
-//             pressures and vacuum states), polled every ~2.3 s by OPUS
+//             pressures and vacuum states), polled every ~2.3 s by the vendor software
 //   measure:  cmd.htm?WRK=1&... (the bench answers "Call stat.htm"), poll stat.htm until idle, then GET the result
-//             file named in DAFI (w<N>.0: an OPUS file with the interferogram); the spectrum is computed on the PC
-//   stop:     cmd.htm?WRK=8&BRK=2 (OPUS's Stop). BRK=1 (OPUS's Abort; the bench's answer crashed OPUS on Harry)
+//             file named in DAFI (w<N>.0: a spectrometer file with the interferogram); the spectrum is computed on the PC
+//   stop:     cmd.htm?WRK=8&BRK=2 (the vendor software's Stop). BRK=1 (the vendor software's Abort; the bench's answer crashed the vendor software on Harry)
 //             only on the operator's explicit Abort.
-//   check signal (OPUS 6.5): cmd.htm?WRK=3&... (one scan, a<N>.0) repeated; leaving it: cmd.htm?WRK=8&ABP=-1
+//   check signal (the vendor software 6.5): cmd.htm?WRK=3&... (one scan, a<N>.0) repeated; leaving it: cmd.htm?WRK=8&ABP=-1
 //   vacuum:   cmd.htm?WRK=8&UNI=VAC%3d<n>: 1 evacuate bench, 2 vent bench, 4 evacuate sample room, 5 vent it
 //
-// Every request goes through vertex::checkRequest (forms OPUS was seen to send) right before it is sent.
-#include "core/opus.h"
+// Every request goes through harry::checkRequest (forms the vendor software was seen to send) right before it is sent.
+#include "core/specfile.h"
 #include "core/spectrum.h"
 
 #include <QElapsedTimer>
@@ -52,15 +52,15 @@ private:
     quint16 m_port;
 };
 
-// ---- the scan settings LibreIR may send: every parameter of OPUS's measure request (WRK=1), in OPUS's order.
-// Defaults: what OPUS sent on Harry (2026-12-01). Codes are the bench's own (cfg.htm lists, read on connect);
-// values are limited to those lists (as OPUS's dropdowns) or to what OPUS was seen to send.
+// ---- the scan settings LibreIR may send: every parameter of the vendor software's measure request (WRK=1), in the vendor software's order.
+// Defaults: what the vendor software sent on Harry (2026-12-01). Codes are the bench's own (cfg.htm lists, read on connect);
+// values are limited to those lists (as the vendor software's dropdowns) or to what the vendor software was seen to send.
 struct ScanSettings {
     double resolution = 4;          // RES, cm-1: 4 and 2 seen
     int scans = 10;                 // NSS (SOT=0)
     double minutes = 0;             // > 0: measure for this many minutes (SOT=1&MIN=..., no NSS)
     int apertureUm = 8000;          // APT, um (sent as hex)
-    double low = 400, high = 4000;  // the range LibreIR computes (cm-1); OPUS's default 400-4000; not sent
+    double low = 400, high = 4000;  // the range LibreIR computes (cm-1); the vendor software's default 400-4000; not sent
     int source = 103;               // SRC: 103 MIR
     QString lowPass = "10.0";       // LPF, kHz (the cfg code)
     int highPass = 1;               // HPF: 1 on, 0 open
@@ -71,7 +71,7 @@ struct ScanSettings {
     double wantedHigh = 8000, wantedLow = 0;   // HFW, LFW, cm-1
     double phaseResolution = 32;    // PHR, cm-1
     int trigger = 0;                // SON: 0 off
-    int preampSample = 3, preampBackground = 3;   // PGN: 3 Ref (each run its own, as OPUS)
+    int preampSample = 3, preampBackground = 3;   // PGN: 3 Ref (each run its own, as the vendor software)
     int filter = 1;                 // OPF: 1 open
     int correlation = 0;            // CMA: 0 off
     int waitReady = 0;              // RDX: 0 (16 vacuum ready, 8 sample temperature, 2 detector cooled)
@@ -94,27 +94,27 @@ struct Choice {
 };
 using Choices = QMap<QString, QVector<Choice>>;
 
-namespace vertex {
+namespace harry {
 bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort = false);
-// The WRK=1 request, parameters in OPUS's order. sample: the sample's gain and preamp, and DDM=1 with the live view;
-// repLeft: REP (OPUS counts down n..1, one request per repeat).
+// The WRK=1 request, parameters in the vendor software's order. sample: the sample's gain and preamp, and DDM=1 with the live view;
+// repLeft: REP (the vendor software counts down n..1, one request per repeat).
 QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1);
-// OPUS 6.5's Check Signal: a WRK=3 loop with its own resolution, mode and range, the experiment's optics
+// The vendor software 6.5's Check Signal: a WRK=3 loop with its own resolution, mode and range, the experiment's optics
 QString checkSignalRequest(const ScanSettings& s);
-// a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of OPUS's forms
+// a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of the vendor software's forms
 bool parseMeasureRequest(const QString& pathAndQuery, ScanSettings* s, bool* sample, int* repLeft, bool* preview);
 bool validate(const ScanSettings& s, QString* why);   // every value within the lists / ranges below
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
-QString instrumentName(const QByteArray& opuslinks);          // "VERTEX 80V SN_356"
+QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
 Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
-Choices allowedChoices();     // the codes LibreIR may send: Harry's cfg lists, AQM and CMA only as OPUS sent them
+Choices allowedChoices();     // the codes LibreIR may send: Harry's cfg lists, AQM and CMA only as the vendor software sent them
 Choices offeredChoices(const Choices& bench);   // what to offer: the bench's lists within the allowed ones
 QJsonObject choicesToJson(const Choices& c);
 QStringList resolutions();                                    // offered: 4, 2 (seen)
 QList<int> apertures();                                       // the allowed aperture codes (um)
 QByteArray simulatedConfigPage();   // the simulator's cfg.htm: the lists only (no owner data)
-}  // namespace vertex
+}  // namespace harry
 
 struct BenchStatus {
     QString state;               // MSTCO: IDL idle, SET setting up, SCN scanning, SFW, BSY ...
@@ -129,9 +129,9 @@ struct BenchStatus {
 };
 QString vacuumText(int code);    // "vented", "evacuated", "venting…", "evacuating…"
 
-class VertexDriver {
+class HarryDriver {
 public:
-    explicit VertexDriver(HttpTransport* io) : m_io(io) {}
+    explicit HarryDriver(HttpTransport* io) : m_io(io) {}
     bool connectBench(QJsonObject* identity, QString* error);
     bool status(BenchStatus* st, QString* error);
     using Progress = std::function<void(int done, int total, const BenchStatus&)>;
@@ -142,17 +142,17 @@ public:
         Live live;             // progress files (DDM=1), as single channels
         const std::atomic_bool* abort = nullptr;   // the operator's Abort: BRK=1, no result
     };
-    // One measurement (background or sample: the bench does the same; OPUS keeps them apart). Returns the result
-    // file's bytes (an OPUS file) and the single channel computed from it. Stop: BRK=2, then the result of the scans
-    // so far if the bench gives one (as OPUS's Stop), else "stopped".
+    // One measurement (background or sample: the bench does the same; the vendor software keeps them apart). Returns the result
+    // file's bytes (a spectrometer file) and the single channel computed from it. Stop: BRK=2, then the result of the scans
+    // so far if the bench gives one (as the vendor software's Stop), else "stopped".
     bool measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
-                 QByteArray* opusFile, Spectrum* singleChannel, QString* error);
-    bool measure(const ScanSettings& s, const Progress& progress, const std::atomic_bool& stop, QByteArray* opusFile,
+                 QByteArray* specFile, Spectrum* singleChannel, QString* error);
+    bool measure(const ScanSettings& s, const Progress& progress, const std::atomic_bool& stop, QByteArray* specFile,
                  Spectrum* singleChannel, QString* error) {
-        return measure(s, Run(), progress, stop, opusFile, singleChannel, error);
+        return measure(s, Run(), progress, stop, specFile, singleChannel, error);
     }
-    // Check Signal (OPUS 6.5): one-scan previews (WRK=3) until stop (or `count` previews), each shown; then
-    // WRK=8&ABP=-1 as OPUS 6.5 sends when leaving it.
+    // Check Signal (the vendor software 6.5): one-scan previews (WRK=3) until stop (or `count` previews), each shown; then
+    // WRK=8&ABP=-1 as the vendor software 6.5 sends when leaving it.
     using Preview = std::function<void(const Spectrum& singleChannel, double peakAmplitude, int peakPoint)>;
     bool checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count, QString* error);
     bool stopScan(QString* error);
@@ -168,14 +168,14 @@ private:
 };
 
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
-class VertexSimulator {
+class HarrySimulator {
 public:
-    VertexSimulator();
+    HarrySimulator();
     QByteArray handle(const QString& pathAndQuery, QString* contentType, int* status);
     void setTimeScale(double s) { m_scale = s > 0 ? s : 1e-6; }
     void setSample(bool in) { m_sample = in; }
     bool sampleIn() const { return m_sample; }
-    // emulating for OPUS: its sample runs ask for progress files (DDM=1), its backgrounds do not; the film follows that
+    // emulating for the vendor software: its sample runs ask for progress files (DDM=1), its backgrounds do not; the film follows that
     void setSampleFollowsDdm(bool on) { m_sampleFollowsDdm = on; }
 
 private:
@@ -190,7 +190,7 @@ private:
     bool m_sampleFollowsDdm = false;
     // measurement
     bool m_measuring = false;
-    bool m_preview = false;    // WRK=3 (OPUS's live preview): the result is a<N>.0
+    bool m_preview = false;    // WRK=3 (the vendor software's live preview): the result is a<N>.0
     bool m_progress = false;   // DDM=1: progress files d<N>.0 about every 2 scans
     double m_measStart = 0, m_measDur = 0, m_setup = 0.5, m_scanTime = 0.841;
     ScanSettings m_meas;
@@ -213,14 +213,14 @@ private:
 
 class SimHttpTransport : public HttpTransport {
 public:
-    explicit SimHttpTransport(std::shared_ptr<VertexSimulator> sim) : m_sim(std::move(sim)) {}
+    explicit SimHttpTransport(std::shared_ptr<HarrySimulator> sim) : m_sim(std::move(sim)) {}
     bool get(const QString& pathAndQuery, QByteArray* body, QString* contentType, int timeoutMs, QString* error) override;
-    QString describe() const override { return QStringLiteral("simulated VERTEX 80V"); }
+    QString describe() const override { return QStringLiteral("simulated Harry"); }
     bool isSimulated() const override { return true; }
-    VertexSimulator* simulator() { return m_sim.get(); }
+    HarrySimulator* simulator() { return m_sim.get(); }
 
 private:
-    std::shared_ptr<VertexSimulator> m_sim;
+    std::shared_ptr<HarrySimulator> m_sim;
 };
 
 }  // namespace ir

@@ -1,4 +1,4 @@
-#include "core/opus.h"
+#include "core/specfile.h"
 
 #include <QFile>
 #include <QtEndian>
@@ -26,17 +26,17 @@ static bool looksLikeParams(const QByteArray& b, qsizetype off, qsizetype len) {
     return b[off + 3] == '\0' && b[off] >= 'A' && b[off] <= 'Z';
 }
 
-bool parseOpus(const QByteArray& b, OpusFile* out, QString* error) {
-    if (b.size() < 24 || rd<quint32>(b, 0) != 0xfefe0a0a) return fail(error, "not an OPUS file (no 0a0afefe header)");
+bool parseSpecFile(const QByteArray& b, SpecFile* out, QString* error) {
+    if (b.size() < 24 || rd<quint32>(b, 0) != 0xfefe0a0a) return fail(error, "not a spectrometer file (no 0a0afefe header)");
     const quint32 dir = rd<quint32>(b, 12), count = rd<quint32>(b, 20);
-    if (dir + qint64(count) * 12 > b.size()) return fail(error, "OPUS file: directory past the end");
+    if (dir + qint64(count) * 12 > b.size()) return fail(error, "spectrometer file: directory past the end");
     out->blocks.clear();
     for (quint32 i = 0; i < count; ++i) {
         const quint32 type = rd<quint32>(b, dir + 12 * i), words = rd<quint32>(b, dir + 12 * i + 4),
                       off = rd<quint32>(b, dir + 12 * i + 8);
         const qint64 len = qint64(words) * 4;
         if (type == 0x3400 || off + len > b.size()) continue;   // the directory itself / truncated
-        OpusBlock blk;
+        SpecBlock blk;
         blk.type = type;
         if (looksLikeParams(b, off, len)) {
             blk.isParams = true;
@@ -64,30 +64,30 @@ bool parseOpus(const QByteArray& b, OpusFile* out, QString* error) {
         }
         out->blocks.append(blk);
     }
-    if (out->blocks.isEmpty()) return fail(error, "OPUS file without blocks");
+    if (out->blocks.isEmpty()) return fail(error, "spectrometer file without blocks");
     return true;
 }
 
-bool readOpus(const QString& path, OpusFile* out, QString* error) {
+bool readSpecFile(const QString& path, SpecFile* out, QString* error) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
-    return parseOpus(f.readAll(), out, error);
+    return parseSpecFile(f.readAll(), out, error);
 }
 
-const OpusBlock* OpusFile::find(quint32 type) const {
-    for (const OpusBlock& b : blocks)
+const SpecBlock* SpecFile::find(quint32 type) const {
+    for (const SpecBlock& b : blocks)
         if (b.type == type) return &b;
     return nullptr;
 }
 
-QVariant OpusFile::param(const QString& name, quint32 type) const {
-    for (const OpusBlock& b : blocks)
+QVariant SpecFile::param(const QString& name, quint32 type) const {
+    for (const SpecBlock& b : blocks)
         if (b.isParams && (type == 0 || b.type == type) && b.params.contains(name)) return b.params[name];
     return {};
 }
 
-const QVector<float>* OpusFile::data(quint32 type) const {
-    const OpusBlock* b = find(type);
+const QVector<float>* SpecFile::data(quint32 type) const {
+    const SpecBlock* b = find(type);
     return b && !b->isParams ? &b->data : nullptr;
 }
 
@@ -96,9 +96,9 @@ template <typename T> static void put(QByteArray* b, T v) {
     b->append(reinterpret_cast<const char*>(&v), sizeof(T));
 }
 
-QByteArray writeOpus(const OpusFile& f) {
+QByteArray writeSpecFile(const SpecFile& f) {
     QList<QByteArray> bodies;
-    for (const OpusBlock& blk : f.blocks) {
+    for (const SpecBlock& blk : f.blocks) {
         QByteArray body;
         if (blk.isParams) {
             for (auto it = blk.params.begin(); it != blk.params.end(); ++it) {

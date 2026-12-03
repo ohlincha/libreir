@@ -1,11 +1,11 @@
 #pragma once
-// An emulated VERTEX 80v on the network: VertexSimulator served over real TCP as plain HTTP/1.0, the way the bench's
-// own server ("MicroWeb/1.0") answers: one request, one answer, then the connection is closed. For running OPUS (or
+// An emulated Harry on the network: HarrySimulator served over real TCP as plain HTTP/1.0, the way the bench's
+// own server ("MicroWeb/1.0") answers: one request, one answer, then the connection is closed. For running the vendor software (or
 // LibreIR) against a bench that is not there, and recording what it asks for. Every exchange is reported.
 //
 // Static pages (cfg.htm, opt_comp.htm, ...) can be served from files in a folder instead of the simulator's own
 // (e.g. pages recorded from a real bench: these stay private and are never part of LibreIR).
-#include "core/vertex.h"
+#include "core/harry.h"
 
 #include <QHostAddress>
 #include <QJsonObject>
@@ -21,7 +21,7 @@ namespace ir {
 class HttpEmulator : public QObject {
     Q_OBJECT
 public:
-    explicit HttpEmulator(std::shared_ptr<VertexSimulator> sim, QObject* parent = nullptr);
+    explicit HttpEmulator(std::shared_ptr<HarrySimulator> sim, QObject* parent = nullptr);
     bool listen(const QHostAddress& address, quint16 port, QString* error);
     quint16 port() const { return m_server.serverPort(); }
     void setPagesDir(const QString& dir) { m_pages = dir; }
@@ -33,7 +33,7 @@ private:
     void readFrom(QTcpSocket* s);
     QByteArray pageFromDir(const QString& path) const;
     QTcpServer m_server;
-    std::shared_ptr<VertexSimulator> m_sim;
+    std::shared_ptr<HarrySimulator> m_sim;
     QString m_pages;
 };
 

@@ -2,12 +2,12 @@
 Type=Application
 Name=LibreIR
 GenericName=FTIR Spectrometer
-Comment=Measure with a Bruker VERTEX 80v; open OPUS files
+Comment=Measure with Harry; open spectrometer files
 Exec=LibreIR %f
 Icon=io.github.ohlincha.libreir
 Terminal=false
 Categories=Science;Chemistry;Physics;
-Keywords=FTIR;infrared;IR;spectrometer;absorbance;OPUS;Bruker;Vertex;
+Keywords=FTIR;infrared;IR;spectrometer;absorbance;
 StartupWMClass=LibreIR
 Actions=simulator;
 

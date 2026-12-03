@@ -3,11 +3,11 @@
 // sample, autosave and the day log. The GUI, the command line and the local API (agents) all drive it through
 // handle() with the same JSON, so an agent sees exactly what the operator sees.
 //
-// Instrument work runs on a worker thread (one job at a time); the status is polled while idle, as OPUS does.
+// Instrument work runs on a worker thread (one job at a time); the status is polled while idle, as the vendor software does.
 #include "core/baseline.h"
 #include "core/spectrum.h"
 #include "core/trafficlog.h"
-#include "core/vertex.h"
+#include "core/harry.h"
 
 #include <QJsonObject>
 #include <QStringList>
@@ -95,7 +95,7 @@ private:
     void noteVacuum();
     void startJob(const QString& job, std::function<bool(QString*)> work);
     void pollStatus();
-    bool save(const QString& kind, const QString& name, const QByteArray& opusFile, const Spectrum& sc,
+    bool save(const QString& kind, const QString& name, const QByteArray& specFile, const Spectrum& sc,
               const Spectrum& result, QJsonObject* row, QString* error);
     QString nextName(const QString& name) const;
 
@@ -105,8 +105,8 @@ private:
     QObject* m_workerObj = nullptr;
     QTimer* m_pollTimer = nullptr;
     std::unique_ptr<HttpTransport> m_io;
-    std::unique_ptr<VertexDriver> m_driver;
-    std::shared_ptr<VertexSimulator> m_sim;
+    std::unique_ptr<HarryDriver> m_driver;
+    std::shared_ptr<HarrySimulator> m_sim;
     std::atomic_bool m_busy{false}, m_stop{false}, m_abort{false};
     bool m_connected = false;
     QString m_host, m_job, m_lastJob, m_lastError;
@@ -118,7 +118,7 @@ private:
     Spectrum m_check;          // the last Check Signal preview (single channel)
     double m_checkPeak = 0;
     int m_checkPoint = 0, m_checkCount = 0;
-    Choices m_choices = vertex::allowedChoices();   // offered: the bench's lists within the allowed ones
+    Choices m_choices = harry::allowedChoices();   // offered: the bench's lists within the allowed ones
     ScanSettings m_settings;
     Spectrum m_background, m_sampleSc, m_result;
     QString m_ordinate = kAbs;   // A or %T for samples

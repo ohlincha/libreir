@@ -3,7 +3,7 @@
 #include <QMap>
 
 #include "core/ft.h"
-#include "core/opus.h"
+#include "core/specfile.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -125,9 +125,9 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
-bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error) {
-    OpusFile f;
-    if (!readOpus(path, &f, error)) return false;
+bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error) {
+    SpecFile f;
+    if (!readSpecFile(path, &f, error)) return false;
     Spectrum s;
     s.title = QFileInfo(path).fileName();
     auto fromBlock = [&](quint32 type, quint32 paramsType, const QString& ord) {
@@ -141,30 +141,30 @@ bool readOpusSpectrum(const QString& path, Spectrum* out, QString* error) {
             s.x << fx + (lx - fx) * i / (n - 1);
             s.y << (*d)[i];
         }
-        s.meta["source"] = "OPUS's own result";
+        s.meta["source"] = "The vendor software's own result";
         return true;
     };
-    if (!fromBlock(opus::kAbsorbance, opus::kAbsorbance | 0x10, kAbs)) {
-        const QVector<float>* ifg = f.data(opus::kSampleIfg);
-        if (!ifg) ifg = f.data(opus::kBackgroundIfg);
-        if (!ifg) {   // OPUS's single channel (sample, else background) as it is
-            if (fromBlock(opus::kSampleSc, opus::kSampleSc | 0x10, kSingleChannel) ||
-                fromBlock(opus::kBackgroundSc, opus::kBackgroundSc | 0x10, kSingleChannel)) {
+    if (!fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
+        const QVector<float>* ifg = f.data(specfile::kSampleIfg);
+        if (!ifg) ifg = f.data(specfile::kBackgroundIfg);
+        if (!ifg) {   // The vendor software's single channel (sample, else background) as it is
+            if (fromBlock(specfile::kSampleSc, specfile::kSampleSc | 0x10, kSingleChannel) ||
+                fromBlock(specfile::kBackgroundSc, specfile::kBackgroundSc | 0x10, kSingleChannel)) {
                 s.title = QFileInfo(path).fileName();
                 *out = s;
                 return true;
             }
             return fail(error, "no absorbance, single channel or interferogram in " + path +
-                                   " (other OPUS data blocks are not read yet)");
+                                   " (other data blocks are not read yet)");
         }
         FtParams p;
         const double lwn = f.param("LWN").toDouble();
         if (lwn > 0) p.laserWavenumber = lwn;
         p.sweeps = f.param("AQM").toString().startsWith("DD") ? 2 : 1;
-        const QVariant csf = f.param("CSF", (f.data(opus::kSampleIfg) ? opus::kSampleIfg : opus::kBackgroundIfg) | 0x10);
+        const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
         if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
-        const double lfq = f.param("LFQ", opus::kFt).toDouble(), hfq = f.param("HFQ", opus::kFt).toDouble();
-        // OPUS's own processing block: LFQ is the top (400 / 4000). The bench's files carry its preview set-up there
+        const double lfq = f.param("LFQ", specfile::kFt).toDouble(), hfq = f.param("HFQ", specfile::kFt).toDouble();
+        // The vendor software's own processing block: LFQ is the top (400 / 4000). The bench's files carry its preview set-up there
         // instead (BX, PW, LFQ 50 < HFQ 262): keep the default range then.
         if (lfq > hfq && hfq > 0) { p.low = hfq; p.high = lfq; }
         if (!singleChannel(*ifg, p, &s, error)) return false;
@@ -345,7 +345,7 @@ bool readSpectrumFile(const QString& path, Spectrum* out, QString* error) {
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     const QByteArray head = f.read(4);
     f.close();
-    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readOpusSpectrum(path, out, error);
+    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readSpecFileSpectrum(path, out, error);
     if (head.startsWith("##")) return readJcamp(path, out, error);
     return readCsv(path, out, error);
 }

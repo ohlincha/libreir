@@ -1,4 +1,4 @@
-#include "core/vertex.h"
+#include "core/harry.h"
 
 #include "core/ft.h"
 #include "core/trafficlog.h"
@@ -58,7 +58,7 @@ bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* content
     const QRegularExpression ct("Content-Type:\\s*([^\\r\\n]+)", QRegularExpression::CaseInsensitiveOption);
     if (contentType) *contentType = ct.match(head).captured(1).trimmed();
     if (m_log) {
-        if (body->startsWith("\x0a\x0a\xfe\xfe")) m_log->note(QStringLiteral("OPUS file, %1 bytes").arg(body->size()));
+        if (body->startsWith("\x0a\x0a\xfe\xfe")) m_log->note(QStringLiteral("spectrometer file, %1 bytes").arg(body->size()));
         else m_log->data("in", body->left(400));
     }
     if (!head.startsWith("HTTP/1.0 200") && !head.startsWith("HTTP/1.1 200"))
@@ -71,7 +71,7 @@ bool SimHttpTransport::get(const QString& pq, QByteArray* body, QString* content
     int st = 200;
     *body = m_sim->handle(pq, contentType, &st);
     if (m_log) {
-        if (body->startsWith("\x0a\x0a\xfe\xfe")) m_log->note(QStringLiteral("OPUS file, %1 bytes").arg(body->size()));
+        if (body->startsWith("\x0a\x0a\xfe\xfe")) m_log->note(QStringLiteral("spectrometer file, %1 bytes").arg(body->size()));
         else m_log->data("in", body->left(400));
     }
     return st == 200 || fail(error, QStringLiteral("simulator: %1 for %2").arg(st).arg(pq));
@@ -105,7 +105,7 @@ double ScanSettings::estimateSeconds() const {
 
 // a code from a list given as a number (10 -> "10.0", 120 -> "120.") or as the code itself
 static QString codeOf(const QJsonValue& v, const QString& key, const QString& dflt) {
-    const QVector<Choice> list = vertex::allowedChoices().value(key);
+    const QVector<Choice> list = harry::allowedChoices().value(key);
     if (v.isString()) {
         for (const Choice& c : list)
             if (c.code == v.toString()) return c.code;
@@ -171,7 +171,7 @@ ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b)
     return s;
 }
 
-namespace vertex {
+namespace harry {
 
 QJsonObject parseDiagnostics(const QByteArray& html) {
     QJsonObject diag;
@@ -209,8 +209,8 @@ Choices parseChoices(const QByteArray& html) {
     return c;
 }
 
-// Harry's lists (cfg.htm, 2026-12-01): what OPUS offers in its dropdowns, so what LibreIR may send. AQM without SN
-// and CMA as OPUS's choices (0 off, 8 velocity, 44 on, 512 gate scans CTR): the values OPUS was seen to send.
+// Harry's lists (cfg.htm, 2026-12-01): what the vendor software offers in its dropdowns, so what LibreIR may send. AQM without SN
+// and CMA as the vendor software's choices (0 off, 8 velocity, 44 on, 512 gate scans CTR): the values the vendor software was seen to send.
 Choices allowedChoices() {
     static const Choices c = [] {
         Choices m;
@@ -247,7 +247,7 @@ Choices offeredChoices(const Choices& bench) {
     const Choices allowed = allowedChoices();
     for (auto it = allowed.begin(); it != allowed.end(); ++it) {
         const QVector<Choice> fromBench = bench.value(it.key());
-        if (fromBench.isEmpty() || it.key() == "CMA" || it.key() == "RDX") {   // CMA, RDX: bits; OPUS's own choices
+        if (fromBench.isEmpty() || it.key() == "CMA" || it.key() == "RDX") {   // CMA, RDX: bits; the vendor software's own choices
             out[it.key()] = it.value();
             continue;
         }
@@ -336,11 +336,11 @@ bool validate(const ScanSettings& s, QString* why) {
 static QString hex4(int v) { return "0x" + QString::number(v, 16).toUpper().rightJustified(4, '0'); }
 static QString f6(double v) { return QString::number(v, 'f', 6); }
 
-// The fixed head of OPUS's request on Harry (2026-12-01): ITC=1, operator "Administrator", no sample name or form.
+// The fixed head of the vendor software's request on Harry (2026-12-01): ITC=1, operator "Administrator", no sample name or form.
 static const char* kHead = "AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=";
 
 QString measureRequest(const ScanSettings& s, bool sample, int repLeft) {
-    // OPUS's order (Harry 2026-12-01, OPUS 6.5 and 7.0 the same)
+    // The vendor software's order (Harry 2026-12-01, the vendor software 6.5 and 7.0 the same)
     QString q = QStringLiteral("/cmd.htm?WRK=1&") + kHead;
     q += QStringLiteral("&DLY=%1&DEL=%2&RES=%3&SRC=%4&LPF=%5&HPF=%6&BMS=%7&APT=%8&DTC=%9")
              .arg(s.delayDevice).arg(s.delayMeasure).arg(f6(s.resolution)).arg(s.source).arg(s.lowPass)
@@ -356,7 +356,7 @@ QString measureRequest(const ScanSettings& s, bool sample, int repLeft) {
     return q;
 }
 
-// OPUS 6.5's Check Signal (emulated 2026-12-02): its own RES, AQM ("DN" as two bytes), range, one scan, gain x1,
+// The vendor software 6.5's Check Signal (emulated 2026-12-02): its own RES, AQM ("DN" as two bytes), range, one scan, gain x1,
 // TSR=0; the optics as in the experiment (aperture, filters, phase resolution followed it). Delays, trigger, wait
 // conditions and correlation off (as sent).
 QString checkSignalRequest(const ScanSettings& s) {
@@ -374,7 +374,7 @@ bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int
     QMap<QString, QString> v;
     for (const QString& kv : pq.section('?', 1).split('&')) {
         const int eq = kv.indexOf('=');
-        if (eq <= 0 || v.contains(kv.left(eq))) return false;   // repeated names (OPUS's alignment steps): no
+        if (eq <= 0 || v.contains(kv.left(eq))) return false;   // repeated names (the vendor software's alignment steps): no
         v[kv.left(eq)] = kv.mid(eq + 1);
     }
     ScanSettings s;
@@ -419,10 +419,10 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
     static const QSet<QString> exact = {
         "/opuslinks.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/cmd.htm?WRK=8&UNI=ITC%3d1",
         "/cmd.htm?WRK=8&BRK=2",    // Stop
-        "/cmd.htm?WRK=8&ABP=-1",   // leaving Check Signal (OPUS 6.5)
+        "/cmd.htm?WRK=8&ABP=-1",   // leaving Check Signal (the vendor software 6.5)
         "/cmd.htm?WRK=8&UNI=VAC%3d1", "/cmd.htm?WRK=8&UNI=VAC%3d2", "/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=VAC%3d5"};
     if (exact.contains(pq)) return true;
-    // Abort: the bench's answer to it crashed OPUS on Harry; only when the operator asks for it explicitly
+    // Abort: the bench's answer to it crashed the vendor software on Harry; only when the operator asks for it explicitly
     if (pq == "/cmd.htm?WRK=8&BRK=1")
         return operatorAbort || fail(why, "Abort (BRK=1) only on the operator's explicit Abort");
     static const QRegularExpression cfg("^/cfg\\.htm\\?UTC=\\d{9,11}&TIZ=-?\\d{1,5}&DAL=0&IAM=DCG9YQ4J$"),
@@ -465,7 +465,7 @@ QString instrumentName(const QByteArray& page) {
     return re.match(QString::fromLatin1(page)).captured(1).trimmed();
 }
 
-}  // namespace vertex
+}  // namespace harry
 
 QJsonObject BenchStatus::toJson() const {
     auto num = [](double v) { return std::isfinite(v) ? QJsonValue(v) : QJsonValue(); };
@@ -484,24 +484,24 @@ QString vacuumText(int c) {
 
 // ======================================================================= driver
 
-bool VertexDriver::req(const QString& pq, QByteArray* body, QString* error, int timeoutMs, QString* type) {
+bool HarryDriver::req(const QString& pq, QByteArray* body, QString* error, int timeoutMs, QString* type) {
     QString why;
-    if (!vertex::checkRequest(pq, &why)) return fail(error, "refused (" + why + "): " + pq);
+    if (!harry::checkRequest(pq, &why)) return fail(error, "refused (" + why + "): " + pq);
     QString t;
     return m_io->get(pq, body, type ? type : &t, timeoutMs, error);
 }
 
-bool VertexDriver::connectBench(QJsonObject* id, QString* error) {
+bool HarryDriver::connectBench(QJsonObject* id, QString* error) {
     QByteArray b;
     if (!req("/opuslinks.htm", &b, error)) return false;
-    const QString name = vertex::instrumentName(b);
-    if (name.isEmpty()) return fail(error, "this address does not answer as a Bruker VERTEX spectrometer");
+    const QString name = harry::instrumentName(b);
+    if (name.isEmpty()) return fail(error, "this address does not answer as the expected spectrometer");
     (*id)["instrument"] = name.section(" SN_", 0, 0);
     (*id)["serial"] = name.section(" SN_", 1);
     const QDateTime now = QDateTime::currentDateTime();
     if (!req(QStringLiteral("/cfg.htm?UTC=%1&TIZ=%2&DAL=0&IAM=DCG9YQ4J").arg(now.toSecsSinceEpoch()).arg(now.offsetFromUtc()), &b, error)) return false;
-    // the lists OPUS fills its dropdowns from
-    m_choices = vertex::parseChoices(b);
+    // the lists the vendor software fills its dropdowns from
+    m_choices = harry::parseChoices(b);
     (*id)["bench_lists"] = int(m_choices.size());
     if (!req("/msg.htm", &b, error)) return false;
     (*id)["message"] = QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().section("Messages", 1).trimmed();
@@ -509,16 +509,16 @@ bool VertexDriver::connectBench(QJsonObject* id, QString* error) {
     if (!req("/diag.htm", &b, error)) return false;
     // the diagnostics page: each checked function and OK / not OK
     // On Harry each name is a link inside its cell: <TD ID=DIAG_SCN><A HREF="/diag_scan.htm">\nScanner</A></TD>
-    QJsonObject diag = vertex::parseDiagnostics(b);
+    QJsonObject diag = harry::parseDiagnostics(b);
     (*id)["diagnostics"] = diag;
     if (!req("/cmd.htm?WRK=8&UNI=ITC%3d1", &b, error)) return false;
     return true;
 }
 
-bool VertexDriver::status(BenchStatus* st, QString* error) {
+bool HarryDriver::status(BenchStatus* st, QString* error) {
     QByteArray b;
     if (!req("/stat.htm", &b, error, 5000)) return false;
-    const auto m = vertex::parseStatus(b);
+    const auto m = harry::parseStatus(b);
     if (!m.contains("MSTCO")) return fail(error, "unexpected status page");
     auto num = [&](const char* k, double def = NAN) {
         bool ok = false;
@@ -540,21 +540,21 @@ bool VertexDriver::status(BenchStatus* st, QString* error) {
     return true;
 }
 
-bool VertexDriver::stopScan(QString* error) {
+bool HarryDriver::stopScan(QString* error) {
     QByteArray b;
     return req("/cmd.htm?WRK=8&BRK=2", &b, error);
 }
 
-bool VertexDriver::abortScan(QString* error) {
+bool HarryDriver::abortScan(QString* error) {
     QString why;
     const QString pq = "/cmd.htm?WRK=8&BRK=1";
-    if (!vertex::checkRequest(pq, &why, true)) return fail(error, why);
+    if (!harry::checkRequest(pq, &why, true)) return fail(error, why);
     QByteArray b;
     QString t;
     return m_io->get(pq, &b, &t, 8000, error);   // the bench answers with its menu page (seen); not retried
 }
 
-bool VertexDriver::vacuum(int code, QString* error) {
+bool HarryDriver::vacuum(int code, QString* error) {
     if (code != 1 && code != 2 && code != 4 && code != 5) return fail(error, "vacuum code 1, 2, 4 or 5");
     QByteArray b;
     return req(QStringLiteral("/cmd.htm?WRK=8&UNI=VAC%3d%1").arg(code), &b, error);
@@ -562,8 +562,8 @@ bool VertexDriver::vacuum(int code, QString* error) {
 
 // the interferogram of a file from the bench: w/a files block 0x0807; progress files (d) block 0x500807 between a
 // 32-byte header and a 152-byte trailer whose first int32 is the scans so far
-static bool interferogram(const OpusFile& f, QVector<float>* ifg, int* scansSoFar, QString* error) {
-    if (const QVector<float>* d = f.data(opus::kSampleIfg)) {
+static bool interferogram(const SpecFile& f, QVector<float>* ifg, int* scansSoFar, QString* error) {
+    if (const QVector<float>* d = f.data(specfile::kSampleIfg)) {
         *ifg = *d;
         return true;
     }
@@ -579,14 +579,14 @@ static bool interferogram(const OpusFile& f, QVector<float>* ifg, int* scansSoFa
     return true;
 }
 
-static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, bool preview, Spectrum* sc, OpusFile* f,
+static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, bool preview, Spectrum* sc, SpecFile* f,
                                 int* scansSoFar, QString* error) {
-    if (!parseOpus(file, f, error)) return false;
+    if (!parseSpecFile(file, f, error)) return false;
     QVector<float> ifg;
     if (!interferogram(*f, &ifg, scansSoFar, error)) return false;
     FtParams p;
     p.laserWavenumber = f->param("LWN").toDouble() > 0 ? f->param("LWN").toDouble() : p.laserWavenumber;
-    const QVariant csf = f->param("CSF", opus::kSampleIfgParams).isValid() ? f->param("CSF", opus::kSampleIfgParams)
+    const QVariant csf = f->param("CSF", specfile::kSampleIfgParams).isValid() ? f->param("CSF", specfile::kSampleIfgParams)
                                                                            : f->param("CSF", 0x500817);
     p.csf = csf.toDouble() > 0 ? csf.toDouble() : 1.0;
     const QString aqm = f->param("AQM").toString();
@@ -597,14 +597,14 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
     return singleChannel(ifg, p, sc, error);
 }
 
-bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                            QByteArray* file, Spectrum* sc, QString* error) {
     BenchStatus before;
     if (!status(&before, error)) return false;
     if (before.state != "IDL" && before.state != "SET")
         return fail(error, "the spectrometer is busy (" + before.state + "); wait or press Stop");
     QByteArray b;
-    if (!req(vertex::measureRequest(s, run.sample, run.repLeft), &b, error)) return false;
+    if (!req(harry::measureRequest(s, run.sample, run.repLeft), &b, error)) return false;
     if (!b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
@@ -625,7 +625,7 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
             abortScan(&e);
             return fail(error, "aborted");
         }
-        if (stop && !stopped) {   // OPUS's Stop: BRK=2; the bench may still give the scans so far
+        if (stop && !stopped) {   // The vendor software's Stop: BRK=2; the bench may still give the scans so far
             stopped = true;
             stoppedAt = t.elapsed();
             QString e;
@@ -638,7 +638,7 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
             if (!req("/" + st.intermediateFile, &pf, error, 30000)) return false;
             if (run.live) {
                 Spectrum live;
-                OpusFile f;
+                SpecFile f;
                 int n = 0;
                 QString e;
                 if (fileToSingleChannel(pf, s, false, &live, &f, &n, &e)) run.live(live, n);
@@ -653,9 +653,9 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
     }
     QString type;
     if (!req("/" + st.resultFile, file, error, 30000, &type)) return false;
-    OpusFile f;
+    SpecFile f;
     if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error)) return false;
-    const int done = f.param("NSS", opus::kAcquisition).toInt();
+    const int done = f.param("NSS", specfile::kAcquisition).toInt();
     sc->meta["result_file"] = st.resultFile;
     sc->meta["resolution"] = s.resolution;
     sc->meta["scans"] = done > 0 ? done : s.scans;
@@ -667,7 +667,7 @@ bool VertexDriver::measure(const ScanSettings& s, const Run& run, const Progress
     return true;
 }
 
-bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
+bool HarryDriver::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
                                QString* error) {
     const bool sim = m_io->isSimulated();
     bool good = true;
@@ -676,11 +676,11 @@ bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, co
         BenchStatus before;
         if (!(good = status(&before, &err))) break;
         QByteArray b;
-        if (!(good = req(vertex::checkSignalRequest(s), &b, &err))) break;
+        if (!(good = req(harry::checkSignalRequest(s), &b, &err))) break;
         QElapsedTimer t;
         t.start();
         BenchStatus st;
-        // one scan: wait for its a<N>.0 even if asked to stop meanwhile (OPUS 6.5 leaves without BRK)
+        // one scan: wait for its a<N>.0 even if asked to stop meanwhile (the vendor software 6.5 leaves without BRK)
         while (true) {
             QThread::msleep(sim ? 20 : 250);
             if (!(good = status(&st, &err))) break;
@@ -694,7 +694,7 @@ bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, co
         QByteArray file;
         if (!(good = req("/" + st.resultFile, &file, &err, 30000))) break;
         Spectrum sc;
-        OpusFile f;
+        SpecFile f;
         ScanSettings range = s;
         range.low = 400;
         range.high = 7500;
@@ -704,13 +704,13 @@ bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, co
         int at = 0;
         for (int k = 0; k < ifg.size(); ++k)
             if (std::abs(ifg[k]) > std::abs(ifg[at])) at = k;
-        const QVariant pka = f.param("PKA", opus::kInstrument);
+        const QVariant pka = f.param("PKA", specfile::kInstrument);
         const double peak = pka.isValid() ? std::abs(pka.toDouble()) : (ifg.isEmpty() ? 0 : std::abs(ifg[at]) * 32768);
         sc.title = "Check signal";
         sc.meta["result_file"] = st.resultFile;
         if (preview) preview(sc, peak, at);
     }
-    // leaving Check Signal, as OPUS 6.5 does
+    // leaving Check Signal, as the vendor software 6.5 does
     QByteArray b;
     QString e2;
     const bool left = req("/cmd.htm?WRK=8&ABP=-1", &b, &e2);
@@ -720,23 +720,23 @@ bool VertexDriver::checkSignal(const ScanSettings& s, const Preview& preview, co
 
 // ======================================================================= simulator
 
-VertexSimulator::VertexSimulator() { m_clock.start(); }
+HarrySimulator::HarrySimulator() { m_clock.start(); }
 
 static QByteArray page(const QString& title, const QString& body) {
     return QStringLiteral("<HTML><HEAD><TITLE>%1</TITLE></HEAD><BODY><H2>VERTEX 80V SN_SIM %1</H2>%2</BODY></HTML>")
         .arg(title, body).toLatin1();
 }
 
-void VertexSimulator::advanceVacuum() {}
+void HarrySimulator::advanceVacuum() {}
 
-QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status) {
+QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status) {
     *type = "text/html";
     *status = 200;
     const double t = now();
-    if (pq == "/opuslinks.htm") return page("OPUS private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>");
-    if (pq.startsWith("/cfg.htm")) return vertex::simulatedConfigPage();
+    if (pq == "/opuslinks.htm") return page("Private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>");
+    if (pq.startsWith("/cfg.htm")) return harry::simulatedConfigPage();
     if (pq == "/msg.htm") return page("Messages", "<P>No error</P>");
-    if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Vertex 80V (simulated)</P>");
+    if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Harry (simulated)</P>");
     if (pq == "/diag.htm") {   // the structure Harry's page has (names inside links, coloured result cells)
         QString rows;
         for (const char* n : {"Scanner", "Detectors", "HeNe Laser", "IR Source", "Automation Units", "Instrument Ready"})
@@ -745,7 +745,7 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
                                         "</TABLE></FIELDSET>");
     }
     if (pq == "/stat.htm") return statPage();
-    if (pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&")) {   // measure / OPUS's live preview
+    if (pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&")) {   // measure / the vendor software's live preview
         const QUrlQuery q(pq.section('?', 1));
         m_meas.resolution = q.queryItemValue("RES").toDouble();
         if (m_meas.resolution <= 0) m_meas.resolution = 4;
@@ -773,7 +773,7 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
                "<META HTTP-EQUIV=\"PRAGMA\" CONTENT=\"NO-CACHE\"><BODY>\nCall stat.htm</BODY></HTML>";
     }
     if (pq == "/cmd.htm?WRK=8&BRK=2" || pq == "/cmd.htm?WRK=8&BRK=1") {   // Stop; Abort
-        // Stop ends a measurement with the scans done so far (as OPUS's Stop saves them; the real bench's answer to
+        // Stop ends a measurement with the scans done so far (as the vendor software's Stop saves them; the real bench's answer to
         // a Stop during WRK=1 is not recorded); Abort and a stopped preview leave no result
         if (m_measuring && !m_preview && pq.endsWith("BRK=2")) {
             const int done = std::min(m_meas.scans, int(std::max(0.0, t - m_measStart - m_setup) / m_scanTime));
@@ -822,7 +822,7 @@ QByteArray VertexSimulator::handle(const QString& pq, QString* type, int* status
     return "Not found";
 }
 
-QByteArray VertexSimulator::statPage() {
+QByteArray HarrySimulator::statPage() {
     const double t = now();
     QString state = "IDL";
     int scan = 0, rest = 0;
@@ -914,14 +914,14 @@ static double simAbsorbance(double w) {
     return a;
 }
 
-void VertexSimulator::keepFile(int n, const ScanSettings& s, int kind) {
+void HarrySimulator::keepFile(int n, const ScanSettings& s, int kind) {
     m_files[n] = s;
     m_fileSample[n] = m_sample;
     m_fileQuery[n] = m_measQuery;
     m_fileKind[n] = kind;
 }
 
-// AQM as OPUS sends it: two letters ("DD"), or (seen from OPUS 7.0's Check Signal) their codes as hex, low byte
+// AQM as the vendor software sends it: two letters ("DD"), or (seen from the vendor software 7.0's Check Signal) their codes as hex, low byte
 // first ("0x4e44" = "DN")
 static QString aqmText(const QString& v) {
     if (!v.startsWith("0x")) return v.isEmpty() ? QStringLiteral("DD") : v;
@@ -929,7 +929,7 @@ static QString aqmText(const QString& v) {
     return QString(QChar(c & 0xff)) + QChar((c >> 8) & 0xff);
 }
 
-QByteArray VertexSimulator::resultFile(int n) {
+QByteArray HarrySimulator::resultFile(int n) {
     const ScanSettings s = m_files.value(n);
     const bool sample = m_fileSample.value(n);
     const int kind = m_fileKind.value(n);
@@ -995,9 +995,9 @@ QByteArray VertexSimulator::resultFile(int n) {
     };
     const QDateTime now = QDateTime::currentDateTime();
     const double dur = 0.841 * s.scans * 4 / s.resolution;
-    OpusFile f;
-    OpusBlock d;
-    d.type = kind == 2 ? 0x500807 : opus::kSampleIfg;   // progress files: 0x500807 (recorded)
+    SpecFile f;
+    SpecBlock d;
+    d.type = kind == 2 ? 0x500807 : specfile::kSampleIfg;   // progress files: 0x500807 (recorded)
     d.data = ifg;
     if (kind == 2) {
         // recorded progress files: the interferogram between a 32-byte header and a 152-byte trailer
@@ -1030,49 +1030,49 @@ QByteArray VertexSimulator::resultFile(int n) {
         memcpy(words.data() + 8 + ifg.size(), t.constData(), 152);
         d.data = words;
     }
-    OpusBlock dp;
-    dp.type = kind == 2 ? 0x500817 : opus::kSampleIfgParams;
+    SpecBlock dp;
+    dp.type = kind == 2 ? 0x500817 : specfile::kSampleIfgParams;
     dp.isParams = true;
     dp.params = {{"DPF", 1}, {"NPT", int(ifg.size())}, {"NSN", -1}, {"TPX", -1}, {"FXV", 0.0},
                  {"LXV", double(ifg.size() - 1)}, {"CSF", kind == 0 ? csf : 1.0}, {"MXY", double(mx)}, {"MNY", double(mn)},
                  {"DXU", QString("PNT")}, {"DAT", now.toString("dd/MM/yyyy")},
                  {"TIM", now.toString("HH:mm:ss.zzz") + QStringLiteral(" (UTC%1%2)").arg(now.offsetFromUtc() < 0 ? "-" : "+").arg(std::abs(now.offsetFromUtc()) / 3600)}};
-    OpusBlock ins;
-    ins.type = opus::kInstrument;
+    SpecBlock ins;
+    ins.type = specfile::kInstrument;
     ins.isParams = true;
     ins.params = {{"HFL", lwn}, {"LFL", 0.0}, {"ASS", s.scans}, {"ASG", 1}, {"DUR", dur},
                   {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
                   {"SSP", 1}, {"SSM", 1}, {"FOC", 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
                   {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
                   {"INS", QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
-    OpusBlock acq;
-    acq.type = opus::kAcquisition;
+    SpecBlock acq;
+    acq.type = specfile::kAcquisition;
     acq.isParams = true;
     acq.params = {{"SGN", int(num("GNS", 1))}, {"SG2", 1}, {"AQM", aqm}, {"COR", int(num("COR", 1))},
                   {"CMA", int(num("CMA", 0))}, {"HFW", num("HFW", 8000)}, {"LFW", num("LFW", 0)}, {"RES", s.resolution},
                   {"SOT", int(num("SOT", 0))}, {"NSS", s.scans}, {"REP", int(num("REP", 1))}, {"TDL", 2},
                   {"DLY", int(num("DLY", 0))}, {"DEL", int(num("DEL", 0))}};
-    OpusBlock opt;
-    opt.type = opus::kOptics;
+    SpecBlock opt;
+    opt.type = specfile::kOptics;
     opt.isParams = true;
     opt.params = {{"VSC", int(num("VEL", 10) * 1000)}, {"SRC", QString("MIR")},
                   {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString("Sample Compartment")},
                   {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString("RT-DLaTGS [Internal Pos.1]")},
                   {"BMS", QString("KBr")}, {"PGN", int(num("PGN", 3))}, {"HPF", int(num("HPF", 1))},
                   {"LPF", QString::number(num("LPF", 10), 'f', 1)}, {"SON", QString("Off")}};
-    OpusBlock ft;
-    ft.type = opus::kFt;
+    SpecBlock ft;
+    ft.type = specfile::kFt;
     ft.isParams = true;
     ft.params = {{"PHZ", QString("PW")}, {"APF", QString("BX")}, {"ZFF", 2}, {"HFQ", 262.0}, {"LFQ", 50.0},
                  {"PHR", num("PHR", 32)}};
-    OpusBlock smp;
-    smp.type = opus::kSample;
+    SpecBlock smp;
+    smp.type = specfile::kSample;
     smp.isParams = true;
     smp.params = {{"SNM", q.queryItemValue("SNM", QUrl::FullyDecoded)}, {"SFM", q.queryItemValue("SFM", QUrl::FullyDecoded)},
                   {"CNM", q.queryItemValue("CNM", QUrl::FullyDecoded)}};
     if (kind == 2) f.blocks = {d, dp, acq};   // recorded progress files: the interferogram and acquisition only
     else f.blocks = {d, dp, ins, acq, opt, ft, smp};
-    return writeOpus(f);
+    return writeSpecFile(f);
 }
 
 }  // namespace ir
