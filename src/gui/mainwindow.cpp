@@ -1496,6 +1496,7 @@ void MainWindow::signIn(const User& user, bool admin) {
     m_user = user;
     m_signedIn = true;
     m_session.setUser(user.name, user.slug, admin);
+    m_session.loadDefaults();   // every session starts from the defaults
     QString e;
     if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) QMessageBox::warning(this, "Usage log", e);
     m_lastInput = QDateTime::currentDateTime();
@@ -1543,6 +1544,7 @@ void MainWindow::signOut(const QString& how) {
     m_recorder->signOut(how);
     m_signedIn = false;
     m_session.resetForNextUser();
+    m_session.loadDefaults();
     m_session.clearUser();
     m_showBaseline = false;
     m_tabs->setCurrentIndex(0);

@@ -57,6 +57,18 @@ private slots:
         QVERIFY(!s.handle({{"cmd", "operator"}, {"name", "Someone"}})["ok"].toBool());
     }
 
+    void defaultsAtSignInAndOut() {   // 0.4.5: every session starts from the defaults, admin-level ones included
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setUser("Admin", "admin", true);
+        QJsonObject r = s.handle({{"cmd", "set"}, {"resolution", 2}, {"scans", 32}, {"phase_resolution", 16}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.state()["settings"].toObject() != ScanSettings().toJson());
+        s.loadDefaults();
+        QCOMPARE(s.state()["settings"].toObject(), ScanSettings().toJson());
+        QVERIFY(s.state()["method"].toObject().isEmpty() || !s.state()["method"].toObject()["matches_settings"].toBool());
+    }
+
     void methods() {
         QTemporaryDir dir;
         Session s(dir.path());

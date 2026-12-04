@@ -85,6 +85,15 @@ void Session::clearUser() {
     emit stateChanged();
 }
 
+void Session::loadDefaults() {
+    {
+        QMutexLocker l(&m_mutex);
+        m_settings = ScanSettings();
+        m_method = {};
+    }
+    emit stateChanged();
+}
+
 void Session::resetForNextUser() {
     {
         QMutexLocker l(&m_mutex);

@@ -10,6 +10,11 @@ layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simul
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
+## New in 0.4.5
+
+- Every sign-in and sign-out starts from the default settings (Current settings back to the defaults, the
+  administrator's settings included); they go to the bench with the next measurement, as before.
+
 ## New in 0.4.4
 
 - Neutral names throughout: the instrument is listed as Harry (and Harry (simulator)); the bench's own files are
