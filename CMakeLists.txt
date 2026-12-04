@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreIR VERSION 0.4.4 LANGUAGES CXX)
+project(LibreIR VERSION 0.4.5 LANGUAGES CXX)
 
 # LibreIR: one program for the lab's FTIR benches (Harry now; Sally later).
 # Layout:  src/core  library: spectrometer files, the FT, the Harry driver and simulator, session, local API (Qt Core, Network)

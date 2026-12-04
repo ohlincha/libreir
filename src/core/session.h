@@ -68,6 +68,9 @@ public:
     QString methodsDir() const { return userFolder() + "/methods"; }
     QString labMethodsDir() const { return m_root + "/methods"; }
     void resetForNextUser();   // forget the background, results, comparison and baseline (not the connection)
+    // "Current settings" back to the defaults, the administrator's settings included (at every sign-in and sign-out);
+    // they go to the bench with the next measurement, as always
+    void loadDefaults();
     QString sampleName() const { return m_sampleName; }
     void setSampleName(const QString& n) { m_sampleName = n; }
 
