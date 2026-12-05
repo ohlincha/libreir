@@ -4,6 +4,8 @@ Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
+**Latest release: [0.4.5](https://github.com/ohlincha/libreir/releases/latest)** (4 December 2026): installers for Windows, macOS and Linux.
+
 **First run on Harry 2026-12-02 (0.2.0): connect, background, two samples, vent/evacuate; no errors.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
