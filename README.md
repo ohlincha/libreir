@@ -103,6 +103,21 @@ For a shared instrument with many users (untested on Harry; tested with the simu
 - Only the defaults, 4 and 2 cm⁻¹, 8 and 4 mm, and 10 and 20 scans have been used on Harry. LibreIR's spectrum
   calculation is checked for the double-sided forward-backward mode (DD) only.
 
+## Install with apt
+
+On Debian 13 and Ubuntu 24.04 the simplest way is the APT repository, which also brings updates with
+`sudo apt upgrade`:
+
+```
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://ohlincha.github.io/apt/ohlincha.gpg -o /etc/apt/keyrings/ohlincha.gpg
+echo "deb [signed-by=/etc/apt/keyrings/ohlincha.gpg] https://ohlincha.github.io/apt trixie main" \
+  | sudo tee /etc/apt/sources.list.d/ohlincha.list
+sudo apt update && sudo apt install libreir
+```
+
+On Ubuntu 24.04 write `noble` instead of `trixie`.
+
 ## Using it
 
 0. Sign in: pick your name and press Start (see *New in 0.4.0*).
