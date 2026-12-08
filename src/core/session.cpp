@@ -1,5 +1,6 @@
 #include "core/session.h"
 
+#include "core/experiment.h"
 #include "core/methods.h"
 #include "core/users.h"
 
@@ -172,7 +173,8 @@ QJsonObject Session::commandHelp() {
         {"admin", "password= (the administrator's, set in the program) | off=true: bench vent/evacuate and lab methods"},
         {"methods", "the signed-in user's methods and the lab's"},
         {"method_save", "name= [note=] [lab=true (administrator)] [path=FILE] [replace=true]: the current settings as a method"},
-        {"method_load", "name= | path=FILE: apply a method's settings"},
+        {"method_load", "name= | path=FILE: apply a method's settings (FILE may be an experiment file, .xpm)"},
+        {"method_import", "paths=[FILE.xpm,...] [replace=true]: experiment files as lab methods (administrator)"},
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
         {"sim", "sample=true|false: insert or remove the simulator's test film"},
         {"log", "[since=seq]: the traffic log"},
@@ -256,7 +258,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "baseline") return cmdBaseline(r);
     if (cmd == "compare") return cmdCompare(r);
     if (cmd == "admin") return cmdAdmin(r);
-    if (cmd == "methods" || cmd == "method_save" || cmd == "method_load") return cmdMethod(r, cmd);
+    if (cmd == "methods" || cmd == "method_save" || cmd == "method_load" || cmd == "method_import") return cmdMethod(r, cmd);
     if (cmd == "operator") {
         if (r.contains("name") && m_requireUser) return err("signed in as " + m_operator + "; sign out in the program to change");
         if (r.contains("name")) setOperator(r["name"].toString());
@@ -883,6 +885,40 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
         emit stateChanged();
         return ok({{"method", toJson(m)}});
     }
+    if (cmd == "method_import") {   // experiment files of the vendor software as lab methods
+        if (!m_admin) return err("lab methods are saved by the administrator");
+        Choices choices;
+        {
+            QMutexLocker l(&m_mutex);
+            choices = m_choices;
+        }
+        QJsonArray done, notes;
+        for (const QJsonValue& v : r["paths"].toArray()) {
+            const QString file = v.toString();
+            Method m;
+            QStringList left;
+            QString e;
+            if (!readExperimentFile(file, choices, &m, &left, &e)) {
+                notes.append(QFileInfo(file).fileName() + ": " + e);
+                continue;
+            }
+            const QString path = labMethodsDir() + "/" + methodFileName(m.name);
+            if (QFile::exists(path) && !r["replace"].toBool()) {
+                notes.append(m.name + ": a lab method of that name exists (not replaced)");
+                continue;
+            }
+            m.savedBy = m_operator;
+            if (!saveMethod(path, m, &e)) {
+                notes.append(m.name + ": " + e);
+                continue;
+            }
+            done.append(m.name);
+            if (!left.isEmpty()) notes.append(m.name + ": left out (not on this bench): " + left.join(", "));
+        }
+        emit event({{"kind", "method"}, {"action", "imported"}, {"count", done.size()}});
+        emit stateChanged();
+        return ok({{"imported", done}, {"notes", notes}});
+    }
     // method_load
     QString path = r["path"].toString();
     if (path.isEmpty()) {
@@ -895,8 +931,18 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     }
     Method m;
     QString e;
-    if (!readMethod(path, &m, &e)) return err(e);
-    m.lab = inLab(path);
+    QStringList left;   // an experiment file's values this bench does not offer
+    if (isExperimentFile(path)) {
+        Choices choices;
+        {
+            QMutexLocker l(&m_mutex);
+            choices = m_choices;
+        }
+        if (!readExperimentFile(path, choices, &m, &left, &e)) return err(e);
+    } else if (!readMethod(path, &m, &e)) {
+        return err(e);
+    }
+    m.lab = !isExperimentFile(path) && inLab(path);
     QJsonObject set = m.settings;
     set["cmd"] = "set";
     QStringList ignored;
@@ -916,10 +962,16 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     emit event({{"kind", "method"}, {"action", "loaded"}, {"name", m.name}, {"path", m.path}});
     emit stateChanged();
     QJsonObject out{{"method", toJson(m)}, {"settings", res["settings"]}};
+    QStringList notes;
     if (!ignored.isEmpty()) {
         out["ignored"] = QJsonArray::fromStringList(ignored);
-        out["note"] = "Settings set by the administrator were not changed: " + ignored.join(", ");
+        notes << "Settings set by the administrator were not changed: " + ignored.join(", ");
     }
+    if (!left.isEmpty()) {
+        out["left_out"] = QJsonArray::fromStringList(left);
+        notes << "Not on this spectrometer, left as before: " + left.join(", ");
+    }
+    if (!notes.isEmpty()) out["note"] = notes.join(". ");
     return ok(out);
 }
 

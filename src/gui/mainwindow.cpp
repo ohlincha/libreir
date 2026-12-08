@@ -719,8 +719,12 @@ QWidget* MainWindow::buildLeftPanel() {
     load->setToolTip("Load a method from a file");
     connect(load, &QPushButton::clicked, this, [this] {
         QDir().mkpath(m_session.methodsDir());
-        const QString f = QFileDialog::getOpenFileName(this, "Load a method", m_session.methodsDir(), "Methods (*.json)");
-        if (!f.isEmpty()) run({{"cmd", "method_load"}, {"path", f}});
+        const QString f = QFileDialog::getOpenFileName(this, "Load a method", m_session.methodsDir(),
+                                                       "Methods and experiment files (*.json *.xpm *.XPM)");
+        if (!f.isEmpty()) {
+            const QJsonObject r = run({{"cmd", "method_load"}, {"path", f}});
+            if (r["ok"].toBool() && r.contains("note")) message(r["note"].toString(), false);
+        }
         syncMethodBox();
     });
     auto* saveAs = ghost("Save as…");
