@@ -86,7 +86,10 @@ enum Tag : quint32 {
     TagRun = 0x06,          // + 1 word
     TagUpload = 0x0b,       // + 1 word n, R 1 word, 152-byte parameter block, n floats
     TagMode = 0x12,         // + 1 word
-    TagStartA = 0x68, TagReady = 0x6f, TagStartB = 0x79,   // no data
+    TagStartA = 0x68, TagReady = 0x6f, TagStartB = 0x79,   // no data; a sample run and the gain search start with 0x79, 0x68
+    TagStartBackground = 0x7f,  // a background run: 0x79, 0x7f
+    TagBackgroundRun = 0x66,    // before a background's blocks
+    TagBackgroundGain = 0x67,   // after a background's gain search
     TagBenchCommand = 0x6b, // + length + text ("CHK501=0\r\0") -> length + text
     TagPrepare = 0x64,      // boot only
     TagReset = 0x78,        // boot only (when the board asks for it)
@@ -171,6 +174,8 @@ public:
     QByteArray lastProcessing() const { return m_proc; }
     bool booted() const { return m_state == Running; }
     QString firmwareReceived() const { return m_firmwareName; }
+    QStringList tags() const { return m_tags; }   // every tag received since the boot, as hex
+    void clearTags() { m_tags.clear(); }
 
 private:
     enum State { Reset, Booting, Running };
@@ -194,6 +199,7 @@ private:
     bool m_started = false;
     int m_uploadCount = 0;
     bool m_sample = false;
+    QStringList m_tags;
 };
 
 }  // namespace sally

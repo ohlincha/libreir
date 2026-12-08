@@ -466,6 +466,7 @@ void BoardSimulator::process() {
         if (!m_pending) {
             if (!need(4)) break;
             m_pending = quint32(takeWord());
+            if (m_pending != 0xaaaaaaaau) m_tags << QString::number(m_pending, 16);
         }
         const quint32 t = m_pending;
         bool done = true;
@@ -525,7 +526,8 @@ void BoardSimulator::process() {
             break;
         }
         case TagStartA: case TagStartB: case TagReady: case TagPrepare: case TagReset: case 0xaaaaaaaau:
-            if (t == TagStartA) ++m_runs;
+        case TagStartBackground: case TagBackgroundRun: case TagBackgroundGain:
+            if (t == TagStartA || t == TagStartBackground) ++m_runs;
             break;
         case TagScanInfo: out(0); outBytes(QByteArray(8, '\0')); break;
         case TagStatusD4: outBytes(QByteArray(20, '\0')); break;

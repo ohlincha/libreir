@@ -90,7 +90,8 @@ ScanSettings SallyBench::defaults() const {
 
 QStringList SallyBench::unusedSettings() const {
     return {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
-            "acquisition", "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes"};
+            "acquisition", "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
+            "phase_resolution"};
 }
 
 QStringList SallyBench::resolutions() const { return {"0.5", "1", "2", "4", "8", "16", "32"}; }
@@ -171,7 +172,6 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
                 {"SGW", 0},
                 {"XAS", 4},
                 {"SAS", 7842}};
-    Q_UNUSED(sample);
     r.acquisition = QByteArray(108, '\0');
     putI(r.acquisition, 0x00, 3);
     putI(r.acquisition, 0x04, 7);
@@ -190,7 +190,7 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     putI(r.acquisition, 0x60, 1);
     r.processing = QByteArray(404, '\0');
     putS(r.processing, 0x00, "TR", 4);
-    putI(r.processing, 0x04, int(s.phaseResolution));
+    putI(r.processing, 0x04, sample ? 32 : 6);   // seen: 32 sample, 6 background, 0 gain search
     putD(r.processing, 0x08, s.high);
     putD(r.processing, 0x10, s.low);
     putD(r.processing, 0x20, half);
@@ -216,7 +216,7 @@ bool SallyBench::connectBench(QJsonObject* identity, QString* error) {
     qint32 w = 0;
     QString vsn, reply;
     if (!m_drv.tag(TagVersion, error) || !m_drv.readWord(&w, error) || !m_drv.versionText(&vsn, error) ||
-        !m_drv.benchCommand("CHK501=0", &reply, error))
+        !m_drv.benchCommand("CHK501=0", &reply, error) || !m_drv.tag(TagMessages, error) || !m_drv.readWord(&w, error))
         return false;
     if (identity)
         *identity = QJsonObject{{"instrument", "Sally"}, {"model", "IFS 66v/S"}, {"firmware", m_version},
@@ -231,11 +231,12 @@ bool SallyBench::status(BenchStatus* st, QString*) {
 }
 
 // one round: blocks, start, then (gain search) the signal or (run) wait for the result
-bool SallyBench::round(const Round& r, bool gainSearch, double* signal, QString* e) {
+bool SallyBench::round(const Round& r, bool gainSearch, bool sample, double* signal, QString* e) {
     qint32 a = 0, b = 0;
     auto counters = [&] { return m_drv.tag(TagCounters, e) && m_drv.readWord(&a, e) && m_drv.readWord(&b, e); };
     auto word1 = [&](quint32 t) { return m_drv.tag(t, e) && m_drv.readWord(&a, e); };
     if (!m_drv.tag(TagMode, e) || !m_drv.word(0, e) || !m_drv.tag(TagRun, e) || !m_drv.word(0, e)) return false;
+    if (!gainSearch && !sample && !m_drv.tag(TagBackgroundRun, e)) return false;   // seen before a background's blocks
     const QByteArray p = encodeParams(r.params);
     QByteArray st20;
     if (!m_drv.tag(TagParams, e) || !m_drv.word(qint32(p.size()), e) || !m_drv.block(p, e) || !m_drv.tag(TagAcquisition, e) ||
@@ -247,28 +248,33 @@ bool SallyBench::round(const Round& r, bool gainSearch, double* signal, QString*
     if (gainSearch) {
         QByteArray d;
         if (!word1(TagMessages) || !m_drv.tag(TagStartB, e) || !m_drv.tag(TagStartA, e) || !word1(TagMessages) ||
-            !word1(TagBusy) || !counters() || !m_drv.tag(TagScanInfo, e) || !m_drv.readWord(&a, e) || !m_drv.readBlock(8, &d, e) ||
-            !counters())
+            !word1(TagBusy) || !counters() || !m_drv.tag(TagScanInfo, e) || !m_drv.readWord(&a, e) || !m_drv.readBlock(8, &d, e))
             return false;
+        if (!sample && !m_drv.tag(TagBackgroundGain, e)) return false;   // seen after a background's gain search
+        if (!counters()) return false;
         double v = 0;
         std::memcpy(&v, d.constData(), 8);
         if (signal) *signal = v;
         return true;
     }
-    return counters() && word1(TagMessages) && m_drv.tag(TagStartB, e) && m_drv.tag(TagStartA, e) && counters() &&
-           word1(TagMessages);
+    return counters() && word1(TagMessages) && m_drv.tag(TagStartB, e) && m_drv.tag(sample ? TagStartA : TagStartBackground, e) &&
+           counters() && word1(TagMessages);
 }
 
 bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                          QByteArray* specFile, Spectrum* sc, QString* e) {
     const int gain = run.sample ? s.gainSample : s.gainBackground;
+    for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement
+        qint32 a = 0, b = 0;
+        if (!m_drv.tag(TagCounters, e) || !m_drv.readWord(&a, e) || !m_drv.readWord(&b, e)) return false;
+    }
     int gainCode = code("GNS", QString::number(gain)).toInt();
     if (gain < 0) {   // automatic: a one-scan search first, then the gain the vendor software would pick
         double signal = 0;
-        if (!round(gainRound(s, run.sample), true, &signal, e)) return false;
+        if (!round(gainRound(s, run.sample), true, run.sample, &signal, e)) return false;
         gainCode = 7;   // TODO(sally): the vendor software's choice from the signal (seen 7 for no signal)
     }
-    if (!round(runRound(s, run.sample, gainCode), false, nullptr, e)) return false;
+    if (!round(runRound(s, run.sample, gainCode), false, run.sample, nullptr, e)) return false;
     // wait for the result
     BenchStatus st;
     st.state = QStringLiteral("SCN");
