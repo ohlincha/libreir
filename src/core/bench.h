@@ -34,6 +34,9 @@ public:
     virtual bool validate(const ScanSettings& s, QString* why) const = 0;
     virtual QStringList resolutions() const = 0;
     virtual ScanSettings defaults() const { return ScanSettings(); }
+    virtual bool hasVacuum() const { return true; }        // vent/evacuate and their states
+    virtual bool hasCheckSignal() const { return true; }
+    virtual QStringList unusedSettings() const { return {}; }   // settings this bench does not take (not shown)
     // the simulated sample in the beam (simulators only)
     virtual bool simSampleIn() const { return false; }
     virtual void setSimSample(bool) {}

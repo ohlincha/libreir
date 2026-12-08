@@ -1,5 +1,7 @@
 #include "gui/mainwindow.h"
 
+#include "core/sally.h"
+
 #include "core/methods.h"
 #include "core/spectrum.h"
 #include "gui/adminwindow.h"
@@ -206,7 +208,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     refresh();
     showSpectra();
     updateForUser();
-    m_login->reload(m_session.dataRoot(), "Harry");
+    m_login->reload(m_session.dataRoot(), instrumentName());
 }
 
 MainWindow::~MainWindow() {
@@ -242,10 +244,17 @@ QWidget* MainWindow::buildHeader() {
     m_instBox->setObjectName("instBox");
     m_instBox->addItem("Harry", "harry");
     m_instBox->addItem("Harry (simulator)", "sim");
+    m_instBox->addItem("Sally", "sally");
+    m_instBox->addItem("Sally (simulator)", "sally-sim");
     m_instBox->setToolTip("The spectrometer to connect to");
     m_instBox->setMinimumWidth(150);
-    m_instBox->setCurrentIndex(m_settings->value("gui/sim", false).toBool() ? 1 : 0);
-    connect(m_instBox, QOverload<int>::of(&QComboBox::activated), this, [this](int i) { m_settings->setValue("gui/sim", i == 1); });
+    {   // the last choice (before 0.5: a simulator flag)
+        const QString inst = m_settings->value("gui/instrument", m_settings->value("gui/sim", false).toBool() ? "sim" : "harry").toString();
+        m_instBox->setCurrentIndex(std::max(0, m_instBox->findData(inst)));
+    }
+    connect(m_instBox, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int) { m_settings->setValue("gui/instrument", m_instBox->currentData().toString()); });
+    m_session.setSallyFiles(m_settings->value("sally/files").toString());
     row->addWidget(m_instBox);
     m_connectBtn = new QPushButton("Connect");
     m_connectBtn->setObjectName("connectBtn");
@@ -660,7 +669,8 @@ QWidget* MainWindow::buildPanel() {
     v->addWidget(m_live);
 
     v->addSpacing(4);
-    v->addWidget(section("Sample compartment"));
+    m_vacSection = section("Sample compartment");
+    v->addWidget(m_vacSection);
     m_vacSample = new QLabel;
     m_vacSample->setTextFormat(Qt::RichText);
     v->addWidget(m_vacSample);
@@ -874,11 +884,13 @@ void MainWindow::buildMenus() {
     inst->addAction("&Connect…", this, &MainWindow::connectDialog);
     inst->addAction("Use the &simulator (no instrument)", this, [this] {
         if (m_session.isConnected()) run({{"cmd", "disconnect"}});
-        m_instBox->setCurrentIndex(1);
-        m_settings->setValue("gui/sim", true);
-        run({{"cmd", "connect"}, {"host", "sim"}});
+        const QString sim = m_instBox->currentData().toString().startsWith("sally") ? "sally-sim" : "sim";
+        m_instBox->setCurrentIndex(m_instBox->findData(sim));
+        m_settings->setValue("gui/instrument", sim);
+        run({{"cmd", "connect"}, {"host", sim}});
     });
     inst->addAction("&Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
+    m_filesAct = inst->addAction("Sally's instrument &files…", this, [this] { instrumentFilesDialog(); });
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
     inst->addSeparator();
@@ -948,6 +960,44 @@ void MainWindow::vacuumMenu(QMenu* m) {
     m->addAction("Evacuate the bench", m_evacB, &QPushButton::click);
 }
 
+QString MainWindow::instrumentName() const {
+    return m_settings->value("gui/instrument").toString().startsWith("sally") ? QStringLiteral("Sally") : QStringLiteral("Harry");
+}
+
+// Sally's board program, firmware and the bench's lists come with the instrument's original software: the owner points
+// LibreIR at that folder once; nothing is copied or shipped.
+bool MainWindow::instrumentFilesDialog() {
+    if (!m_session.isAdmin() && m_session.restricted()) {
+        QMessageBox::information(this, "Instrument files", "The administrator sets up Sally's instrument files.");
+        return false;
+    }
+    QMessageBox intro(QMessageBox::Information, "Sally's instrument files",
+                      "Sally needs three files from the instrument's original software on its PC: the interface "
+                      "board's program (os2acq.t84), the bench firmware (PCI*.0*) and the bench set-up (Ifs66vs.nta or "
+                      "Ifs66vs.nti). Choose the folder that holds them (the original software's program folder).",
+                      QMessageBox::Ok | QMessageBox::Cancel, this);
+    intro.button(QMessageBox::Ok)->setText("Choose folder…");
+    if (intro.exec() != QMessageBox::Ok) return false;
+    const QString dir = QFileDialog::getExistingDirectory(this, "Folder with Sally's instrument files",
+                                                          m_settings->value("sally/files", QDir::rootPath()).toString());
+    if (dir.isEmpty()) return false;
+    sally::BoardFiles f;
+    QString why;
+    if (!sally::readBoardFiles(dir, "Ifs66vs", &f, &why)) {
+        QMessageBox::warning(this, "Instrument files", why);
+        return false;
+    }
+    QStringList fw;
+    for (auto it = f.firmware.cbegin(); it != f.firmware.cend(); ++it)
+        fw << QStringLiteral("%1 (%2)").arg(it.key(), sally::firmwareVersions(it.value()).join(", "));
+    m_settings->setValue("sally/files", dir);
+    m_session.setSallyFiles(dir);
+    QMessageBox::information(this, "Instrument files",
+                             QStringLiteral("Found in %1:\n\nBoard program: %2\nFirmware: %3\nBench set-up: %4")
+                                 .arg(QDir::toNativeSeparators(dir), f.bootName, fw.join("; "), f.optionsName));
+    return true;
+}
+
 void MainWindow::connectDialog() {
     if (m_session.isConnected()) {   // the same button disconnects; asked only while a measurement runs
         if (m_session.state()["busy"].toBool() &&
@@ -956,9 +1006,15 @@ void MainWindow::connectDialog() {
         run({{"cmd", "disconnect"}});
         return;
     }
-    if (m_instBox->currentData().toString() == "sim") {
-        m_settings->setValue("gui/sim", true);
-        run({{"cmd", "connect"}, {"host", "sim"}});
+    const QString inst = m_instBox->currentData().toString();
+    m_settings->setValue("gui/instrument", inst);
+    if (inst == "sim" || inst == "sally-sim") {
+        run({{"cmd", "connect"}, {"host", inst}});
+        return;
+    }
+    if (inst == "sally") {   // the board's files from the instrument's original software, then the link
+        if (m_session.sallyFiles().isEmpty() && !instrumentFilesDialog()) return;
+        run({{"cmd", "connect"}, {"host", "sally"}});
         return;
     }
     QDialog d(this);
@@ -982,7 +1038,6 @@ void MainWindow::connectDialog() {
     v->addWidget(bb);
     if (d.exec() != QDialog::Accepted) return;
     if (m_session.isAdmin()) m_settings->setValue("gui/host", host->text());
-    m_settings->setValue("gui/sim", false);
     run({{"cmd", "connect"}, {"host", host->text().trimmed()}});
 }
 
@@ -1064,6 +1119,7 @@ void MainWindow::advancedDialog() {
         return f;
     };
     const bool admin = m_session.isAdmin();   // the administrator's groups are hidden for users
+    QList<QLabel*> benchSecs, rangeSecs;
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(22);
     grid->setVerticalSpacing(8);
@@ -1085,7 +1141,9 @@ void MainWindow::advancedDialog() {
         optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
         optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
         optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
-        optics->addRow(section("Acquired range"));
+        QLabel* rangeSec = section("Acquired range");
+        optics->addRow(rangeSec);
+        rangeSecs << rangeSec;
         optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
         optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
         auto* signal = form();
@@ -1095,7 +1153,9 @@ void MainWindow::advancedDialog() {
         signal->addRow("Preamp, background", combo("preamp_background", "PGN", "Preamplifier gain for background measurements and Check signal"));
         signal->addRow("High-pass filter", combo("high_pass", "HPF", "High-pass filter on the detector signal"));
         signal->addRow("Low-pass filter", combo("low_pass", "LPF", "Low-pass filter on the detector signal"));
-        signal->addRow(section("Bench"));
+        QLabel* benchSec = section("Bench");
+        signal->addRow(benchSec);
+        benchSecs << benchSec;
         signal->addRow("Wait for", combo("wait_ready", "RDX", "Wait until the spectrometer reports this as ready"));
         signal->addRow("External trigger", combo("trigger", "SON", "Start on an external trigger signal"));
         auto* acq = form();
@@ -1125,6 +1185,18 @@ void MainWindow::advancedDialog() {
     static const QSet<QString> optic = {"source", "beamsplitter", "filter", "detector", "velocity", "wanted_high", "wanted_low"},
                                sig = {"gain_sample", "gain_background", "preamp_sample", "preamp_background",
                                       "high_pass", "low_pass", "wait_ready", "trigger"};
+    {   // what this bench does not take is not shown (Sally has fewer settings than Harry)
+        QSet<QString> unused;
+        for (const QJsonValue& u : m_session.state()["capabilities"].toObject()["unused"].toArray()) unused << u.toString();
+        for (auto it = w.begin(); it != w.end(); ++it) {
+            if (!unused.contains(it.key())) continue;
+            it.value()->hide();
+            for (QLabel* l : d.findChildren<QLabel*>())
+                if (l->buddy() == it.value()) l->hide();
+        }
+        for (QLabel* l : benchSecs) l->setVisible(!unused.contains("wait_ready") || !unused.contains("trigger"));
+        for (QLabel* l : rangeSecs) l->setVisible(!unused.contains("wanted_high"));
+    }
     for (auto it = w.begin(); it != w.end(); ++it) {
         it.value()->setFixedWidth(optic.contains(it.key()) ? 285 : sig.contains(it.key()) ? 135 : 270);
         if (auto* c = qobject_cast<QComboBox*>(it.value())) c->view()->setMinimumWidth(320);
@@ -1134,7 +1206,7 @@ void MainWindow::advancedDialog() {
     connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &d, [&] {
-        const QJsonObject def = ScanSettings().toJson();
+        const QJsonObject def = m_session.state()["capabilities"].toObject()["defaults"].toObject();
         for (auto it = w.begin(); it != w.end(); ++it) {
             const QJsonValue x = def[it.key()];
             if (auto* c = qobject_cast<QComboBox*>(it.value()))
@@ -1198,9 +1270,11 @@ void MainWindow::refresh() {
     // instrument and Connect
     const bool simulated = connected && st["simulated"].toBool();
     m_instBox->setEnabled(!connected && !busy);
+    if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
     if (connected) {
         QSignalBlocker b(m_instBox);
-        m_instBox->setCurrentIndex(simulated ? 1 : 0);
+        const bool sally = st["instrument"].toString() == "sally";
+        m_instBox->setCurrentIndex(m_instBox->findData(sally ? (simulated ? "sally-sim" : "sally") : (simulated ? "sim" : "harry")));
     }
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)
@@ -1225,13 +1299,18 @@ void MainWindow::refresh() {
         const bool changing = state.endsWith("ing");
         return QStringLiteral("<b style='color:%1'>%2</b>%3").arg(changing ? th.accentHover.name() : th.text.name(), state, pr);
     };
-    m_vacLabel->parentWidget()->setVisible(connected);
+    const QJsonObject caps = st["capabilities"].toObject();
+    const bool hasVac = caps["vacuum"].toBool(true);   // Sally: not from LibreIR yet (hidden, not greyed out)
+    m_vacLabel->parentWidget()->setVisible(connected && hasVac);
+    for (QWidget* w : QList<QWidget*>{m_vacSection, m_vacSample, m_ventS, m_evacS}) w->setVisible(hasVac);
+    m_check->setVisible(caps["check_signal"].toBool(true));
+    m_unit->setEnabled(!caps["unused"].toArray().contains(QJsonValue("minutes")));   // Sally counts scans only
     m_vacLabel->setText("Sample compartment: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
                         " · bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
     m_vacSample->setText(connected ? vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]) : QStringLiteral("—"));
     m_vacBench->setText(connected ? vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]) : QStringLiteral("—"));
     for (QPushButton* b : {m_ventS, m_evacS, m_ventB, m_evacB}) b->setEnabled(connected && !busy);
-    m_benchBox->setVisible(m_session.isAdmin());   // hidden, not greyed out, for users
+    m_benchBox->setVisible(m_session.isAdmin() && hasVac);   // hidden, not greyed out, for users
     // background
     const QJsonObject bg = st["background"].toObject();
     // emptied, not hidden: hidden, its stretch went to the pill and the operator box
@@ -1286,7 +1365,8 @@ void MainWindow::refresh() {
         m_live->setChecked(s["live_view"].toBool());
     }
     {   // what differs from the vendor software's defaults on Harry, in words
-        const QJsonObject def = ScanSettings().toJson(), choices = st["capabilities"].toObject()["choices"].toObject();
+        const QJsonObject def = st["capabilities"].toObject()["defaults"].toObject(),
+                          choices = st["capabilities"].toObject()["choices"].toObject();
         struct K { const char* key; const char* list; const char* what; };
         static const K keys[] = {{"source", "SRC", "source"}, {"beamsplitter", "BMS", "beamsplitter"},
                                  {"filter", "OPF", "filter"}, {"detector", "DTC", "detector"}, {"velocity", "VEL", "velocity"},
@@ -1462,7 +1542,7 @@ void MainWindow::showSpectra() {
 void MainWindow::runDemo() {
     m_session.setSimTimeScale(0.05);
     if (!m_session.isConnected()) {
-        m_session.handle({{"cmd", "connect"}, {"host", "sim"}});
+        m_session.handle({{"cmd", "connect"}, {"host", qEnvironmentVariable("LIBREIR_DEMO_HOST", "sim")}});
         m_session.waitIdle(30000);
     }
     m_session.handle({{"cmd", "background"}});
@@ -1481,7 +1561,7 @@ void MainWindow::runDemo() {
 void MainWindow::setDemoPending() {
     m_demoPending = true;
     m_session.setSimTimeScale(0.05);
-    m_session.handle({{"cmd", "connect"}, {"host", "sim"}});
+    m_session.handle({{"cmd", "connect"}, {"host", qEnvironmentVariable("LIBREIR_DEMO_HOST", "sim")}});
 }
 
 void MainWindow::signIn(const User& user, bool admin) {
@@ -1543,7 +1623,7 @@ void MainWindow::signOut(const QString& how) {
     m_tabs->setCurrentIndex(0);
     message({});
     m_stack->setCurrentWidget(m_login);
-    m_login->reload(m_session.dataRoot(), "Harry");
+    m_login->reload(m_session.dataRoot(), instrumentName());
     updateForUser();
     refresh();
     showSpectra();
