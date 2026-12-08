@@ -940,7 +940,7 @@ void MainWindow::buildMenus() {
                            "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "Tested with: Harry (connection, background, sample, vacuum).<br><br>"
+                           "Tested with: Harry (connection, background, sample, vacuum). Sally: simulator only.<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
     });
