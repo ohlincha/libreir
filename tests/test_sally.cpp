@@ -1,5 +1,7 @@
 // Sally: the owner's files (synthetic stand-ins here), option lists, parameter blocks, and the boot against the simulator.
 #include "core/sally.h"
+#include "core/session.h"
+#include "core/sallybench.h"
 
 #include <QTemporaryDir>
 #include <QtTest>
@@ -142,6 +144,64 @@ private slots:
         QCOMPARE(y.size(), h.points);
         QVERIFY(h.points > 1800 && h.points < 1900);   // 4000-400 cm-1 at 1.93 cm-1
         QVERIFY(h.firstX > h.lastX);
+    }
+
+    // the session on the simulated Sally (no owner's files: the simulator's stand-ins)
+    void sessionOnSimulator() {
+        QTemporaryDir data;
+        Session s(data.path());
+        s.setPollInterval(0);
+        QJsonObject r = s.handle({{"cmd", "connect"}, {"host", "sally-sim"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(20000));
+        QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
+        const QJsonObject st = s.state();
+        QCOMPARE(st["instrument"].toString(), QString("sally"));
+        QCOMPARE(st["identity"].toObject()["instrument"].toString(), QString("Sally"));
+        QCOMPARE(st["settings"].toObject()["aperture_um"].toInt(), 12000);   // Sally's defaults, LibreIR's units
+        const QJsonArray apt = st["capabilities"].toObject()["choices"].toObject()["APT"].toArray();
+        QCOMPARE(apt.size(), 16);
+        QCOMPARE(apt.last().toObject()["code"].toString(), QString("12000"));
+        QVERIFY(!s.handle({{"cmd", "set"}, {"aperture_um", 11000}})["ok"].toBool());   // not one of the bench's
+        QVERIFY(s.handle({{"cmd", "set"}, {"aperture_um", 10000}, {"gain_background", 8}, {"gain_sample", 8}})["ok"].toBool());
+        r = s.handle({{"cmd", "background"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+        r = s.handle({{"cmd", "measure"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        const Spectrum a = s.shown();
+        QCOMPARE(a.ordinate, kAbs);
+        double x, y;
+        QVERIFY(strongestBand(a, &x, &y, 650, 750));
+        QVERIFY(std::abs(x - 698) < 4);
+        QVERIFY(std::abs(y - 1.2) < 0.1);
+        // automatic gain: the one-scan search first
+        QVERIFY(s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+    }
+
+    void blocks() {
+        // the run's blocks as the vendor software sent them with its defaults (4 cm-1, 32 scans, 4000-400, laser 15799.71)
+        BoardFiles f;
+        f.options = kOptions;
+        SallyBench b(std::make_unique<BoardSimulator>(), f, nullptr);
+        ScanSettings s = b.defaults();
+        const auto r = b.runRound(s, true, 7);
+        QCOMPARE(r.acquisition.size(), 108);
+        QCOMPARE(r.processing.size(), 404);
+        QCOMPARE(qFromLittleEndian<qint32>(r.acquisition.constData() + 0x10), 3664);
+        QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x44), 8192);
+        s.resolution = 2;
+        const auto r2 = b.runRound(s, true, 7);
+        QCOMPARE(qFromLittleEndian<qint32>(r2.acquisition.constData() + 0x10), 7220);
+        QCOMPARE(qFromLittleEndian<qint32>(r2.processing.constData() + 0x44), 16384);
+        QCOMPARE(SallyBench::interferogramPoints(4, 15799.71), 3664);
     }
 };
 

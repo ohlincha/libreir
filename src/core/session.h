@@ -7,6 +7,7 @@
 #include "core/baseline.h"
 #include "core/spectrum.h"
 #include "core/trafficlog.h"
+#include "core/bench.h"
 #include "core/harry.h"
 
 #include <QJsonObject>
@@ -72,6 +73,9 @@ public:
     // they go to the bench with the next measurement, as always
     void loadDefaults();
     QString sampleName() const { return m_sampleName; }
+    // Sally: the folder of the owner's copy of the vendor software (board program, firmware, the bench's lists)
+    void setSallyFiles(const QString& dir) { m_sallyFiles = dir; }
+    QString sallyFiles() const { return m_sallyFiles; }
     void setSampleName(const QString& n) { m_sampleName = n; }
 
 signals:
@@ -107,9 +111,9 @@ private:
     QThread* m_worker = nullptr;
     QObject* m_workerObj = nullptr;
     QTimer* m_pollTimer = nullptr;
-    std::unique_ptr<HttpTransport> m_io;
-    std::unique_ptr<HarryDriver> m_driver;
-    std::shared_ptr<HarrySimulator> m_sim;
+    std::unique_ptr<Bench> m_driver;   // Harry or Sally (or a simulator of either)
+    QString m_sallyFiles;              // the folder with the owner's board files for Sally
+    QString m_settingsKind = QStringLiteral("harry");   // the kind of bench m_settings' codes are for
     std::atomic_bool m_busy{false}, m_stop{false}, m_abort{false};
     bool m_connected = false;
     QString m_host, m_job, m_lastJob, m_lastError;

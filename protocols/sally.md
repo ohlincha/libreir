@@ -1,0 +1,78 @@
+# Sally: the protocol
+
+Sally is an older vacuum bench. The PC talks to an interface board in the bench over a 4-wire serial link
+(two data lines and three control lines: reset, analyse, error). The board runs a program that the PC sends at
+connect time; that program, the bench firmware file and the bench's option lists come with the owner's copy of the
+vendor software, and LibreIR reads them from there (Instrument files…). LibreIR does not ship them.
+
+Worked out from the vendor software's link library and measurement code, and from the vendor software running in a
+virtual machine against a stand-in link library that logs every call (2026-12-08). **Seen** = in those logs;
+**read** = from the code; **inferred** = worked out. Nothing here has been tried on the bench yet.
+
+## Link (read)
+
+- Bytes both ways; each byte acknowledged by the hardware (a standard 10/20 Mbit/s transputer link).
+- Control lines as the vendor's link driver numbers them: `0x10` read (bit 0 clear = error), `0x14` written
+  (0, 0x40), `7` written (1). Reset before the boot.
+- Words are 32-bit little endian. A command is one word (the *tag*) followed by its fixed blocks.
+
+## Boot (read)
+
+1. Size the board memory with the transputer boot-link control bytes: `0` poke (address, word), `1` peek
+   (address → word). A test word at `0x800ffffc + n·0x100000` that reads back (and does not appear at
+   `0x800ffffc`) means megabyte *n* exists.
+2. Send the board program: the first 100 bytes, line `0x14` = 0, then the rest in 10 000-byte pieces. Read line
+   `0x10`: bit 0 clear = error.
+3. Words `0xaaaaaaaa`, `6`, memory size in bytes, `0xd3` → one word (version). Then `0xdf` → length + text; the
+   bench's firmware version follows `EPR VSN`.
+4. The firmware file whose header lists that version (header: a count, the versions, the file name, then Intel HEX):
+   words `1`, length, the whole file as it is; line `0x14` = 0x40; words `0x64`, `0xd4` → 20 bytes; line `0x14` = 0.
+5. If the board asks for it: line `7` = 1, wait 100 ms, word `0x78`. Then `5` and one word.
+
+## Commands (seen unless noted)
+
+| Tag | PC sends after the tag | Board answers |
+|---|---|---|
+| 0x02 | length, then named parameters: name (4 bytes), type (2, = 0), length (2, = 2), value (4); ends with `END` and 8 zero bytes | — |
+| 0x03 | 108 bytes: acquisition (interferogram points at +0x10 and +0x38, scans at +0x20, ...) | — |
+| 0x04 | 404 bytes: processing (range as doubles at +0x08/+0x10, laser/2 at +0x20 and +0x30, apodisation at +0x40, FT size at +0x44, sample name at +0x84) | — |
+| 0x06, 0x12 | one word | — |
+| 0x0b | count n | one word; then the PC sends a 152-byte parameter block and n floats |
+| 0x6b | length, text (`CHK501=0\r\0`): a text command for the bench | length, text |
+| 0x68, 0x6f, 0x79 | — | — |
+| 0xc9 | — | one word, one double |
+| 0xd3 | — | one word |
+| 0xd4 | — | 20 bytes |
+| 0xd9 | — | one word: 1 = a result is waiting |
+| 0xda | — | one word (0: on this processor; else the link to switch to), the 152-byte parameter block, one word, n, n floats |
+| 0xdc | — | one word: 1 = busy |
+| 0xde | — | two words |
+| 0xdf | — | length, text |
+| 0xe1 | — | a count, then the messages |
+
+The 152-byte parameter block (read): +0x0c points, +0x20 laser wavenumber, +0x48 first x, +0x50 last x (cm⁻¹),
++0x58 minimum y, +0x60 maximum y, +0x68 scale. The result is a single channel: the board does the FT.
+
+## Named parameters (tag 0x02, seen)
+
+Codes are indices into the bench's option lists (the `[KEY]` sections of the owner's option-list file:
+`VALUES=*!code=name@...`, `*` = offered on this bench).
+
+| Name | Meaning | Default seen |
+|---|---|---|
+| APT | aperture (15 = 12 mm, 14 = 10 mm) | 15 |
+| CHN | measurement channel (1 = front) | 1 |
+| DTC | detector (1 = DTGS) | 1 |
+| LPF | low-pass filter (0 = open) | 0 |
+| SRC | source (0 = MIR) | 0 |
+| VEL | scanner velocity (6 = 10 kHz) | 6 |
+| GNS | signal gain (0 while the automatic gain is found, then the gain chosen) | 0, 7 |
+| SGP, SGW | | 0 |
+| XAS, SAS | | 2/4, 6953/7842 |
+
+## A measurement (seen; the vendor software's order)
+
+1. Gain search (automatic gain): `de` `de`, `12`+0, `6`+0, `2` parameters (GNS=0), `3` (2000 points, 1 scan),
+   `4` (full range, FT size 4096), `dc`, `e1`, `6f`, `d4`, `e1`, `79`, `68`, `e1`, `dc`, `de`, `c9` (the signal), `de`.
+2. The run: `12`, `6`, `2` (the gain found), `3`, `4`, `dc`, `e1`, `6f`, `d4`, `de`, `e1`, `79`, `68`, `de`, `e1`,
+   then poll `dc`/`d9` until `d9` = 1, `de`, `da` (the result).

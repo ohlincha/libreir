@@ -163,6 +163,8 @@ public:
     QString describe() const override { return QStringLiteral("simulated Sally"); }
     bool isSimulated() const override { return true; }
     void setMemoryMB(int mb) { m_memMB = mb; }
+    void setSample(bool in) { m_sample = in; }   // a polystyrene film in the beam
+    bool sampleIn() const { return m_sample; }
     QStringList benchCommands() const { return m_benchCommands; }   // texts received with 0x6b
     QVector<Param> lastParams() const { return m_params; }
     QByteArray lastAcquisition() const { return m_acq; }
@@ -191,6 +193,7 @@ private:
     int m_runs = 0;
     bool m_started = false;
     int m_uploadCount = 0;
+    bool m_sample = false;
 };
 
 }  // namespace sally
