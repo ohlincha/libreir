@@ -223,6 +223,11 @@ private slots:
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
         QCOMPARE(board->tags().join(' '),
                  QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+        // a fixed gain: no search, the run straight away (recorded with gain x1, GNS 0)
+        board->clearTags();
+        s.gainSample = 1;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
     }
 
     void blocks() {
