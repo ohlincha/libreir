@@ -54,7 +54,7 @@ SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, Traf
             if ((it.key() == "APT" && ours.toInt() <= 0) || (it.key() == "VEL" && c.code.toInt() < 0)) continue;   // "Variable"
             if (m_toBench[it.key()].contains(ours)) continue;   // the first of equal codes ("MIR-Source" and its local name)
             m_toBench[it.key()][ours] = c.code;
-            mine.push_back({ours, c.name});
+            mine.push_back({ours, it.key() == "VEL" ? ours + QStringLiteral(" kHz") : c.name});
         }
         // LibreIR's list names: gains under GNS (one list for sample and background, as on Harry)
         const QString key = it.key() == "SGN" ? QStringLiteral("GNS") : it.key();
@@ -86,6 +86,11 @@ ScanSettings SallyBench::defaults() const {
     s.wantedLow = 0;
     s.liveView = false;
     return s;
+}
+
+QStringList SallyBench::unusedSettings() const {
+    return {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
+            "acquisition", "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes"};
 }
 
 QStringList SallyBench::resolutions() const { return {"0.5", "1", "2", "4", "8", "16", "32"}; }
@@ -298,6 +303,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
         out.y[i] = y[i] * (h.scale != 0 ? h.scale : 1.0);
     }
     out.meta["scans"] = s.scans;
+    out.meta["resolution"] = s.resolution;
     out.meta["instrument"] = "Sally";
     *sc = out;
     // a spectrometer file with the single channel and its parameters, as LibreIR keeps measured data

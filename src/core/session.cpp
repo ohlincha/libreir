@@ -215,7 +215,11 @@ QJsonObject Session::state() const {
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", QJsonArray{16, 32}},
-                                    {"choices", harry::choicesToJson(m_choices)}};
+                                    {"choices", harry::choicesToJson(m_choices)},
+                                    {"vacuum", !m_driver || m_driver->hasVacuum()},
+                                    {"check_signal", !m_driver || m_driver->hasCheckSignal()},
+                                    {"unused", QJsonArray::fromStringList(m_driver ? m_driver->unusedSettings() : QStringList())},
+                                    {"defaults", (m_driver ? m_driver->defaults() : ScanSettings()).toJson()}};
     if (!m_method.isEmpty())
         o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
                                   {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==

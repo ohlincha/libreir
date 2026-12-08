@@ -24,6 +24,9 @@ public:
     bool validate(const ScanSettings& s, QString* why) const override;
     QStringList resolutions() const override;
     ScanSettings defaults() const override;
+    bool hasVacuum() const override { return false; }   // not from LibreIR yet
+    bool hasCheckSignal() const override { return false; }
+    QStringList unusedSettings() const override;
     bool simSampleIn() const override;
     void setSimSample(bool in) override;
 
