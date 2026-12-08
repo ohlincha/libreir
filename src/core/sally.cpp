@@ -561,8 +561,17 @@ void BoardSimulator::process() {
             float mn = 1e30f, mx = -1e30f;
             for (int i = 0; i < h.points; ++i) {
                 const double x = h.firstX - i * dx;
-                float v = float(std::exp(-std::pow((x - 1900) / 1500, 2)) * (1 - 0.3 * std::exp(-std::pow((x - 2350) / 12, 2))) *
-                                (1 - 0.2 * std::exp(-std::pow((x - 1600) / 30, 2))));
+                double v0 = std::exp(-std::pow((x - 1900) / 1500, 2)) * (1 - 0.3 * std::exp(-std::pow((x - 2350) / 12, 2))) *
+                            (1 - 0.2 * std::exp(-std::pow((x - 1600) / 30, 2)));
+                if (m_sample) {   // polystyrene: absorbance bands (cm-1, A, half width)
+                    static const double bands[][3] = {{698, 1.2, 6}, {756, 0.8, 5}, {1028, 0.3, 4}, {1452, 0.5, 5},
+                                                      {1493, 0.7, 5}, {1601, 0.3, 4}, {2850, 0.5, 10}, {2923, 0.8, 12},
+                                                      {3026, 0.6, 8}, {3060, 0.4, 8}};
+                    double a = 0;
+                    for (const auto& b : bands) a += b[1] * std::exp(-std::pow((x - b[0]) / b[2], 2));
+                    v0 *= std::pow(10.0, -a);
+                }
+                const float v = float(v0);
                 mn = qMin(mn, v);
                 mx = qMax(mx, v);
                 std::memcpy(y.data() + 4 * i, &v, 4);

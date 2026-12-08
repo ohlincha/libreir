@@ -1,0 +1,373 @@
+#include "core/sallybench.h"
+
+#include "core/specfile.h"
+#include "core/trafficlog.h"
+
+#include <QDateTime>
+#include <QThread>
+#include <QtEndian>
+#include <cmath>
+#include <cstring>
+
+namespace ir {
+
+using namespace sally;
+
+namespace {
+bool fail(QString* e, const QString& m) {
+    if (e) *e = m;
+    return false;
+}
+void putI(QByteArray& b, int o, qint32 v) { qToLittleEndian<qint32>(v, b.data() + o); }
+void putD(QByteArray& b, int o, double v) { std::memcpy(b.data() + o, &v, 8); }
+void putS(QByteArray& b, int o, const QByteArray& s, int max) { std::memcpy(b.data() + o, s.constData(), size_t(qMin(max, int(s.size())))); }
+
+// "12 mm" / "0.25mm" -> 12000 / 250 um; "6 ; 10.0 KHz" -> "10.0"; gains "1".."128" -> the factor
+int umOf(const QString& name) {
+    QString t = name;
+    t.remove("mm").remove(' ');
+    bool ok = false;
+    const double mm = t.toDouble(&ok);
+    return ok ? int(std::lround(mm * 1000)) : -1;
+}
+QString khzOf(const QString& name) {
+    const int semi = name.indexOf(';');
+    QString t = semi >= 0 ? name.mid(semi + 1) : name;
+    t = t.toUpper().remove("KHZ").trimmed();
+    return t;
+}
+}  // namespace
+
+// ---- the bench's lists in LibreIR's terms
+SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, TrafficLog* log)
+    : m_link(std::move(link)), m_drv(m_link.get()), m_files(files), m_log(log) {
+    m_lists = parseOptions(files.options);
+    m_laser = laserSetup(files.options);
+    const Choices bench = offeredChoices(m_lists);
+    for (auto it = bench.cbegin(); it != bench.cend(); ++it) {
+        QVector<Choice> mine;
+        for (const Choice& c : it.value()) {
+            QString ours = c.code;
+            if (it.key() == "APT") ours = QString::number(umOf(c.name));
+            else if (it.key() == "VEL") ours = khzOf(c.name);
+            else if (it.key() == "SGN" || it.key() == "RGN") ours = c.code.toInt() < 0 ? QStringLiteral("-1") : QString::number(1 << c.code.toInt());
+            if ((it.key() == "APT" && ours.toInt() <= 0) || (it.key() == "VEL" && c.code.toInt() < 0)) continue;   // "Variable"
+            if (m_toBench[it.key()].contains(ours)) continue;   // the first of equal codes ("MIR-Source" and its local name)
+            m_toBench[it.key()][ours] = c.code;
+            mine.push_back({ours, c.name});
+        }
+        // LibreIR's list names: gains under GNS (one list for sample and background, as on Harry)
+        const QString key = it.key() == "SGN" ? QStringLiteral("GNS") : it.key();
+        if (it.key() == "RGN") continue;
+        m_choices.insert(key, mine);
+        if (key == "GNS") m_toBench["GNS"] = m_toBench.value("SGN");
+    }
+}
+
+QString SallyBench::code(const QString& list, const QString& ours) const { return m_toBench.value(list).value(ours); }
+
+ScanSettings SallyBench::defaults() const {
+    // the vendor software's experiment defaults on Sally (seen 2026-12-08)
+    ScanSettings s;
+    s.resolution = 4;
+    s.scans = 32;
+    s.low = 400;
+    s.high = 4000;
+    s.apertureUm = 12000;
+    s.source = 0;
+    s.detector = 1;
+    s.velocity = "10.0";
+    s.lowPass = "0";
+    s.gainSample = s.gainBackground = -1;
+    s.beamsplitter = -1;
+    s.acquisition = "SD";
+    s.phaseResolution = 32;
+    s.wantedHigh = 7899.85;
+    s.wantedLow = 0;
+    s.liveView = false;
+    return s;
+}
+
+QStringList SallyBench::resolutions() const { return {"0.5", "1", "2", "4", "8", "16", "32"}; }
+
+bool SallyBench::validate(const ScanSettings& s, QString* why) const {
+    auto inList = [&](const QString& key, const QString& v) { return !m_toBench.contains(key) || m_toBench[key].contains(v); };
+    if (!resolutions().contains(QString::number(s.resolution))) return fail(why, "resolution: " + resolutions().join(", ") + " cm-1");
+    if (s.minutes > 0) return fail(why, "Sally counts scans (no measuring for a time yet)");
+    if (s.scans < 1 || s.scans > 10000) return fail(why, "scans: 1 to 10000");
+    if (s.low < 0 || s.high > 7900 || s.low >= s.high) return fail(why, "range: within 0 to 7900 cm-1, low below high");
+    if (!inList("APT", QString::number(s.apertureUm))) return fail(why, "aperture: one of the bench's");
+    if (!inList("SRC", QString::number(s.source))) return fail(why, "source: one of the bench's");
+    if (!inList("DTC", QString::number(s.detector))) return fail(why, "detector: one of the bench's");
+    if (!inList("VEL", s.velocity)) return fail(why, "velocity: one of the bench's");
+    if (!inList("LPF", s.lowPass)) return fail(why, "low-pass filter: one of the bench's");
+    if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
+        return fail(why, "gain: one of the bench's (-1 automatic)");
+    if (s.repeat < 1 || s.repeat > 100) return fail(why, "repeat: 1 to 100");
+    return true;
+}
+
+// ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
+int SallyBench::interferogramPoints(double resolution, double laser) {
+    // single-sided, 108 points before the centre burst; after it a whole number of 16 cm-1 blocks of 0.9 laser/16
+    // points (seen: 3664 at 4 cm-1, 7220 at 2 cm-1, laser 15799.71)
+    const int block = int(std::ceil(0.9 * laser / 16));
+    return 108 + int(std::lround(block * 16 / resolution));
+}
+
+int SallyBench::ftSize(int points) {
+    int n = 1024;
+    while (n < 2 * points) n *= 2;
+    return n;
+}
+
+SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) const {
+    Round r = runRound(s, sample, 0);
+    const double laser = laserFor(m_toBench.value("CHN").value("1", "1").toInt());
+    // one scan of 2000 points over the whole range, FT size 4096 (seen)
+    putI(r.acquisition, 0x04, 0);
+    putI(r.acquisition, 0x10, 2000);
+    putI(r.acquisition, 0x20, 1);
+    putI(r.acquisition, 0x28, 0);
+    putI(r.acquisition, 0x38, 4000);
+    putI(r.processing, 0x04, 0);
+    putD(r.processing, 0x08, 0);
+    putD(r.processing, 0x10, laser);
+    putD(r.processing, 0x20, laser);
+    putD(r.processing, 0x30, laser);
+    putD(r.processing, 0x38, laser / 15798.0);
+    putI(r.processing, 0x44, 4096);
+    putI(r.processing, 0x48, -2000);
+    for (Param& p : r.params) {
+        if (p.name == "XAS") p.value = 2;
+        if (p.name == "SAS") p.value = 6953;
+    }
+    return r;
+}
+
+SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int gainCode) const {
+    Round r;
+    const int chn = 1;   // front (the channel list is not offered yet)
+    const double laser = laserFor(chn);
+    const double half = laser / 2;
+    const int points = interferogramPoints(s.resolution, laser);
+    auto bench = [&](const char* list, const QString& ours, int dflt) {
+        const QString c = code(list, ours);
+        return c.isEmpty() ? dflt : c.toInt();
+    };
+    r.params = {{"APT", bench("APT", QString::number(s.apertureUm), 15)},
+                {"CHN", chn},
+                {"DTC", bench("DTC", QString::number(s.detector), 1)},
+                {"LPF", bench("LPF", s.lowPass, 0)},
+                {"SRC", bench("SRC", QString::number(s.source), 0)},
+                {"VEL", bench("VEL", s.velocity, 6)},
+                {"GNS", gainCode},
+                {"SGP", 0},
+                {"SGW", 0},
+                {"XAS", 4},
+                {"SAS", 7842}};
+    Q_UNUSED(sample);
+    r.acquisition = QByteArray(108, '\0');
+    putI(r.acquisition, 0x00, 3);
+    putI(r.acquisition, 0x04, 7);
+    putI(r.acquisition, 0x10, points);
+    putI(r.acquisition, 0x14, 4);
+    putS(r.acquisition, 0x18, "SN", 4);
+    putS(r.acquisition, 0x1c, "NO", 4);
+    putI(r.acquisition, 0x20, s.scans);
+    putI(r.acquisition, 0x24, 1);
+    putI(r.acquisition, 0x28, 60);
+    putD(r.acquisition, 0x30, 60.0);
+    putI(r.acquisition, 0x38, points);
+    putI(r.acquisition, 0x44, 1);
+    putI(r.acquisition, 0x48, 1);
+    putI(r.acquisition, 0x54, 1);
+    putI(r.acquisition, 0x60, 1);
+    r.processing = QByteArray(404, '\0');
+    putS(r.processing, 0x00, "TR", 4);
+    putI(r.processing, 0x04, int(s.phaseResolution));
+    putD(r.processing, 0x08, s.high);
+    putD(r.processing, 0x10, s.low);
+    putD(r.processing, 0x20, half);
+    putD(r.processing, 0x30, half);
+    putD(r.processing, 0x38, half / 15798.0);
+    putS(r.processing, 0x40, "B3", 4);
+    putI(r.processing, 0x44, ftSize(points));
+    putI(r.processing, 0x48, -111);
+    putS(r.processing, 0x4c, "ML", 4);
+    putI(r.processing, 0x50, 222);
+    putI(r.processing, 0x54, 256);
+    putI(r.processing, 0x5c, 1);
+    putS(r.processing, 0x60, "NO", 4);
+    putS(r.processing, 0x84, "sample", 32);
+    return r;
+}
+
+// ---- connect
+bool SallyBench::connectBench(QJsonObject* identity, QString* error) {
+    if (m_log) m_log->note("Sally: booting the interface board from " + m_files.folder);
+    if (!m_drv.boot(m_files, &m_version, error, [this](const QString& n) { if (m_log) m_log->note(n); })) return false;
+    // then as the vendor software: version, its text, the bench check, messages, counters
+    qint32 w = 0;
+    QString vsn, reply;
+    if (!m_drv.tag(TagVersion, error) || !m_drv.readWord(&w, error) || !m_drv.versionText(&vsn, error) ||
+        !m_drv.benchCommand("CHK501=0", &reply, error))
+        return false;
+    if (identity)
+        *identity = QJsonObject{{"instrument", "Sally"}, {"model", "IFS 66v/S"}, {"firmware", m_version},
+                                {"board_memory_mb", m_drv.memoryMB()}, {"board_files", m_files.folder}};
+    return true;
+}
+
+bool SallyBench::status(BenchStatus* st, QString*) {
+    // no status page: idle unless measuring (the vendor software does not poll the board while idle)
+    st->state = QStringLiteral("IDL");
+    return true;
+}
+
+// one round: blocks, start, then (gain search) the signal or (run) wait for the result
+bool SallyBench::round(const Round& r, bool gainSearch, double* signal, QString* e) {
+    qint32 a = 0, b = 0;
+    auto counters = [&] { return m_drv.tag(TagCounters, e) && m_drv.readWord(&a, e) && m_drv.readWord(&b, e); };
+    auto word1 = [&](quint32 t) { return m_drv.tag(t, e) && m_drv.readWord(&a, e); };
+    if (!m_drv.tag(TagMode, e) || !m_drv.word(0, e) || !m_drv.tag(TagRun, e) || !m_drv.word(0, e)) return false;
+    const QByteArray p = encodeParams(r.params);
+    QByteArray st20;
+    if (!m_drv.tag(TagParams, e) || !m_drv.word(qint32(p.size()), e) || !m_drv.block(p, e) || !m_drv.tag(TagAcquisition, e) ||
+        !m_drv.block(r.acquisition, e) || !m_drv.tag(TagProcessing, e) || !m_drv.block(r.processing, e))
+        return false;
+    if (!word1(TagBusy) || !word1(TagMessages) || !m_drv.tag(TagReady, e) || !m_drv.tag(TagStatusD4, e) ||
+        !m_drv.readBlock(20, &st20, e))
+        return false;
+    if (gainSearch) {
+        QByteArray d;
+        if (!word1(TagMessages) || !m_drv.tag(TagStartB, e) || !m_drv.tag(TagStartA, e) || !word1(TagMessages) ||
+            !word1(TagBusy) || !counters() || !m_drv.tag(TagScanInfo, e) || !m_drv.readWord(&a, e) || !m_drv.readBlock(8, &d, e) ||
+            !counters())
+            return false;
+        double v = 0;
+        std::memcpy(&v, d.constData(), 8);
+        if (signal) *signal = v;
+        return true;
+    }
+    return counters() && word1(TagMessages) && m_drv.tag(TagStartB, e) && m_drv.tag(TagStartA, e) && counters() &&
+           word1(TagMessages);
+}
+
+bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+                         QByteArray* specFile, Spectrum* sc, QString* e) {
+    const int gain = run.sample ? s.gainSample : s.gainBackground;
+    int gainCode = code("GNS", QString::number(gain)).toInt();
+    if (gain < 0) {   // automatic: a one-scan search first, then the gain the vendor software would pick
+        double signal = 0;
+        if (!round(gainRound(s, run.sample), true, &signal, e)) return false;
+        gainCode = 7;   // TODO(sally): the vendor software's choice from the signal (seen 7 for no signal)
+    }
+    if (!round(runRound(s, run.sample, gainCode), false, nullptr, e)) return false;
+    // wait for the result
+    BenchStatus st;
+    st.state = QStringLiteral("SCN");
+    QElapsedTimer clock;
+    clock.start();
+    const double est = s.estimateSeconds();
+    for (;;) {
+        qint32 busy = 0, ready = 0, a = 0, b = 0;
+        if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
+            return false;
+        if (ready == 1) {
+            if (!m_drv.tag(TagCounters, e) || !m_drv.readWord(&a, e) || !m_drv.readWord(&b, e)) return false;
+            break;
+        }
+        if (run.abort && *run.abort) return fail(e, "aborted");
+        if (stop) return fail(e, "stopped (Sally keeps no partial result yet)");
+        if (progress) progress(int(std::min(0.99, clock.elapsed() / 1000.0 / std::max(1.0, est)) * s.scans), s.scans, st);
+        if (clock.elapsed() > 60000 + 3000 * est) return fail(e, "no result from the bench (timed out)");
+        QThread::msleep(m_link->isSimulated() ? 1 : 200);
+    }
+    DataHeader h;
+    QVector<float> y;
+    if (!m_drv.readData(&h, &y, e)) return false;
+    if (h.points < 2 || y.size() != h.points) return fail(e, "the result is empty");
+    Spectrum out;
+    out.ordinate = kSingleChannel;
+    out.x.resize(h.points);
+    out.y.resize(h.points);
+    const double dx = (h.lastX - h.firstX) / (h.points - 1);
+    for (int i = 0; i < h.points; ++i) {
+        out.x[i] = h.firstX + dx * i;
+        out.y[i] = y[i] * (h.scale != 0 ? h.scale : 1.0);
+    }
+    out.meta["scans"] = s.scans;
+    out.meta["instrument"] = "Sally";
+    *sc = out;
+    // a spectrometer file with the single channel and its parameters, as LibreIR keeps measured data
+    SpecFile f;
+    SpecBlock data;
+    data.type = run.sample ? 0x0407 : 0x040b;
+    data.data = y;
+    SpecBlock par;
+    par.isParams = true;
+    par.type = run.sample ? 0x0417 : 0x041b;
+    par.params = {{"NPT", h.points}, {"FXV", h.firstX}, {"LXV", h.lastX}, {"CSF", h.scale}, {"MXY", h.maxY}, {"MNY", h.minY},
+                  {"DAT", QDateTime::currentDateTime().toString("dd/MM/yyyy")}, {"TIM", QDateTime::currentDateTime().toString("hh:mm:ss")}};
+    SpecBlock acq;
+    acq.isParams = true;
+    acq.type = 0x30;
+    acq.params = {{"NSS", s.scans}, {"RES", s.resolution}};
+    f.blocks = {data, par, acq};
+    if (specFile) *specFile = writeSpecFile(f);
+    if (progress) progress(s.scans, s.scans, st);
+    return true;
+}
+
+bool SallyBench::checkSignal(const ScanSettings&, const Preview&, const std::atomic_bool&, int, QString* e) {
+    return fail(e, "Check signal is not available on Sally yet.");
+}
+
+bool SallyBench::vacuum(int, QString* e) { return fail(e, "Venting and evacuating Sally from LibreIR is not available yet."); }
+
+bool SallyBench::simSampleIn() const {
+    auto* sim = dynamic_cast<BoardSimulator*>(m_link.get());
+    return sim && sim->sampleIn();
+}
+void SallyBench::setSimSample(bool in) {
+    if (auto* sim = dynamic_cast<BoardSimulator*>(m_link.get())) sim->setSample(in);
+}
+
+// ---- making one
+std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* log, const QString& folder, QString* error) {
+    const bool sim = host.endsWith("-sim", Qt::CaseInsensitive);
+    BoardFiles files;
+    QString why;
+    if (!readBoardFiles(folder, QStringLiteral("Ifs66vs"), &files, &why)) {
+        if (!sim) {
+            if (error) *error = folder.isEmpty() ? QStringLiteral("Sally needs the instrument files: choose their folder first.") : why;
+            return nullptr;
+        }
+        // the simulator without the owner's files: stand-ins of the same shape, and LibreIR's own lists
+        files = BoardFiles();
+        files.folder = QStringLiteral("(simulated)");
+        files.bootName = QStringLiteral("simulated");
+        files.boot = QByteArray(200, '\x37');
+        files.firmware.insert(QStringLiteral("simulated"), "1\r\nUIB2.09\r\nsimulated\r\n:00000001FF\r\n");
+        files.options =
+            "[APT]\nVALUES=*!0=0.25mm@*!1=0.5 mm@*!2=1.0 mm@*!3=1.5 mm@*!4=2.0 mm@*!5=2.5 mm@*!6=3.0 mm@*!7=3.5 mm@*!8=4 mm@"
+            "*!9=5 mm@*!10=6 mm@*!11=7 mm@*!12=8 mm@*!13=9 mm@*!14=10 mm@*!15=12 mm@\nENABLED=1\n"
+            "[DTC]\nVALUES=*!0=Test signal@*!1=DTGS@\nENABLED=1\n"
+            "[SRC]\nVALUES=*!0=MIR@\nENABLED=1\n"
+            "[VEL]\nVALUES=*!4=4 ;  5.0 KHz@*!5=5 ;  7.5 KHz@*!6=6 ; 10.0 KHz@*!7=7 ; 20.0 KHz@*!8=8 ; 40.0 KHz@\nENABLED=1\n"
+            "[LPF]\nVALUES=*!0=Open@*!1=16 kHz@\nENABLED=1\n"
+            "[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@*!5=32@*!6=64@*!7=128@\nENABLED=1\n"
+            "[INSTRUMENT]\nLWN=15798.0\n";
+    }
+    std::unique_ptr<Link> link;
+    if (sim) {
+        link = std::make_unique<BoardSimulator>();
+    } else {
+        if (error) *error = QStringLiteral("Sally's link adapter is not supported yet (the simulator is: sally-sim).");
+        return nullptr;
+    }
+    return std::make_unique<SallyBench>(std::move(link), files, log);
+}
+
+}  // namespace ir
