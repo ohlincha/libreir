@@ -39,6 +39,8 @@ public:
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
+    static int modeWord(const QString& mode);
+    static QString gainMode(const QString& mode);
     static int autoGain(double peak, int listSize);   // -1: overloaded
 
 private:

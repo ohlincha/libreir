@@ -91,6 +91,11 @@ Both start with `de` `de`; a background's gain search ends with `67` before its 
 Interferogram points (seen at 0.5, 1, 2, 4, 8, 16 and 32 cm⁻¹): 2 × round(0.45 × laser / resolution + 55);
 FT size: the power of two at or above 2 × (points − 110).
 
+Acquisition modes (two letters at acquisition +0x18; S/D = single/double sided, N/F/D = normal, fast return,
+forward-backward): +0x14 = 4 (N), 1 (F), 3 (D). Double sided: points 2 × (single-sided points − 110), parameter SAS 4398
+instead of 7842, processing +0x48 = −points/2 instead of −111; FT size unchanged. The gain search uses the same mode,
+except that the forward-backward modes search single sided (SN).
+
 ## Link adapter (LibreIR)
 
 LibreIR talks to the link through a USB link adapter (a microcontroller board with the link and the three control

@@ -230,6 +230,41 @@ private slots:
         QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
     }
 
+    void acquisitionModes() {
+        // as recorded at 4 cm-1: (mode, run points, +0x14, SAS, processing +0x48, gain search mode)
+        BoardFiles f;
+        f.options = kOptions;
+        SallyBench b(std::make_unique<BoardSimulator>(), f, nullptr);
+        struct Want { const char* mode; int points, word, sas, centre; const char* gm; int gword; };
+        const Want want[] = {{"SN", 3664, 4, 7842, -111, "SN", 4}, {"DN", 7108, 4, 4398, -3554, "DN", 4},
+                             {"SF", 3664, 1, 7842, -111, "SF", 1}, {"SD", 3664, 3, 7842, -111, "SN", 4},
+                             {"DD", 7108, 3, 4398, -3554, "SN", 4}};
+        for (const Want& w : want) {
+            ScanSettings s = b.defaults();
+            s.acquisition = w.mode;
+            QString why;
+            QVERIFY2(b.validate(s, &why), qPrintable(why));
+            const auto r = b.runRound(s, true, 7);
+            QCOMPARE(qFromLittleEndian<qint32>(r.acquisition.constData() + 0x10), w.points);
+            QCOMPARE(qFromLittleEndian<qint32>(r.acquisition.constData() + 0x38), w.points);
+            QCOMPARE(qFromLittleEndian<qint32>(r.acquisition.constData() + 0x14), w.word);
+            QCOMPARE(r.acquisition.mid(0x18, 2), QByteArray(w.mode));
+            QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x48), w.centre);
+            QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x44), 8192);
+            QCOMPARE(r.params.last().name, QByteArray("SAS"));
+            QCOMPARE(r.params.last().value, w.sas);
+            const auto g = b.gainRound(s, true);
+            QCOMPARE(g.acquisition.mid(0x18, 2), QByteArray(w.gm));
+            QCOMPARE(qFromLittleEndian<qint32>(g.acquisition.constData() + 0x14), w.gword);
+            QCOMPARE(qFromLittleEndian<qint32>(g.acquisition.constData() + 0x10), 2000);
+            QCOMPARE(g.params.last().value, 6953);
+        }
+        ScanSettings bad = b.defaults();
+        bad.acquisition = "XX";
+        QString why;
+        QVERIFY(!b.validate(bad, &why));
+    }
+
     void blocks() {
         // the run's blocks as the vendor software sent them with its defaults (4 cm-1, 32 scans, 4000-400, laser 15799.71)
         BoardFiles f;
