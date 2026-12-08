@@ -1,0 +1,137 @@
+// Sally: the owner's files (synthetic stand-ins here), option lists, parameter blocks, and the boot against the simulator.
+#include "core/sally.h"
+
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace ir;
+using namespace ir::sally;
+
+static void writeFile(const QString& path, const QByteArray& b) {
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(b);
+}
+
+static const QByteArray kOptions =
+    "[APT]\r\nVALUES=*!0=0.25mm@*!14=10 mm@*!15=12 mm@\r\nENABLED=1\r\n"
+    "[DTC]\r\nVALUES=*!0=Test Ramp@*!1=DTGS@!2=MCT@\r\nENABLED=1\r\n"
+    "[PLL]\r\nENABLED=0\r\n";
+
+class TestSally : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir dir;
+    void makeFiles() {
+        // stand-ins with the same shapes: a program of 300 bytes, two firmware files, an option list
+        QByteArray prog(300, '\0');
+        prog[0] = 55;
+        for (int i = 1; i < prog.size(); ++i) prog[i] = char(i * 7);
+        writeFile(dir.filePath("OS2ACQ.T84"), prog);
+        writeFile(dir.filePath("PCI66V.016"), "2\r\nUIB2.08\r\nUIB2.09\r\nPCI66V.016\r\n:00000001FF\r\n");
+        writeFile(dir.filePath("Pci66.016"), "1\r\nUIB1.00\r\nPCI66.016\r\n:00000001FF\r\n");
+        writeFile(dir.filePath("Bench.nti"), kOptions);
+    }
+
+private slots:
+    void files() {
+        BoardFiles f;
+        QString why;
+        QVERIFY(!readBoardFiles(dir.filePath("none"), "Bench", &f, &why));
+        QVERIFY(why.contains("does not exist"));
+        QVERIFY(!readBoardFiles(dir.path(), "Bench", &f, &why));
+        QVERIFY(why.contains("os2acq.t84"));
+        makeFiles();
+        QVERIFY2(readBoardFiles(dir.path(), "Bench", &f, &why), qPrintable(why));
+        QVERIFY(f.complete());
+        QCOMPARE(f.bootName, QString("OS2ACQ.T84"));
+        QCOMPARE(f.firmware.size(), 2);
+        QCOMPARE(firmwareFor(f, "UIB2.09"), QString("PCI66V.016"));
+        QCOMPARE(firmwareFor(f, "UIB1.00"), QString("Pci66.016"));
+        QVERIFY(firmwareFor(f, "UIB3.00").isEmpty());
+        QCOMPARE(benchVersion("\rIFS 66 EPR VSN UIB2.09 ok"), QString("UIB2.09"));
+    }
+
+    void options() {
+        const auto lists = parseOptions(kOptions);
+        QCOMPARE(lists.size(), 3);
+        QCOMPARE(lists["APT"].items.size(), 3);
+        QCOMPARE(lists["APT"].items[1].code, QString("14"));
+        QCOMPARE(lists["APT"].items[1].name, QString("10 mm"));
+        QVERIFY(!lists["DTC"].items[2].offered);
+        const Choices c = offeredChoices(lists);
+        QCOMPARE(c.size(), 2);   // PLL is not enabled
+        QCOMPARE(c["DTC"].size(), 2);
+    }
+
+    void params() {
+        const QVector<Param> p{{"APT", 15}, {"CHN", 1}, {"SAS", 7842}};
+        const QByteArray b = encodeParams(p);
+        QCOMPARE(b.size(), 3 * 12 + 8);
+        QCOMPARE(b.left(12).toHex(), QByteArray("41505400000002000f000000"));   // name4, type2, len2, value4 (as recorded)
+        bool ok = false;
+        const auto back = decodeParams(b, &ok);
+        QVERIFY(ok);
+        QCOMPARE(back.size(), 3);
+        QCOMPARE(back[2].name, QByteArray("SAS"));
+        QCOMPARE(back[2].value, 7842);
+    }
+
+    void header() {
+        DataHeader h;
+        h.points = 1868;
+        h.firstX = 3999.64;
+        h.lastX = 399.19;
+        h.laser = 15798;
+        const QByteArray b = h.encode();
+        QCOMPARE(b.size(), 0x98);
+        DataHeader g;
+        QVERIFY(DataHeader::decode(b, &g));
+        QCOMPARE(g.points, 1868);
+        QCOMPARE(g.firstX, 3999.64);
+        QCOMPARE(g.laser, 15798.0);
+    }
+
+    void bootAgainstSimulator() {
+        makeFiles();
+        BoardFiles f;
+        QString why, version;
+        QVERIFY(readBoardFiles(dir.path(), "Bench", &f, &why));
+        BoardSimulator sim;
+        sim.setMemoryMB(4);
+        Driver d(&sim);
+        QStringList notes;
+        QVERIFY2(d.boot(f, &version, &why, [&](const QString& n) { notes << n; }), qPrintable(why));
+        QCOMPARE(d.memoryMB(), 4);
+        QCOMPARE(version, QString("UIB2.09"));
+        QVERIFY(sim.booted());
+        QCOMPARE(sim.firmwareReceived(), QString("PCI66V.016"));
+        QCOMPARE(notes.size(), 3);
+        QString reply;
+        QVERIFY(d.benchCommand("CHK501=0", &reply, &why));
+        QCOMPARE(sim.benchCommands(), QStringList{"CHK501=0"});
+    }
+
+    void dataRead() {
+        BoardSimulator sim;
+        Driver d(&sim);
+        QString why, version;
+        makeFiles();
+        BoardFiles f;
+        QVERIFY(readBoardFiles(dir.path(), "Bench", &f, &why));
+        QVERIFY(d.boot(f, &version, &why));
+        QVERIFY(d.tag(TagStartA, &why));
+        qint32 ready = 0;
+        QVERIFY(d.tag(TagDataReady, &why) && d.readWord(&ready, &why));
+        QCOMPARE(ready, 1);
+        DataHeader h;
+        QVector<float> y;
+        QVERIFY2(d.readData(&h, &y, &why), qPrintable(why));
+        QCOMPARE(y.size(), h.points);
+        QVERIFY(h.points > 1800 && h.points < 1900);   // 4000-400 cm-1 at 1.93 cm-1
+        QVERIFY(h.firstX > h.lastX);
+    }
+};
+
+QTEST_MAIN(TestSally)
+#include "test_sally.moc"
