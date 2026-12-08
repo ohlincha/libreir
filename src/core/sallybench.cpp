@@ -64,7 +64,17 @@ SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, Traf
         m_choices.insert(key, mine);
         if (key == "GNS") m_toBench["GNS"] = m_toBench.value("SGN");
     }
+    // acquisition modes: the vendor software's own list on Sally (not in the bench files); codes as seen in the blocks.
+    // Double sided, fast return is offered there too but not recorded yet.
+    m_choices.insert("AQM", {{"SN", "Single sided"}, {"DN", "Double sided"}, {"SF", "Single sided, fast return"},
+                             {"SD", "Single sided, forward-backward"}, {"DD", "Double sided, forward-backward"}});
+    for (const Choice& c : m_choices.value("AQM")) m_toBench["AQM"][c.code] = c.code;
 }
+
+// acquisition word at +0x14 of the acquisition block, by the mode's second letter (seen: N 4, F 1, D 3), and the mode the
+// gain search uses (seen: forward-backward modes search single sided)
+int SallyBench::modeWord(const QString& m) { return m.endsWith('F') ? 1 : m.endsWith('D') ? 3 : 4; }
+QString SallyBench::gainMode(const QString& m) { return (m == "SD" || m == "DD") ? QStringLiteral("SN") : m; }
 
 QString SallyBench::code(const QString& list, const QString& ours) const { return m_toBench.value(list).value(ours); }
 
@@ -82,7 +92,7 @@ ScanSettings SallyBench::defaults() const {
     s.lowPass = "0";
     s.gainSample = s.gainBackground = -1;
     s.beamsplitter = -1;
-    s.acquisition = "SD";
+    s.acquisition = "SN";
     s.phaseResolution = 32;
     s.wantedHigh = 7899.85;
     s.wantedLow = 0;
@@ -92,7 +102,7 @@ ScanSettings SallyBench::defaults() const {
 
 QStringList SallyBench::unusedSettings() const {
     return {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
-            "acquisition", "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
+            "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
             "phase_resolution"};
 }
 
@@ -109,6 +119,7 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
     if (!inList("DTC", QString::number(s.detector))) return fail(why, "detector: one of the bench's");
     if (!inList("VEL", s.velocity)) return fail(why, "velocity: one of the bench's");
     if (!inList("LPF", s.lowPass)) return fail(why, "low-pass filter: one of the bench's");
+    if (!inList("AQM", s.acquisition)) return fail(why, "acquisition mode: SN, DN, SF, SD or DD");
     if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
         return fail(why, "gain: one of the bench's (-1 automatic)");
     if (s.repeat < 1 || s.repeat > 100) return fail(why, "repeat: 1 to 100");
@@ -149,6 +160,9 @@ SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) cons
     Round r = runRound(s, sample, 0);
     const double laser = laserFor(m_toBench.value("CHN").value("1", "1").toInt());
     // one scan of 2000 points over the whole range, FT size 4096 (seen)
+    const QString gm = gainMode(s.acquisition);
+    putI(r.acquisition, 0x14, modeWord(gm));
+    putS(r.acquisition, 0x18, gm.toLatin1(), 4);
     putI(r.acquisition, 0x04, 0);
     putI(r.acquisition, 0x10, 2000);
     putI(r.acquisition, 0x20, 1);
@@ -164,7 +178,7 @@ SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) cons
     putI(r.processing, 0x48, -2000);
     for (Param& p : r.params) {
         if (p.name == "XAS") p.value = 2;
-        if (p.name == "SAS") p.value = 6953;
+        if (p.name == "SAS") p.value = 6953;   // the same in every mode (seen)
     }
     return r;
 }
@@ -174,7 +188,10 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     const int chn = 1;   // front (the channel list is not offered yet)
     const double laser = laserFor(chn);
     const double half = laser / 2;
-    const int points = interferogramPoints(s.resolution, laser);
+    const QString mode = m_choices.contains("AQM") && m_toBench["AQM"].contains(s.acquisition) ? s.acquisition : QStringLiteral("SN");
+    const bool twoSided = mode.startsWith('D');
+    const int single = interferogramPoints(s.resolution, laser);
+    const int points = twoSided ? 2 * (single - 110) : single;   // seen: 3664 -> 7108 at 4 cm-1
     auto bench = [&](const char* list, const QString& ours, int dflt) {
         const QString c = code(list, ours);
         return c.isEmpty() ? dflt : c.toInt();
@@ -189,13 +206,13 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
                 {"SGP", 0},
                 {"SGW", 0},
                 {"XAS", 4},
-                {"SAS", 7842}};
+                {"SAS", twoSided ? 4398 : 7842}};   // seen: 7842 single sided, 4398 double sided
     r.acquisition = QByteArray(108, '\0');
     putI(r.acquisition, 0x00, 3);
     putI(r.acquisition, 0x04, 7);
     putI(r.acquisition, 0x10, points);
-    putI(r.acquisition, 0x14, 4);
-    putS(r.acquisition, 0x18, "SN", 4);
+    putI(r.acquisition, 0x14, modeWord(mode));
+    putS(r.acquisition, 0x18, mode.toLatin1(), 4);
     putS(r.acquisition, 0x1c, "NO", 4);
     putI(r.acquisition, 0x20, s.scans);
     putI(r.acquisition, 0x24, 1);
@@ -215,8 +232,8 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     putD(r.processing, 0x30, half);
     putD(r.processing, 0x38, half / 15798.0);
     putS(r.processing, 0x40, "B3", 4);
-    putI(r.processing, 0x44, ftSize(points));
-    putI(r.processing, 0x48, -111);
+    putI(r.processing, 0x44, ftSize(single));                    // the same for single and double sided (seen)
+    putI(r.processing, 0x48, twoSided ? -points / 2 : -111);    // seen: -111 single sided, -3554 double sided at 4 cm-1
     putS(r.processing, 0x4c, "ML", 4);
     putI(r.processing, 0x50, 222);
     putI(r.processing, 0x54, 256);
