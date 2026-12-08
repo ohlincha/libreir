@@ -345,7 +345,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
         qint32 busy = 0, ready = 0;
         if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
             return false;
-        if (ready == 1) {
+        if (ready > 0) {   // the board counts finished results waiting to be read
             if (!readCounters(nullptr, e)) return false;
             break;
         }

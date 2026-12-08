@@ -96,7 +96,7 @@ enum Tag : quint32 {
     TagScanInfo = 0xc9,     // -> 1 word + 1 double
     TagStatusD4 = 0xd4,     // -> 5 words
     TagVersion = 0xd3,      // -> 1 word
-    TagDataReady = 0xd9,    // -> 1 word (1: a result is waiting)
+    TagDataReady = 0xd9,    // -> 1 word: finished results waiting (0 = none yet)
     TagData = 0xda,         // -> 1 word link (0: this one), 152-byte header, 1 word, 1 word n, n floats
     TagBusy = 0xdc,         // -> 1 word (1: busy)
     TagCounters = 0xde,     // -> count C (= helpers + 1), then C words
