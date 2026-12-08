@@ -272,9 +272,22 @@ bool SallyBench::readMessages(QString* e) {
     return true;
 }
 
+// 0xde: the board answers a count C (1 + its helper processors), then C words (at least one is read, as the vendor
+// software does); the first word is returned
+bool SallyBench::readCounters(qint32* first, QString* e) {
+    qint32 c = 0, w = 0;
+    if (!m_drv.tag(TagCounters, e) || !m_drv.readWord(&c, e)) return false;
+    if (c < 0 || c > 64) return fail(e, QStringLiteral("unexpected answer from the board (counter count %1)").arg(c));
+    for (int i = 0; i < std::max(1, int(c)); ++i) {
+        if (!m_drv.readWord(&w, e)) return false;
+        if (i == 0 && first) *first = w;
+    }
+    return true;
+}
+
 bool SallyBench::round(const Round& r, bool gainSearch, bool sample, double* signal, QString* e) {
     qint32 a = 0, b = 0;
-    auto counters = [&] { return m_drv.tag(TagCounters, e) && m_drv.readWord(&a, e) && m_drv.readWord(&b, e); };
+    auto counters = [&] { return readCounters(&b, e); };
     auto word1 = [&](quint32 t) {
         if (t == TagMessages) return readMessages(e);
         if (t == TagBusy) return waitNotBusy(e);
@@ -311,8 +324,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     const int gain = run.sample ? s.gainSample : s.gainBackground;
     m_messages.clear();
     for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement
-        qint32 a = 0, b = 0;
-        if (!m_drv.tag(TagCounters, e) || !m_drv.readWord(&a, e) || !m_drv.readWord(&b, e)) return false;
+        if (!readCounters(nullptr, e)) return false;
     }
     int gainCode = code("GNS", QString::number(gain)).toInt();
     if (gain < 0) {   // automatic: a one-scan search first, then the gain the vendor software would pick
@@ -330,11 +342,11 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     clock.start();
     const double est = s.estimateSeconds();
     for (;;) {
-        qint32 busy = 0, ready = 0, a = 0, b = 0;
+        qint32 busy = 0, ready = 0;
         if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
             return false;
         if (ready == 1) {
-            if (!m_drv.tag(TagCounters, e) || !m_drv.readWord(&a, e) || !m_drv.readWord(&b, e)) return false;
+            if (!readCounters(nullptr, e)) return false;
             break;
         }
         if (run.abort && *run.abort) return fail(e, "aborted");
