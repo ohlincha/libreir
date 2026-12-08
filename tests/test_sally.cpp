@@ -16,7 +16,9 @@ static void writeFile(const QString& path, const QByteArray& b) {
 static const QByteArray kOptions =
     "[APT]\r\nVALUES=*!0=0.25mm@*!14=10 mm@*!15=12 mm@\r\nENABLED=1\r\n"
     "[DTC]\r\nVALUES=*!0=Test Ramp@*!1=DTGS@!2=MCT@\r\nENABLED=1\r\n"
-    "[PLL]\r\nENABLED=0\r\n";
+    "[PLL]\r\nENABLED=0\r\n"
+    "[CHN]\r\nVALUES=*!0=Closed@*!1=Front@!5=External@*5=Microscope here@\r\nENABLED=1\r\n"
+    "[INSTRUMENT]\r\nLWN=15798.15\r\n[CALIB]\r\nENABLED=1\r\n1=15799.710000\r\n";
 
 class TestSally : public QObject {
     Q_OBJECT
@@ -42,10 +44,13 @@ private slots:
         QVERIFY(!readBoardFiles(dir.path(), "Bench", &f, &why));
         QVERIFY(why.contains("os2acq.t84"));
         makeFiles();
+        writeFile(dir.filePath("bench.NTA"), "[APT]\r\nVALUES=*!15=12 mm@\r\nENABLED=1\r\n");
         QVERIFY2(readBoardFiles(dir.path(), "Bench", &f, &why), qPrintable(why));
         QVERIFY(f.complete());
         QCOMPARE(f.bootName, QString("OS2ACQ.T84"));
         QCOMPARE(f.firmware.size(), 2);
+        QCOMPARE(f.optionsName, QString("bench.NTA"));   // the set-up lists win over the plain ones
+        QFile::remove(dir.filePath("bench.NTA"));
         QCOMPARE(firmwareFor(f, "UIB2.09"), QString("PCI66V.016"));
         QCOMPARE(firmwareFor(f, "UIB1.00"), QString("Pci66.016"));
         QVERIFY(firmwareFor(f, "UIB3.00").isEmpty());
@@ -54,13 +59,20 @@ private slots:
 
     void options() {
         const auto lists = parseOptions(kOptions);
-        QCOMPARE(lists.size(), 3);
+        QCOMPARE(lists["CHN"].items.size(), 4);
+        QCOMPARE(lists["CHN"].items[3].code, QString("5"));   // a name added on the PC (no '!')
+        QVERIFY(lists["CHN"].items[3].offered);
         QCOMPARE(lists["APT"].items.size(), 3);
         QCOMPARE(lists["APT"].items[1].code, QString("14"));
         QCOMPARE(lists["APT"].items[1].name, QString("10 mm"));
         QVERIFY(!lists["DTC"].items[2].offered);
         const Choices c = offeredChoices(lists);
-        QCOMPARE(c.size(), 2);   // PLL is not enabled
+        QVERIFY(!c.contains("PLL"));   // not enabled
+        QCOMPARE(c["CHN"].size(), 3);
+        const LaserSetup l = laserSetup(kOptions);
+        QCOMPARE(l.wavenumber, 15798.15);
+        QCOMPARE(l.forChannel(1), 15799.71);
+        QCOMPARE(l.forChannel(0), 15798.15);
         QCOMPARE(c["DTC"].size(), 2);
     }
 

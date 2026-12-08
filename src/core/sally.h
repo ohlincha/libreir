@@ -31,7 +31,7 @@ struct BoardFiles {
     QString bootName;                    // the board program (os2acq.t84 for a board with three slave processors)
     QByteArray boot;
     QMap<QString, QByteArray> firmware;  // file name -> contents (PCI*.*: a short header, then Intel HEX)
-    QString optionsName;                 // the bench's option lists (<bench>.nti)
+    QString optionsName;                 // the bench's option lists (<bench>.nta as set up on the PC, else <bench>.nti)
     QByteArray options;
     bool complete() const { return !boot.isEmpty() && !firmware.isEmpty() && !options.isEmpty(); }
 };
@@ -54,7 +54,14 @@ struct OptionList {
     bool enabled = false;
 };
 QMap<QString, OptionList> parseOptions(const QByteArray& ini);
-Choices offeredChoices(const QMap<QString, OptionList>& lists);   // the '*' entries of the enabled lists
+Choices offeredChoices(const QMap<QString, OptionList>& lists);
+// the laser wavenumber: [INSTRUMENT] LWN, and per measurement channel the calibrated one ([CALIB] channel=wavenumber)
+struct LaserSetup {
+    double wavenumber = 15798.0;
+    QMap<int, double> calibrated;
+    double forChannel(int chn) const { return calibrated.value(chn, wavenumber); }
+};
+LaserSetup laserSetup(const QByteArray& ini);   // the '*' entries of the enabled lists
 
 // ---- link
 class Link {
