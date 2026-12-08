@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.4.8](https://github.com/ohlincha/libreir/releases/latest)** (8 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.0](https://github.com/ohlincha/libreir/releases/latest)** (8 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -20,7 +20,8 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
   the bench set-up. The administrator chooses that folder once (*Instrument → Sally's instrument files…*); the files
   are read from there at each connect and are never copied into LibreIR or shipped with it.
 - LibreIR will reach Sally through a small USB link adapter in place of the PC's old interface card: a Raspberry
-  Pi Pico with a level-shifting buffer. Its firmware is in `firmware/link-adapter` (with a loopback self-test); the
+  Pi Pico 2 with three buffer chips. The firmware (`firmware/link-adapter`; the `.uf2` files are with each release)
+  finds the link speed and which cable pin does what by itself at each connect, and has a loopback self-test; the
   adapter itself is not built or tried on Sally yet. Until then, **Sally (simulator)** runs every measurement the way LibreIR will run it on Sally: the same commands in
   the same order as the original software (worked out from it; see `protocols/sally.md`), with a simulated board and
   a polystyrene test film. Settings Sally does not have are not shown; vacuum and Check signal are not offered for
