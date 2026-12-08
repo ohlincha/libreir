@@ -124,6 +124,13 @@ private slots:
         QString reply;
         QVERIFY(d.benchCommand("CHK501=0", &reply, &why));
         QCOMPARE(sim.benchCommands(), QStringList{"CHK501=0"});
+        QStringList m;
+        sim.addMessage("APT 14");
+        sim.addMessage("OK");
+        QVERIFY(d.messages(&m, &why));
+        QCOMPARE(m, (QStringList{"APT 14", "OK"}));
+        QVERIFY(d.messages(&m, &why));
+        QCOMPARE(m.size(), 2);   // none new
     }
 
     void dataRead() {

@@ -44,6 +44,8 @@ private:
     QString code(const QString& list, const QString& ours) const;   // LibreIR value -> bench code
     double laserFor(int channel) const { return m_laser.forChannel(channel); }
     bool round(const Round& r, bool gainSearch, bool sample, double* signal, QString* error);
+    bool readMessages(QString* error);   // 0xe1: kept for the run, noted in the traffic log
+    QStringList m_messages;
     std::unique_ptr<sally::Link> m_link;
     sally::Driver m_drv;
     sally::BoardFiles m_files;

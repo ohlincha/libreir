@@ -142,6 +142,7 @@ public:
     // 0x6b: a text command to the bench ("CHK501=0"); the bench's answer
     bool benchCommand(const QString& text, QString* reply, QString* error);
     bool versionText(QString* text, QString* error);   // 0xdf
+    bool messages(QStringList* out, QString* error);   // 0xe1: the bench's messages since the last call (e.g. "APT 14")
     // 0xda: one result (single channel, cm-1 from header.firstX to header.lastX)
     bool readData(DataHeader* h, QVector<float>* y, QString* error);
     int memoryMB() const { return m_memoryMB; }
@@ -176,6 +177,7 @@ public:
     QString firmwareReceived() const { return m_firmwareName; }
     QStringList tags() const { return m_tags; }   // every tag received since the boot, as hex
     void clearTags() { m_tags.clear(); }
+    void addMessage(const QString& m) { m_messages << m; }   // given with the next 0xe1
 
 private:
     enum State { Reset, Booting, Running };
@@ -200,6 +202,7 @@ private:
     int m_uploadCount = 0;
     bool m_sample = false;
     QStringList m_tags;
+    QStringList m_messages;
 };
 
 }  // namespace sally
