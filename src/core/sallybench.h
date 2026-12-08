@@ -39,6 +39,7 @@ public:
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
+    static int autoGain(double peak, int listSize);   // -1: overloaded
 
 private:
     QString code(const QString& list, const QString& ours) const;   // LibreIR value -> bench code

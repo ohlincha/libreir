@@ -123,6 +123,21 @@ int SallyBench::interferogramPoints(double resolution, double laser) {
     return 108 + int(std::lround(block * 16 / resolution));
 }
 
+// as the vendor software picks it: the peak of the one-scan search (a fraction of full scale, at the lowest gain);
+// the smallest step g with peak * 2^g / 0.9 >= 0.5, at most the top step (codes 0..n-1 of the list without
+// "Automatic"); above 0.99 an error (-1)
+int SallyBench::autoGain(double peak, int listSize) {
+    const int top = std::max(0, listSize - 2);
+    if (std::abs(peak) > 0.99) return -1;
+    double x = std::abs(peak) / 0.9;
+    int g = 0;
+    while (x < 0.5 && g < top) {
+        ++g;
+        x *= 2;
+    }
+    return g;
+}
+
 int SallyBench::ftSize(int points) {
     int n = 1024;
     while (n < 2 * points) n *= 2;
@@ -302,7 +317,9 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     if (gain < 0) {   // automatic: a one-scan search first, then the gain the vendor software would pick
         double signal = 0;
         if (!round(gainRound(s, run.sample), true, run.sample, &signal, e)) return false;
-        gainCode = 7;   // TODO(sally): the vendor software's choice from the signal (seen 7 for no signal)
+        gainCode = autoGain(signal, m_toBench.value("SGN").size());
+        if (gainCode < 0) return fail(e, "The signal is too strong even at the lowest gain (detector overloaded): use a smaller aperture.");
+        if (m_log) m_log->note(QStringLiteral("Sally: gain search peak %1 -> gain step %2").arg(signal).arg(gainCode));
     }
     if (!round(runRound(s, run.sample, gainCode), false, run.sample, nullptr, e)) return false;
     // wait for the result

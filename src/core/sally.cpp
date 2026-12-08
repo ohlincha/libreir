@@ -545,7 +545,13 @@ void BoardSimulator::process() {
         case TagStartBackground: case TagBackgroundRun: case TagBackgroundGain:
             if (t == TagStartA || t == TagStartBackground) ++m_runs;
             break;
-        case TagScanInfo: out(0); outBytes(QByteArray(8, '\0')); break;
+        case TagScanInfo: {
+            out(0);
+            QByteArray d(8, '\0');
+            std::memcpy(d.data(), &m_peak, 8);
+            outBytes(d);
+            break;
+        }
         case TagStatusD4: outBytes(QByteArray(20, '\0')); break;
         case TagVersion: out(0x100); break;
         case TagDataReady: out(m_runs > 0 ? 1 : 0); break;
