@@ -1,0 +1,269 @@
+// Sally: the owner's files (synthetic stand-ins here), option lists, parameter blocks, and the boot against the simulator.
+#include "core/sally.h"
+#include "core/session.h"
+#include "core/sallybench.h"
+
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace ir;
+using namespace ir::sally;
+
+static void writeFile(const QString& path, const QByteArray& b) {
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(b);
+}
+
+static const QByteArray kOptions =
+    "[APT]\r\nVALUES=*!0=0.25mm@*!14=10 mm@*!15=12 mm@\r\nENABLED=1\r\n"
+    "[DTC]\r\nVALUES=*!0=Test Ramp@*!1=DTGS@!2=MCT@\r\nENABLED=1\r\n"
+    "[PLL]\r\nENABLED=0\r\n"
+    "[CHN]\r\nVALUES=*!0=Closed@*!1=Front@!5=External@*5=Microscope here@\r\nENABLED=1\r\n"
+    "[INSTRUMENT]\r\nLWN=15798.15\r\n[CALIB]\r\nENABLED=1\r\n1=15799.710000\r\n";
+
+class TestSally : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir dir;
+    void makeFiles() {
+        // stand-ins with the same shapes: a program of 300 bytes, two firmware files, an option list
+        QByteArray prog(300, '\0');
+        prog[0] = 55;
+        for (int i = 1; i < prog.size(); ++i) prog[i] = char(i * 7);
+        writeFile(dir.filePath("OS2ACQ.T84"), prog);
+        writeFile(dir.filePath("PCI66V.016"), "2\r\nUIB2.08\r\nUIB2.09\r\nPCI66V.016\r\n:00000001FF\r\n");
+        writeFile(dir.filePath("Pci66.016"), "1\r\nUIB1.00\r\nPCI66.016\r\n:00000001FF\r\n");
+        writeFile(dir.filePath("Bench.nti"), kOptions);
+    }
+
+private slots:
+    void files() {
+        BoardFiles f;
+        QString why;
+        QVERIFY(!readBoardFiles(dir.filePath("none"), "Bench", &f, &why));
+        QVERIFY(why.contains("does not exist"));
+        QVERIFY(!readBoardFiles(dir.path(), "Bench", &f, &why));
+        QVERIFY(why.contains("os2acq.t84"));
+        makeFiles();
+        writeFile(dir.filePath("bench.NTA"), "[APT]\r\nVALUES=*!15=12 mm@\r\nENABLED=1\r\n");
+        QVERIFY2(readBoardFiles(dir.path(), "Bench", &f, &why), qPrintable(why));
+        QVERIFY(f.complete());
+        QCOMPARE(f.bootName, QString("OS2ACQ.T84"));
+        QCOMPARE(f.firmware.size(), 2);
+        QCOMPARE(f.optionsName, QString("bench.NTA"));   // the set-up lists win over the plain ones
+        QFile::remove(dir.filePath("bench.NTA"));
+        QCOMPARE(firmwareFor(f, "UIB2.09"), QString("PCI66V.016"));
+        QCOMPARE(firmwareFor(f, "UIB1.00"), QString("Pci66.016"));
+        QVERIFY(firmwareFor(f, "UIB3.00").isEmpty());
+        QCOMPARE(benchVersion("\rIFS 66 EPR VSN UIB2.09 ok"), QString("UIB2.09"));
+    }
+
+    void options() {
+        const auto lists = parseOptions(kOptions);
+        QCOMPARE(lists["CHN"].items.size(), 4);
+        QCOMPARE(lists["CHN"].items[3].code, QString("5"));   // a name added on the PC (no '!')
+        QVERIFY(lists["CHN"].items[3].offered);
+        QCOMPARE(lists["APT"].items.size(), 3);
+        QCOMPARE(lists["APT"].items[1].code, QString("14"));
+        QCOMPARE(lists["APT"].items[1].name, QString("10 mm"));
+        QVERIFY(!lists["DTC"].items[2].offered);
+        const Choices c = offeredChoices(lists);
+        QVERIFY(!c.contains("PLL"));   // not enabled
+        QCOMPARE(c["CHN"].size(), 3);
+        const LaserSetup l = laserSetup(kOptions);
+        QCOMPARE(l.wavenumber, 15798.15);
+        QCOMPARE(l.forChannel(1), 15799.71);
+        QCOMPARE(l.forChannel(0), 15798.15);
+        QCOMPARE(c["DTC"].size(), 2);
+    }
+
+    void params() {
+        const QVector<Param> p{{"APT", 15}, {"CHN", 1}, {"SAS", 7842}};
+        const QByteArray b = encodeParams(p);
+        QCOMPARE(b.size(), 3 * 12 + 8);
+        QCOMPARE(b.left(12).toHex(), QByteArray("41505400000002000f000000"));   // name4, type2, len2, value4 (as recorded)
+        bool ok = false;
+        const auto back = decodeParams(b, &ok);
+        QVERIFY(ok);
+        QCOMPARE(back.size(), 3);
+        QCOMPARE(back[2].name, QByteArray("SAS"));
+        QCOMPARE(back[2].value, 7842);
+    }
+
+    void header() {
+        DataHeader h;
+        h.points = 1868;
+        h.firstX = 3999.64;
+        h.lastX = 399.19;
+        h.laser = 15798;
+        const QByteArray b = h.encode();
+        QCOMPARE(b.size(), 0x98);
+        DataHeader g;
+        QVERIFY(DataHeader::decode(b, &g));
+        QCOMPARE(g.points, 1868);
+        QCOMPARE(g.firstX, 3999.64);
+        QCOMPARE(g.laser, 15798.0);
+    }
+
+    void bootAgainstSimulator() {
+        makeFiles();
+        BoardFiles f;
+        QString why, version;
+        QVERIFY(readBoardFiles(dir.path(), "Bench", &f, &why));
+        BoardSimulator sim;
+        sim.setMemoryMB(4);
+        Driver d(&sim);
+        QStringList notes;
+        QVERIFY2(d.boot(f, &version, &why, [&](const QString& n) { notes << n; }), qPrintable(why));
+        QCOMPARE(d.memoryMB(), 4);
+        QCOMPARE(version, QString("UIB2.09"));
+        QVERIFY(sim.booted());
+        QCOMPARE(sim.firmwareReceived(), QString("PCI66V.016"));
+        QCOMPARE(notes.size(), 3);
+        QString reply;
+        QVERIFY(d.benchCommand("CHK501=0", &reply, &why));
+        QCOMPARE(sim.benchCommands(), QStringList{"CHK501=0"});
+        QStringList m;
+        sim.addMessage("APT 14");
+        sim.addMessage("OK");
+        QVERIFY(d.messages(&m, &why));
+        QCOMPARE(m, (QStringList{"APT 14", "OK"}));
+        QVERIFY(d.messages(&m, &why));
+        QCOMPARE(m.size(), 2);   // none new
+    }
+
+    void dataRead() {
+        BoardSimulator sim;
+        Driver d(&sim);
+        QString why, version;
+        makeFiles();
+        BoardFiles f;
+        QVERIFY(readBoardFiles(dir.path(), "Bench", &f, &why));
+        QVERIFY(d.boot(f, &version, &why));
+        QVERIFY(d.tag(TagStartA, &why));
+        qint32 ready = 0;
+        QVERIFY(d.tag(TagDataReady, &why) && d.readWord(&ready, &why));
+        QCOMPARE(ready, 1);
+        DataHeader h;
+        QVector<float> y;
+        QVERIFY2(d.readData(&h, &y, &why), qPrintable(why));
+        QCOMPARE(y.size(), h.points);
+        QVERIFY(h.points > 1800 && h.points < 1900);   // 4000-400 cm-1 at 1.93 cm-1
+        QVERIFY(h.firstX > h.lastX);
+    }
+
+    // the session on the simulated Sally (no owner's files: the simulator's stand-ins)
+    void sessionOnSimulator() {
+        QTemporaryDir data;
+        Session s(data.path());
+        s.setPollInterval(0);
+        QJsonObject r = s.handle({{"cmd", "connect"}, {"host", "sally-sim"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(20000));
+        QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
+        const QJsonObject st = s.state();
+        QCOMPARE(st["instrument"].toString(), QString("sally"));
+        QCOMPARE(st["identity"].toObject()["instrument"].toString(), QString("Sally"));
+        QCOMPARE(st["settings"].toObject()["aperture_um"].toInt(), 12000);   // Sally's defaults, LibreIR's units
+        const QJsonArray apt = st["capabilities"].toObject()["choices"].toObject()["APT"].toArray();
+        QCOMPARE(apt.size(), 16);
+        QCOMPARE(apt.last().toObject()["code"].toString(), QString("12000"));
+        QVERIFY(!s.handle({{"cmd", "set"}, {"aperture_um", 11000}})["ok"].toBool());   // not one of the bench's
+        QVERIFY(s.handle({{"cmd", "set"}, {"aperture_um", 10000}, {"gain_background", 8}, {"gain_sample", 8}})["ok"].toBool());
+        r = s.handle({{"cmd", "background"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+        r = s.handle({{"cmd", "measure"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        const Spectrum a = s.shown();
+        QCOMPARE(a.ordinate, kAbs);
+        double x, y;
+        QVERIFY(strongestBand(a, &x, &y, 650, 750));
+        QVERIFY(std::abs(x - 698) < 4);
+        QVERIFY(std::abs(y - 1.2) < 0.1);
+        // automatic gain: the one-scan search first
+        QVERIFY(s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+    }
+
+    void order() {
+        // the commands in the vendor software's order (seen 2026-12-08: connect, then a background and a sample with
+        // the automatic gain)
+        auto sim = std::make_unique<BoardSimulator>();
+        BoardSimulator* board = sim.get();
+        QString e;
+        BoardFiles f;
+        f.boot = QByteArray(200, '\x37');
+        f.firmware.insert("fw", "1\r\nUIB2.09\r\nfw\r\n:00000001FF\r\n");
+        f.options = kOptions;
+        SallyBench b(std::move(sim), f, nullptr);
+        QJsonObject id;
+        QVERIFY2(b.connectBench(&id, &e), qPrintable(e));
+        // boot: 6 (memory), d3 (version), df, 1 (firmware), 64, d4; then the connect: d3 df 6b e1
+        QCOMPARE(board->tags().join(' '), QString("6 d3 df 1 64 d4 d3 df 6b e1"));
+        board->clearTags();
+        ScanSettings s = b.defaults();
+        std::atomic_bool stop{false};
+        QByteArray file;
+        Spectrum sc;
+        Bench::Run run;
+        run.sample = false;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '),
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 67 de 12 6 66 2 3 4 dc e1 6f d4 de e1 79 7f de e1 dc d9 de da"));
+        board->clearTags();
+        run.sample = true;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '),
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+        // a fixed gain: no search, the run straight away (recorded with gain x1, GNS 0)
+        board->clearTags();
+        s.gainSample = 1;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+    }
+
+    void blocks() {
+        // the run's blocks as the vendor software sent them with its defaults (4 cm-1, 32 scans, 4000-400, laser 15799.71)
+        BoardFiles f;
+        f.options = kOptions;
+        SallyBench b(std::make_unique<BoardSimulator>(), f, nullptr);
+        ScanSettings s = b.defaults();
+        const auto r = b.runRound(s, true, 7);
+        QCOMPARE(r.acquisition.size(), 108);
+        QCOMPARE(r.processing.size(), 404);
+        QCOMPARE(qFromLittleEndian<qint32>(r.acquisition.constData() + 0x10), 3664);
+        QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x44), 8192);
+        s.resolution = 2;
+        const auto r2 = b.runRound(s, true, 7);
+        QCOMPARE(qFromLittleEndian<qint32>(r2.acquisition.constData() + 0x10), 7220);
+        QCOMPARE(qFromLittleEndian<qint32>(r2.processing.constData() + 0x44), 16384);
+        QCOMPARE(SallyBench::interferogramPoints(4, 15799.71), 3664);
+        QCOMPARE(SallyBench::interferogramPoints(0.5, 15799.71), 28550);
+        QCOMPARE(SallyBench::interferogramPoints(1, 15799.71), 14330);
+        QCOMPARE(SallyBench::interferogramPoints(2, 15799.71), 7220);
+        QCOMPARE(SallyBench::interferogramPoints(8, 15799.71), 1888);
+        QCOMPARE(SallyBench::interferogramPoints(16, 15799.71), 998);
+        QCOMPARE(SallyBench::interferogramPoints(32, 15799.71), 554);
+        QCOMPARE(SallyBench::ftSize(554), 1024);
+        QCOMPARE(SallyBench::ftSize(998), 2048);
+        QCOMPARE(SallyBench::ftSize(3664), 8192);
+        QCOMPARE(SallyBench::ftSize(28550), 65536);
+        // the automatic gain (list: Automatic + 8 steps)
+        QCOMPARE(SallyBench::autoGain(0, 9), 7);       // no signal: the top step (seen)
+        QCOMPARE(SallyBench::autoGain(0.6, 9), 0);
+        QCOMPARE(SallyBench::autoGain(0.3, 9), 1);     // 0.3/0.9*2 = 0.67
+        QCOMPARE(SallyBench::autoGain(0.03, 9), 4);    // 0.033*16 = 0.53
+        QCOMPARE(SallyBench::autoGain(1.5, 9), -1);
+    }
+};
+
+QTEST_MAIN(TestSally)
+#include "test_sally.moc"

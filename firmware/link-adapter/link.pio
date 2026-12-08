@@ -1,0 +1,43 @@
+; Serial link (transputer-style): the line idles low.
+;   data byte:   1 1 d0 d1 d2 d3 d4 d5 d6 d7 0   (11 bits)
+;   acknowledge: 1 0                             (2 bits)
+; The sender waits for the acknowledge of each data byte before the next one (the CPU does that bookkeeping).
+
+; Transmitter: 2 PIO cycles per bit. FIFO words: bit 0 = 1 for a data byte (bits 1..8 the byte), 0 for an acknowledge.
+.program link_tx
+.wrap_target
+    pull block
+    out x, 1
+    set pins, 1             ; first bit (1), two cycles with the jmp
+    jmp !x send_ack
+    set pins, 1             ; second bit (1)
+    set y, 7
+bits:
+    out pins, 1             ; d0 first
+    jmp y-- bits
+    set pins, 0 [1]         ; stop bit
+.wrap
+send_ack:
+    set pins, 0 [1]         ; second bit (0)
+    jmp 0
+
+; Receiver: 4 PIO cycles per bit, samples near the middle of each bit. Pushes one word per packet:
+;   bits 31..23 = 0 d7..d0 for a data byte, all ones for an acknowledge. JMP pin = the input pin.
+.program link_rx
+.wrap_target
+    wait 0 pin 0
+    wait 1 pin 0            ; start of the first bit
+    set y, 7 [3]
+    jmp pin rx_data         ; middle of the second bit: 1 = data, 0 = acknowledge
+    mov x, ~null
+    in x, 9
+    push block
+.wrap
+rx_data:
+    nop [2]
+rx_bits:
+    in pins, 1 [1]
+    jmp y-- rx_bits [1]
+    in null, 1              ; flag bit 0 above d7
+    push block
+    jmp 0                   ; offset 0: waits for the line to go low again

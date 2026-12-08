@@ -95,7 +95,7 @@ void Session::clearUser() {
 void Session::loadDefaults() {
     {
         QMutexLocker l(&m_mutex);
-        m_settings = ScanSettings();
+        m_settings = m_driver ? m_driver->defaults() : ScanSettings();
         m_method = {};
     }
     emit stateChanged();
@@ -184,7 +184,8 @@ QJsonObject Session::commandHelp() {
 QJsonObject Session::state() const {
     QMutexLocker l(&m_mutex);
     QJsonObject o{{"version", LIBREIR_VERSION}, {"connected", m_connected}, {"host", m_host},
-                  {"simulated", m_io && m_io->isSimulated()}, {"sim_sample", m_sim ? m_sim->sampleIn() : false}, {"identity", m_identity}, {"busy", bool(m_busy)},
+                  {"simulated", m_driver && m_driver->isSimulated()}, {"sim_sample", m_driver && m_driver->simSampleIn()},
+                  {"instrument", m_driver ? m_driver->kind() : QString()}, {"identity", m_identity}, {"busy", bool(m_busy)},
                   {"job", m_job}, {"last_job", m_lastJob}, {"last_ok", m_lastOk}, {"last_error", m_lastError},
                   {"progress", QJsonObject{{"done", m_done}, {"total", m_total}, {"run", m_run}, {"runs", m_runs}}},
                   {"settings", m_settings.toJson()},
@@ -212,9 +213,13 @@ QJsonObject Session::state() const {
     }
     o["background"] = bg;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
-    o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(harry::resolutions())},
+    o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", QJsonArray{16, 32}},
-                                    {"choices", harry::choicesToJson(m_choices)}};
+                                    {"choices", harry::choicesToJson(m_choices)},
+                                    {"vacuum", !m_driver || m_driver->hasVacuum()},
+                                    {"check_signal", !m_driver || m_driver->hasCheckSignal()},
+                                    {"unused", QJsonArray::fromStringList(m_driver ? m_driver->unusedSettings() : QStringList())},
+                                    {"defaults", (m_driver ? m_driver->defaults() : ScanSettings()).toJson()}};
     if (!m_method.isEmpty())
         o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
                                   {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
@@ -235,7 +240,6 @@ QJsonObject Session::handle(const QJsonObject& r) {
         QMetaObject::invokeMethod(m_workerObj, [this] {
             QMutexLocker l(&m_mutex);
             m_driver.reset();
-            m_io.reset();
             m_connected = false;
         }, Qt::BlockingQueuedConnection);
         emit stateChanged();
@@ -269,9 +273,9 @@ QJsonObject Session::handle(const QJsonObject& r) {
         return ok({{"sample_name", m_sampleName}, {"next", nextName(m_sampleName)}});
     }
     if (cmd == "sim") {
-        if (!m_sim) return err("not connected to the simulator");
-        if (r.contains("sample")) m_sim->setSample(r["sample"].toBool());
-        return ok({{"sample", m_sim->sampleIn()}});
+        if (!m_driver || !m_driver->isSimulated()) return err("not connected to the simulator");
+        if (r.contains("sample")) m_driver->setSimSample(r["sample"].toBool());
+        return ok({{"sample", m_driver->simSampleIn()}});
     }
     if (cmd == "log") {
         QJsonArray a;
@@ -312,7 +316,7 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             if (!good && job != "connect" && (e.startsWith("no answer from") || e.startsWith("no HTTP answer")))
                 m_pollFails = 1;   // the link was lost during the job: register again when the bench answers
             if (good && job == "connect")
-                emit event({{"kind", "connect"}, {"host", m_host}, {"simulated", m_io && m_io->isSimulated()}});
+                emit event({{"kind", "connect"}, {"host", m_host}, {"simulated", m_driver && m_driver->isSimulated()}});
             else if (e == "aborted") emit event({{"kind", "aborted"}, {"job", job}});
             else if (!good && e != "stopped") emit event({{"kind", "error"}, {"job", job}, {"error", e}});
             if (job == "check_signal" && m_checkCount > 0)
@@ -398,34 +402,28 @@ void Session::noteVacuum() {   // a vacuum_state event when the sample compartme
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
-    const bool sim = host == "sim" || host.startsWith("sim");
+    const bool sim = host.startsWith("sim") || host.endsWith("-sim", Qt::CaseInsensitive);
     const double scale = r["time_scale"].toDouble(m_simScale);
-    startJob("connect", [this, host, sim, scale](QString* e) {
-        std::unique_ptr<HttpTransport> io;
-        std::shared_ptr<HarrySimulator> s;
-        if (sim) {
-            s = std::make_shared<HarrySimulator>();
-            s->setTimeScale(scale);
-            io = std::make_unique<SimHttpTransport>(s);
-        } else {
-            io = std::make_unique<TcpHttpTransport>(host);
-        }
-        io->setLog(&m_log);
-        auto drv = std::make_unique<HarryDriver>(io.get());
+    const QString files = r.contains("files") ? r["files"].toString() : m_sallyFiles;
+    startJob("connect", [this, host, sim, scale, files](QString* e) {
+        std::unique_ptr<Bench> drv = makeBench(host, scale, &m_log, files, e);
+        if (!drv) return false;
         QJsonObject id;
-        m_log.note("connecting to " + io->describe());
+        m_log.note("connecting to " + drv->describe());
         if (!drv->connectBench(&id, e)) return false;
         BenchStatus st;
         drv->status(&st, e);
         QMutexLocker l(&m_mutex);
-        m_choices = harry::offeredChoices(drv->choices());
-        m_sim = s;
-        m_io = std::move(io);
+        m_choices = drv->choices();
+        if (drv->kind() != m_settingsKind) {   // another kind of bench: its own codes and defaults
+            m_settings = drv->defaults();
+            m_settingsKind = drv->kind();
+        }
         m_driver = std::move(drv);
         m_identity = id;
         m_status = st;
         m_statusTime = nowEpoch();
-        m_host = sim ? QStringLiteral("sim") : host;
+        m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
         m_connected = true;
         m_vacSeen.clear();
         l.unlock();
@@ -455,7 +453,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
             if (want[k] != now[k]) return err(k + " is set by the administrator");
     }
     QString why;
-    if (!harry::validate(s, &why)) return err(why);
+    if (m_driver ? !m_driver->validate(s, &why) : !harry::validate(s, &why)) return err(why);
     {
         QMutexLocker l(&m_mutex);
         m_settings = s;
@@ -572,7 +570,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 m_run = k + 1;
                 m_runs = runs;
             }
-            HarryDriver::Run run;
+            Bench::Run run;
             run.sample = !isBackground;
             run.repLeft = runs - k;
             run.abort = &m_abort;
