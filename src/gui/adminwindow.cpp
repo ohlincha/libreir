@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QJsonArray>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -626,9 +627,12 @@ QWidget* AdminWindow::buildLabMethods() {
     auto* row = new QHBoxLayout;
     row->setSpacing(8);
     auto* save = button("Save the current settings as a lab method…");
+    auto* imp = button("Import experiment files…");
+    imp->setToolTip("Experiment files (.xpm) as lab methods, one per file");
     auto* del = button("Delete…");
     auto* open = button("Open folder");
     row->addWidget(save);
+    row->addWidget(imp);
     row->addWidget(del);
     row->addWidget(open);
     row->addStretch(1);
@@ -666,6 +670,22 @@ QWidget* AdminWindow::buildLabMethods() {
         const QJsonObject r = m_session->handle({{"cmd", "method_save"}, {"name", name->text()}, {"note", note->text()},
                                                  {"path", path}, {"replace", true}});
         if (!r["ok"].toBool()) QMessageBox::warning(this, "Lab method", r["error"].toString());
+        reloadMethods();
+        if (m_hooks.methodsChanged) m_hooks.methodsChanged();
+    });
+    connect(imp, &QPushButton::clicked, this, [this] {
+        const QStringList files = QFileDialog::getOpenFileNames(this, "Import experiment files", QString(),
+                                                                "Experiment files (*.xpm *.XPM)");
+        if (files.isEmpty()) return;
+        const QJsonObject r = m_session->handle({{"cmd", "method_import"}, {"paths", QJsonArray::fromStringList(files)}});
+        if (!r["ok"].toBool()) {
+            QMessageBox::warning(this, "Import", r["error"].toString());
+            return;
+        }
+        QStringList lines;
+        lines << QStringLiteral("%1 of %2 imported as lab methods.").arg(r["imported"].toArray().size()).arg(files.size());
+        for (const QJsonValue& n : r["notes"].toArray()) lines << n.toString();
+        QMessageBox::information(this, "Import", lines.join("\n"));
         reloadMethods();
         if (m_hooks.methodsChanged) m_hooks.methodsChanged();
     });
