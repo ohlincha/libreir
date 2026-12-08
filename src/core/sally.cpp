@@ -353,6 +353,22 @@ bool Driver::versionText(QString* text, QString* error) {
     return true;
 }
 
+bool Driver::messages(QStringList* out, QString* error) {
+    qint32 n = 0;
+    if (!tag(TagMessages, error) || !readWord(&n, error)) return false;
+    if (n < 0 || n > 1000) return (error && (*error = QStringLiteral("Unexpected answer from the board.")).size()), false;
+    for (int i = 0; i < n; ++i) {   // length (even, at most 86), text
+        qint32 len = 0;
+        QByteArray t;
+        if (!readWord(&len, error)) return false;
+        if (len < 0 || len > 4096) return (error && (*error = QStringLiteral("Unexpected answer from the board.")).size()), false;
+        if (len && !readBlock(len, &t, error)) return false;
+        while (t.endsWith('\0') || t.endsWith(' ')) t.chop(1);
+        if (out) *out << QString::fromLatin1(t).trimmed();
+    }
+    return true;
+}
+
 bool Driver::benchCommand(const QString& text, QString* reply, QString* error) {
     QByteArray t = text.toLatin1() + "\r";
     t.append('\0');
@@ -535,7 +551,16 @@ void BoardSimulator::process() {
         case TagDataReady: out(m_runs > 0 ? 1 : 0); break;
         case TagBusy: out(0); break;
         case TagCounters: out(0); out(0); break;
-        case TagMessages: out(0); break;
+        case TagMessages:
+            out(qint32(m_messages.size()));
+            for (const QString& m : m_messages) {
+                QByteArray t = m.toLatin1();
+                if (t.size() % 2) t += ' ';
+                out(qint32(t.size()));
+                outBytes(t);
+            }
+            m_messages.clear();
+            break;
         case TagVsn: {
             const QByteArray v = "\rEPR VSN UIB2.09\r\n";
             out(qint32(v.size()));
