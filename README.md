@@ -1,6 +1,7 @@
 # LibreIR
 
-Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link, measures a
+Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link (and **Sally**, in the simulator for
+now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
@@ -11,6 +12,19 @@ is untested on real hardware, including everything new in 0.3.0 and the multi-us
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.5.0: Sally (simulator)
+
+- **Sally** (the older vacuum bench run through an interface card) can be picked at the top left. LibreIR needs three
+  files from the instrument's original software on Sally's PC: the interface board's program, the bench firmware and
+  the bench set-up. The administrator chooses that folder once (*Instrument → Sally's instrument files…*); the files
+  are read from there at each connect and are never copied into LibreIR or shipped with it.
+- LibreIR will reach Sally through a small USB link adapter in place of the PC's old interface card (not built yet).
+  Until then, **Sally (simulator)** runs every measurement the way LibreIR will run it on Sally: the same commands in
+  the same order as the original software (worked out from it; see `protocols/sally.md`), with a simulated board and
+  a polystyrene test film. Settings Sally does not have are not shown; vacuum and Check signal are not offered for
+  Sally yet.
+- **Untested on Sally.** Harry is unchanged (the program now drives either bench through one interface).
 
 ## New in 0.4.8
 
@@ -150,7 +164,7 @@ On Ubuntu 24.04 write `noble` instead of `trixie`.
 
 0. Sign in: pick your name and press Start (see *New in 0.4.0*).
 1. Connect this computer to the bench's network (the vendor software used 10.10.0.1 for the bench). Close the vendor software.
-2. Pick Harry at the top left and press **Connect**.
+2. Pick Harry at the top left and press **Connect**. (Sally: see *New in 0.5.0*.)
 
 **Without an instrument:** pick *Simulator* at the top left and press *Connect*, or start *LibreIR (simulator, no instrument)*
 (`LibreIR --demo`: the simulator, and a background and a sample once you sign in). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
@@ -186,6 +200,8 @@ simulator; `LibreIRCLI --remote state` reads the running program's session. See 
   bench's lists or among those the vendor software sent. The vendor software's *Abort* (`BRK=1`, whose answer crashed the vendor software on Harry) is sent only
   when the operator chooses *Measure → Abort* and confirms; *Stop* is the normal way. Nothing from the vendor software's service,
   diagnostics, alignment or direct-command pages is ever sent.
+- Sally: LibreIR sends the commands the original software was seen to send, in its order, with values from the bench's
+  own lists.
 - Nothing is sent without an action by the operator (or an agent acting for them).
 
 Author: C. André Ohlin, Umeå University.
