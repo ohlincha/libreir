@@ -19,8 +19,9 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
   files from the instrument's original software on Sally's PC: the interface board's program, the bench firmware and
   the bench set-up. The administrator chooses that folder once (*Instrument → Sally's instrument files…*); the files
   are read from there at each connect and are never copied into LibreIR or shipped with it.
-- LibreIR will reach Sally through a small USB link adapter in place of the PC's old interface card (not built yet).
-  Until then, **Sally (simulator)** runs every measurement the way LibreIR will run it on Sally: the same commands in
+- LibreIR will reach Sally through a small USB link adapter in place of the PC's old interface card: a Raspberry
+  Pi Pico with a level-shifting buffer. Its firmware is in `firmware/link-adapter` (with a loopback self-test); the
+  adapter itself is not built or tried on Sally yet. Until then, **Sally (simulator)** runs every measurement the way LibreIR will run it on Sally: the same commands in
   the same order as the original software (worked out from it; see `protocols/sally.md`), with a simulated board and
   a polystyrene test film. Settings Sally does not have are not shown; vacuum and Check signal are not offered for
   Sally yet.
