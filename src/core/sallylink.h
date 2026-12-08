@@ -4,12 +4,13 @@
 //
 //   PC -> adapter: command byte, payload length (2 bytes, little endian), payload
 //     'W' bytes                    send over the link (each byte acknowledged by the bench)   -> 'w' status
-//     'R' n (4) timeout ms (2)     receive n bytes                                            -> 'r' status [n bytes]
+//     'R' n (4) timeout ms (2)     receive n bytes (at most 16384; timeout after the last byte)  -> 'r' status [n bytes]
 //     'S' line (1) value (1)       set a control line (the numbers the vendor's driver uses)  -> 's' status
 //     'G' line (1)                 read a control line                                        -> 'g' status value (1)
 //     'X'                          reset the link (reset line pulsed)                         -> 'x' status
 //     'V'                          the adapter's name and version                             -> 'v' length (1) text
 //   status: 0 done, 1 timed out (no acknowledge / no data), 2 error
+// The adapter's firmware: firmware/link-adapter (Raspberry Pi Pico or Pico 2).
 #include "core/sally.h"
 
 #include <memory>

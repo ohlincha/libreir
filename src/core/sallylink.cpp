@@ -105,8 +105,14 @@ bool SerialLink::write(const QByteArray& bytes, int timeoutMs, QString* error) {
 }
 
 bool SerialLink::read(int n, QByteArray* out, int timeoutMs, QString* error) {
-    QByteArray p = le32(n) + le16(qMin(timeoutMs, 65535));
-    return command('R', p, timeoutMs, out, n, error);
+    out->clear();
+    while (out->size() < n) {   // the adapter holds at most 16 KiB per answer
+        const int part = qMin(n - int(out->size()), 16384);
+        QByteArray b;
+        if (!command('R', le32(part) + le16(qMin(timeoutMs, 65535)), timeoutMs, &b, part, error)) return false;
+        *out += b;
+    }
+    return true;
 }
 
 bool SerialLink::setLine(int line, int value, QString* error) {
