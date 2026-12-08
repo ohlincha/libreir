@@ -556,7 +556,8 @@ void BoardSimulator::process() {
         case TagVersion: out(0x100); break;
         case TagDataReady: out(m_runs > 0 ? 1 : 0); break;
         case TagBusy: out(0); break;
-        case TagCounters: out(0); out(0); break;
+        case TagCounters:   // as the board program answers: 1 + helpers, then one word per processor
+            out(4); out(0); out(0); out(0); out(0); break;
         case TagMessages:
             out(qint32(m_messages.size()));
             for (const QString& m : m_messages) {

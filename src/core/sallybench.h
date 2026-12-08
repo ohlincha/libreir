@@ -45,6 +45,7 @@ private:
     QString code(const QString& list, const QString& ours) const;   // LibreIR value -> bench code
     double laserFor(int channel) const { return m_laser.forChannel(channel); }
     bool round(const Round& r, bool gainSearch, bool sample, double* signal, QString* error);
+    bool readCounters(qint32* first, QString* error);
     bool readMessages(QString* error);
     bool waitNotBusy(QString* error);   // 0xe1: kept for the run, noted in the traffic log
     QStringList m_messages;
