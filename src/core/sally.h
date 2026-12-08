@@ -168,6 +168,7 @@ public:
     bool isSimulated() const override { return true; }
     void setMemoryMB(int mb) { m_memMB = mb; }
     void setSample(bool in) { m_sample = in; }   // a polystyrene film in the beam
+    void setPeak(double p) { m_peak = p; }        // the gain search's answer (fraction of full scale)
     bool sampleIn() const { return m_sample; }
     QStringList benchCommands() const { return m_benchCommands; }   // texts received with 0x6b
     QVector<Param> lastParams() const { return m_params; }
@@ -201,6 +202,7 @@ private:
     bool m_started = false;
     int m_uploadCount = 0;
     bool m_sample = false;
+    double m_peak = 0.06;
     QStringList m_tags;
     QStringList m_messages;
 };

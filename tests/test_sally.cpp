@@ -241,6 +241,12 @@ private slots:
         QCOMPARE(qFromLittleEndian<qint32>(r2.acquisition.constData() + 0x10), 7220);
         QCOMPARE(qFromLittleEndian<qint32>(r2.processing.constData() + 0x44), 16384);
         QCOMPARE(SallyBench::interferogramPoints(4, 15799.71), 3664);
+        // the automatic gain (list: Automatic + 8 steps)
+        QCOMPARE(SallyBench::autoGain(0, 9), 7);       // no signal: the top step (seen)
+        QCOMPARE(SallyBench::autoGain(0.6, 9), 0);
+        QCOMPARE(SallyBench::autoGain(0.3, 9), 1);     // 0.3/0.9*2 = 0.67
+        QCOMPARE(SallyBench::autoGain(0.03, 9), 4);    // 0.033*16 = 0.53
+        QCOMPARE(SallyBench::autoGain(1.5, 9), -1);
     }
 };
 
