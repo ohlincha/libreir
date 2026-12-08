@@ -17,9 +17,9 @@
 //           then flags: bit 0 reset active low, bit 1 error active low
 //
 // Hardware (see README.md): each of the cable's five signal pins (1, 2, 5, 8, 9) has
-//   an input:  cable pin -> 74LVC245 (3.3 V, 5 V tolerant) -> GP10..GP14
-//   an output: GP2..GP6 -> 74LVC125 gate -> 330 ohm -> cable pin; the gate is enabled by GP16..GP20 (low = on,
-//              10 k pull-up, so every output is off until the firmware gives that pin a role)
+//   an input:  cable pin -> 74LVC245 (at 3.3 V, 5 V tolerant inputs) -> GP21, GP22, GP26, GP27, GP28
+//   an output: GP2..GP6 -> 74AHCT125 gate (at 5 V) -> 330 ohm -> cable pin; the gate is enabled by GP16..GP20
+//              (low = on; 10 k pull-up to 3.3 V, so every output is off until the firmware gives that pin a role)
 // so any pin can take any role; a wrong guess costs at most a few mA through the 330 ohm.
 #include <stdio.h>
 #include <string.h>
@@ -37,7 +37,8 @@
 #define NSIG 5
 static const uint8_t cable_pin[NSIG] = {1, 2, 5, 8, 9};
 #define GP_OUT(i) (2 + (i))
-#define GP_IN(i) (10 + (i))
+static const uint8_t gp_in[NSIG] = {21, 22, 26, 27, 28};
+#define GP_IN(i) (gp_in[i])
 #define GP_OE(i) (16 + (i))
 
 // Control lines, numbered as the PC driver numbers them (offsets from the old card's base address):
