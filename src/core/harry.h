@@ -75,10 +75,10 @@ struct ScanSettings {
     int filter = 1;                 // OPF: 1 open
     int correlation = 0;            // CMA: 0 off
     int waitReady = 0;              // RDX: 0 (16 vacuum ready, 8 sample temperature, 2 detector cooled)
-    int gainSample = 1, gainBackground = 1;       // GNS: 1 (x1), -1 automatic
-    int delayDevice = 0, delayMeasure = 0;        // DLY, DEL, s
+    int gainSample = -1, gainBackground = -1;     // GNS: -1 automatic (the vendor software's default), 1 (x1) ...
+    int delayDevice = 0, delayMeasure = 0;        // DEL (the bench waits, status WAT), DLY (stored only), s
     int repeat = 1, repeatDelay = 0;              // REP (counts down n..1, one request each), DLR, s; samples only
-    bool liveView = false;          // DDM=1 for samples: progress files during the run (shown as they come)
+    bool liveView = true;           // DDM=1 for samples: progress files during the run (the vendor software's default, 2026-12-08)
 
     QJsonObject toJson() const;
     static ScanSettings fromJson(const QJsonObject& o, const ScanSettings& base);
@@ -98,7 +98,7 @@ namespace harry {
 bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort = false);
 // The WRK=1 request, parameters in the vendor software's order. sample: the sample's gain and preamp, and DDM=1 with the live view;
 // repLeft: REP (the vendor software counts down n..1, one request per repeat).
-QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1);
+QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1, int del = -1);   // del: DEL, -1 the device delay
 // The vendor software 6.5's Check Signal: a WRK=3 loop with its own resolution, mode and range, the experiment's optics
 QString checkSignalRequest(const ScanSettings& s);
 // a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of the vendor software's forms
@@ -139,6 +139,7 @@ public:
     struct Run {
         bool sample = false;   // the sample's gain/preamp; DDM=1 with the live view
         int repLeft = 1;       // REP
+        int del = -1;          // DEL for this run (repeats: the rest of the interval); -1 the device delay
         Live live;             // progress files (DDM=1), as single channels
         const std::atomic_bool* abort = nullptr;   // the operator's Abort: BRK=1, no result
     };

@@ -47,7 +47,9 @@ private slots:
                                  "&LPF=10.0&HPF=1&BMS=1&APT=0x1F40&DTC=0x4020&VEL=10.0&AQM=DD&HFW=8000.000000&LFW=0.000000"
                                  "&PHR=32.000000&SON=0&PGN=3&OPF=1&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=10&RDX=0"
                                  "&FSS=0&TSR=256&GNS=1&REP=1&DDM=0&DLR=0";
-        ScanSettings s;
+        ScanSettings s;   // that day's experiment: gain x1, no display during measurement (defaults now: auto, display)
+        s.gainSample = s.gainBackground = 1;
+        s.liveView = false;
         QCOMPARE(harry::measureRequest(s), recorded);
         QVERIFY2(harry::checkRequest(recorded, &why), qPrintable(why));
         s.resolution = 2; s.apertureUm = 4000; s.scans = 20;
@@ -181,7 +183,7 @@ private slots:
         QString e;
         QVERIFY2(d.measure(s, run, nullptr, stop, &file, &sc, &e), qPrintable(e));
         QVERIFY(io.sent.contains(harry::measureRequest(s, true, 1)));
-        QVERIFY(harry::measureRequest(s, true, 1).contains("&SOT=1&MIN=0.200000&RDX=0&FSS=0&TSR=256&GNS=1&REP=1&DDM=1&"));
+        QVERIFY(harry::measureRequest(s, true, 1).contains("&SOT=1&MIN=0.200000&RDX=0&FSS=0&TSR=256&GNS=-1&REP=1&DDM=1&"));
         QVERIFY2(seen.size() >= 3, qPrintable(QString::number(seen.size())));
         QVERIFY(seen.first() < seen.last());
         QCOMPARE(sc.meta["scans"].toInt(), 14);

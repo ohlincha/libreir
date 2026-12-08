@@ -1,7 +1,7 @@
 # LibreIR
 
 One open program for the lab's FTIR benches: Harry (Ethernet/HTTP) now, Sally
-(vendor interface card) later. C++17/Qt6 (0.4.5): `src/core` (spectrometer files, the FT, the Harry driver over HTTP
+(vendor interface card) later. C++17/Qt6 (0.4.6): `src/core` (spectrometer files, the FT, the Harry driver over HTTP
 with its allowlist and simulator, Session, local API, users/usage log/methods), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
