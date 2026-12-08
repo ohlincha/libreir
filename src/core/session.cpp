@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -43,7 +44,13 @@ Session::Session(const QString& dataRoot, QObject* parent) : QObject(parent) {
     m_worker->start();
     m_pollTimer = new QTimer(this);
     connect(m_pollTimer, &QTimer::timeout, this, [this] {
-        if (!m_busy && isConnected()) QMetaObject::invokeMethod(m_workerObj, [this] { pollStatus(); });
+        if (m_busy || !isConnected() || m_pollPending) return;   // never a queue of polls (a backlog after link loss)
+        if (m_pollSkip > 0) {
+            --m_pollSkip;
+            return;
+        }
+        m_pollPending = true;
+        QMetaObject::invokeMethod(m_workerObj, [this] { pollStatus(); m_pollPending = false; });
     });
 }
 
@@ -301,6 +308,8 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             }
             m_busy = false;
             m_log.note("job " + job + (good ? " done" : " failed: " + e));
+            if (!good && job != "connect" && (e.startsWith("no answer from") || e.startsWith("no HTTP answer")))
+                m_pollFails = 1;   // the link was lost during the job: register again when the bench answers
             if (good && job == "connect")
                 emit event({{"kind", "connect"}, {"host", m_host}, {"simulated", m_io && m_io->isSimulated()}});
             else if (e == "aborted") emit event({{"kind", "aborted"}, {"job", job}});
@@ -335,7 +344,20 @@ void Session::pollStatus() {
     l.unlock();
     BenchStatus st;
     QString e;
-    const bool good = m_driver->status(&st, &e);
+    bool good = m_driver->status(&st, &e);
+    if (good && m_pollFails > 0) {   // the bench answers again: register again before polling on
+        QJsonObject id;
+        good = m_driver->connectBench(&id, &e);
+        m_log.note(good ? QStringLiteral("link back: registered again") : "link back, registering failed: " + e);
+    }
+    if (good) {
+        m_pollFails = 0;
+        m_pollSkip = 0;
+    } else {
+        m_pollFails = std::min(m_pollFails + 1, 4);
+        m_pollSkip = (1 << m_pollFails) - 1;   // the next poll after 5, 10, 20, then every 40 s
+        m_log.note("no status: " + e);
+    }
     QMutexLocker l2(&m_mutex);
     if (good) {
         m_status = st;
@@ -530,6 +552,8 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
         };
         // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as the vendor software)
         const int runs = isBackground ? 1 : s.repeat;
+        QElapsedTimer repeatClock;
+        repeatClock.start();
         for (int k = 0; k < runs; ++k) {
             const QString runName = k == 0 ? name : nextName(base0);
             {
@@ -541,6 +565,9 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             run.sample = !isBackground;
             run.repLeft = runs - k;
             run.abort = &m_abort;
+            // repeats keep a fixed interval, start to start: the bench waits out the rest (DEL), as the vendor software does
+            if (k > 0) run.del = int(std::max<qint64>(0, s.repeatDelay - repeatClock.elapsed() / 1000));
+            repeatClock.restart();
             if (!isBackground && s.liveView)   // progress files: the result so far, against the background
                 run.live = [this, runName](const Spectrum& sc, int n) {
                     QMutexLocker l(&m_mutex);

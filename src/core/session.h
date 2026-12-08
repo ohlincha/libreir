@@ -136,6 +136,10 @@ private:
     QJsonObject m_method;   // the method loaded last: name, path, settings
     double m_simScale = 1;
     int m_pollMs = 2500;
+    // idle status polling: at most one request queued; after failures, wait longer (2.5 s doubling to 40 s) and
+    // register again (cfg.htm) once the bench answers, as the vendor software does on connect
+    std::atomic_bool m_pollPending{false};
+    std::atomic_int m_pollFails{0}, m_pollSkip{0};
 };
 
 }  // namespace ir

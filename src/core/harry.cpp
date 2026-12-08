@@ -327,7 +327,8 @@ bool validate(const ScanSettings& s, QString* why) {
     if (!inList("RDX", QString::number(s.waitReady))) return no("wait for: 0, 2 detector cooled, 8 sample temperature, 16 vacuum");
     if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
         return no("gain: 1, 2, 4, 8, 16 or -1 (automatic)");
-    if (s.delayDevice < 0 || s.delayDevice > 600 || s.delayMeasure < 0 || s.delayMeasure > 600) return no("delays: 0 to 600 s");
+    // DEL also carries the rest of a repeat interval (up to the 3600 s repeat delay)
+    if (s.delayDevice < 0 || s.delayDevice > 3600 || s.delayMeasure < 0 || s.delayMeasure > 600) return no("delays: 0 to 600 s");
     if (s.repeat < 1 || s.repeat > 100) return no("repeat: 1 to 100");
     if (s.repeatDelay < 0 || s.repeatDelay > 3600) return no("repeat delay: 0 to 3600 s");
     return true;
@@ -339,11 +340,14 @@ static QString f6(double v) { return QString::number(v, 'f', 6); }
 // The fixed head of the vendor software's request on Harry (2026-12-01): ITC=1, operator "Administrator", no sample name or form.
 static const char* kHead = "AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=";
 
-QString measureRequest(const ScanSettings& s, bool sample, int repLeft) {
+QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del) {
+    // DEL: the bench's wait before scanning; the device-change delay, or (repeats after the first) what is left of the
+    // repeat interval, start to start (the vendor software, 2026-12-08: DLR=30 -> DEL 22, 21, ...)
+    const int delDevice = del >= 0 ? del : s.delayDevice;
     // The vendor software's order (Harry 2026-12-01, the vendor software 6.5 and 7.0 the same)
     QString q = QStringLiteral("/cmd.htm?WRK=1&") + kHead;
     q += QStringLiteral("&DLY=%1&DEL=%2&RES=%3&SRC=%4&LPF=%5&HPF=%6&BMS=%7&APT=%8&DTC=%9")
-             .arg(s.delayDevice).arg(s.delayMeasure).arg(f6(s.resolution)).arg(s.source).arg(s.lowPass)
+             .arg(s.delayMeasure).arg(delDevice).arg(f6(s.resolution)).arg(s.source).arg(s.lowPass)
              .arg(s.highPass).arg(s.beamsplitter).arg(hex4(s.apertureUm), hex4(s.detector));
     q += QStringLiteral("&VEL=%1&AQM=%2&HFW=%3&LFW=%4&PHR=%5&SON=%6&PGN=%7&OPF=%8&CMA=%9")
              .arg(s.velocity, s.acquisition, f6(s.wantedHigh), f6(s.wantedLow), f6(s.phaseResolution))
@@ -386,8 +390,8 @@ bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int
         return ok;
     };
     bool ok = true, o;
-    s.delayDevice = int(num("DLY", &o)); ok &= o;
-    s.delayMeasure = int(num("DEL", &o)); ok &= o;
+    s.delayMeasure = int(num("DLY", &o)); ok &= o;
+    s.delayDevice = int(num("DEL", &o)); ok &= o;
     s.resolution = num("RES", &o); ok &= o;
     ok &= toInt("SRC", &s.source) && toInt("HPF", &s.highPass) && toInt("BMS", &s.beamsplitter) &&
           toInt("APT", &s.apertureUm) && toInt("DTC", &s.detector) && toInt("SON", &s.trigger) &&
@@ -443,7 +447,7 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
         }
         if (!validate(s, why)) return false;
         if (rep < 1 || rep > s.repeat) return fail(why, "REP: 1 to 100");
-        if (pq != measureRequest(s, true, rep)) return fail(why, "not the allowed measure request");
+        if (pq != measureRequest(s, sample, rep)) return fail(why, "not the allowed measure request");
         return true;
     }
     return fail(why, "not on the list of allowed requests");
@@ -504,7 +508,11 @@ bool HarryDriver::connectBench(QJsonObject* id, QString* error) {
     m_choices = harry::parseChoices(b);
     (*id)["bench_lists"] = int(m_choices.size());
     if (!req("/msg.htm", &b, error)) return false;
-    (*id)["message"] = QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().section("Messages", 1).trimmed();
+    {   // the bench's message log can be long (one line per request it refused): keep the start
+        QString msg = QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().section("Messages", 1).trimmed();
+        if (msg.size() > 300) msg = msg.left(300) + " ...";
+        (*id)["message"] = msg;
+    }
     if (!req("/opt_comp.htm", &b, error)) return false;
     if (!req("/diag.htm", &b, error)) return false;
     // the diagnostics page: each checked function and OK / not OK
@@ -604,7 +612,7 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
     if (before.state != "IDL" && before.state != "SET")
         return fail(error, "the spectrometer is busy (" + before.state + "); wait or press Stop");
     QByteArray b;
-    if (!req(harry::measureRequest(s, run.sample, run.repLeft), &b, error)) return false;
+    if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del), &b, error)) return false;
     if (!b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
@@ -682,7 +690,7 @@ bool HarryDriver::checkSignal(const ScanSettings& s, const Preview& preview, con
         BenchStatus st;
         // one scan: wait for its a<N>.0 even if asked to stop meanwhile (the vendor software 6.5 leaves without BRK)
         while (true) {
-            QThread::msleep(sim ? 20 : 250);
+            QThread::msleep(sim ? 20 : 1000);   // the vendor software: about every 2.5 s; a preview takes ~1.5 s
             if (!(good = status(&st, &err))) break;
             if (st.state == "IDL" && st.resultFile.startsWith('a') && st.resultFile != before.resultFile) break;
             if (t.elapsed() > 20000) {

@@ -30,7 +30,7 @@ static const Golden kGolden[] = {
      "DLY=0&DEL=0&RES=4.000000&SRC=103&LPF=10.0&HPF=0&BMS=1&APT=0x1770&DTC=0x4020&VEL=10.0&AQM=DD&HFW=15000.000000"
      "&LFW=0.000000&PHR=16.000000&SON=0&PGN=3&OPF=1&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=16&RDX=0&FSS=0&TSR=256"
      "&GNS=-1&REP=1&DDM=0&DLR=0"},
-    {"The vendor software 6.5, many settings changed (sample)", R"({"delay_device":2,"delay_measure":3,"resolution":2,"velocity":20,
+    {"The vendor software 6.5, many settings changed (sample)", R"({"delay_device":3,"delay_measure":2,"resolution":2,"velocity":20,
        "wanted_high":7000,"wanted_low":500,"phase_resolution":16,"filter":2,"correlation":512,"scans":200,"wait_ready":8,
        "gain_sample":4})", true, 1,
      "DLY=2&DEL=3&RES=2.000000&SRC=103&LPF=10.0&HPF=1&BMS=1&APT=0x1F40&DTC=0x4020&VEL=20.0&AQM=DD&HFW=7000.000000"
@@ -41,28 +41,28 @@ static const Golden kGolden[] = {
      "DLY=0&DEL=0&RES=4.000000&SRC=103&LPF=10.0&HPF=0&BMS=1&APT=0x07D0&DTC=0x4020&VEL=10.0&AQM=DD&HFW=15000.000000"
      "&LFW=0.000000&PHR=16.000000&SON=0&PGN=3&OPF=1&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=300&RDX=0&FSS=0&TSR=256"
      "&GNS=-1&REP=1&DDM=0&DLR=0"},
-    {"The vendor software 7.0, source/detector/filter/velocity/preamp/gain/delays/ready (background)", R"({"delay_device":2,
-       "delay_measure":3,"source":101,"aperture_um":2000,"detector":"0x4040","velocity":"20.0","phase_resolution":16,
+    {"The vendor software 7.0, source/detector/filter/velocity/preamp/gain/delays/ready (background)", R"({"delay_device":3,
+       "delay_measure":2,"source":101,"aperture_um":2000,"detector":"0x4040","velocity":"20.0","phase_resolution":16,
        "preamp_background":2,"preamp_sample":1,"filter":3,"wait_ready":16,"gain_background":8,"gain_sample":4,
        "live_view":true})", false, 1,
      "DLY=2&DEL=3&RES=4.000000&SRC=101&LPF=10.0&HPF=1&BMS=1&APT=0x07D0&DTC=0x4040&VEL=20.0&AQM=DD&HFW=8000.000000"
      "&LFW=0.000000&PHR=16.000000&SON=0&PGN=2&OPF=3&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=10&RDX=16&FSS=0&TSR=256"
      "&GNS=8&REP=1&DDM=0&DLR=0"},
-    {"The vendor software 7.0, the same (sample: its own preamp and gain; display during measurement)", R"({"delay_device":2,
-       "delay_measure":3,"source":101,"aperture_um":2000,"detector":16448,"velocity":20,"phase_resolution":16,
+    {"The vendor software 7.0, the same (sample: its own preamp and gain; display during measurement)", R"({"delay_device":3,
+       "delay_measure":2,"source":101,"aperture_um":2000,"detector":16448,"velocity":20,"phase_resolution":16,
        "preamp_background":2,"preamp_sample":1,"filter":3,"wait_ready":16,"gain_background":8,"gain_sample":4,
        "live_view":true})", true, 1,
      "DLY=2&DEL=3&RES=4.000000&SRC=101&LPF=10.0&HPF=1&BMS=1&APT=0x07D0&DTC=0x4040&VEL=20.0&AQM=DD&HFW=8000.000000"
      "&LFW=0.000000&PHR=16.000000&SON=0&PGN=1&OPF=3&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=10&RDX=16&FSS=0&TSR=256"
      "&GNS=4&REP=1&DDM=1&DLR=0"},
-    {"The vendor software 7.0, minutes, DN, LPF 40, correlation Vel", R"({"delay_device":2,"delay_measure":3,"resolution":2,
+    {"The vendor software 7.0, minutes, DN, LPF 40, correlation Vel", R"({"delay_device":3,"delay_measure":2,"resolution":2,
        "source":101,"low_pass":40,"high_pass":0,"aperture_um":2000,"detector":"0x4040","velocity":20,"acquisition":"DN",
        "wanted_high":7000,"wanted_low":500,"phase_resolution":32,"preamp_background":2,"filter":3,"correlation":8,
        "minutes":1,"wait_ready":16,"gain_background":8})", false, 1,
      "DLY=2&DEL=3&RES=2.000000&SRC=101&LPF=40.0&HPF=0&BMS=1&APT=0x07D0&DTC=0x4040&VEL=20.0&AQM=DN&HFW=7000.000000"
      "&LFW=500.000000&PHR=32.000000&SON=0&PGN=2&OPF=3&CMA=8&COR=1&LCL=0&LCH=32768&CHN=1&SOT=1&MIN=1.000000&RDX=16"
      "&FSS=0&TSR=256&GNS=8&REP=1&DDM=0&DLR=0"},
-    {"The vendor software 7.0, SD, correlation on", R"({"delay_device":2,"delay_measure":3,"resolution":2,"source":101,
+    {"The vendor software 7.0, SD, correlation on", R"({"delay_device":3,"delay_measure":2,"resolution":2,"source":101,
        "high_pass":0,"aperture_um":2000,"detector":"0x4040","velocity":20,"acquisition":"sd","wanted_high":7000,
        "wanted_low":500,"preamp_background":2,"filter":3,"correlation":44,"minutes":1,"wait_ready":16,
        "gain_background":8})", false, 1,
@@ -90,7 +90,10 @@ static const char* kCheckSignalTail =
     "&RDX=0&FSS=0&TSR=0&GNS=1&REP=1&DLR=0";
 
 static ScanSettings settingsFrom(const char* json) {
-    return ScanSettings::fromJson(QJsonDocument::fromJson(json).object(), ScanSettings());
+    ScanSettings base;   // the recordings' experiment (2026-12-01): gain x1, no display during measurement
+    base.gainSample = base.gainBackground = 1;
+    base.liveView = false;
+    return ScanSettings::fromJson(QJsonDocument::fromJson(json).object(), base);
 }
 
 class TestRequests : public QObject {
@@ -110,7 +113,7 @@ private slots:
             int rep = 0;
             QVERIFY(harry::parseMeasureRequest(want, &back, &sample, &rep, &preview));
             QVERIFY(!preview);
-            QCOMPARE(harry::measureRequest(back, true, rep), want);
+            QCOMPARE(harry::measureRequest(back, sample, rep), want);
         }
     }
 
@@ -122,6 +125,15 @@ private slots:
             QCOMPARE(harry::measureRequest(s, true, rep), want);
             QVERIFY2(harry::checkRequest(want, &why), qPrintable(why));
         }
+        // the vendor software 6.5 (2026-12-08): later repeats carry the rest of the interval as DEL, DLR the interval
+        ScanSettings r = s;
+        r.scans = 5;
+        r.phaseResolution = 32;
+        r.repeat = 5;
+        r.repeatDelay = 30;
+        const QString later = harry::measureRequest(r, true, 4, 22);
+        QVERIFY(later.contains("&DLY=0&DEL=22&") && later.contains("&GNS=-1&REP=4&DDM=1&DLR=30"));
+        QVERIFY2(harry::checkRequest(later, &why), qPrintable(why));
         // a background never shows progress (DDM=0), whatever the live view
         QVERIFY(harry::measureRequest(s, false, 1).contains("&DDM=0&"));
     }
@@ -138,8 +150,11 @@ private slots:
     }
 
     void defaultsAreHarrys() {
-        // Harry's own request (2026-12-01), complete
-        QCOMPARE(harry::measureRequest(ScanSettings()),
+        // Harry's own request (2026-12-01), complete; that experiment had gain x1 and no display during measurement
+        ScanSettings d;
+        d.gainSample = d.gainBackground = 1;
+        d.liveView = false;
+        QCOMPARE(harry::measureRequest(d),
                  QString("/cmd.htm?WRK=1&AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=4.000000&SRC=103"
                          "&LPF=10.0&HPF=1&BMS=1&APT=0x1F40&DTC=0x4020&VEL=10.0&AQM=DD&HFW=8000.000000&LFW=0.000000"
                          "&PHR=32.000000&SON=0&PGN=3&OPF=1&CMA=0&COR=1&LCL=0&LCH=32768&CHN=1&SOT=0&NSS=10&RDX=0"
