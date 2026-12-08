@@ -46,10 +46,10 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0xc9 | — | one word, one double |
 | 0xd3 | — | one word |
 | 0xd4 | — | 20 bytes |
-| 0xd9 | — | one word: 1 = a result is waiting |
+| 0xd9 | — | one word: the number of finished results waiting (> 0 = read one with 0xda) |
 | 0xda | — | one word (0: on this processor; else the link to switch to), the 152-byte parameter block, one word, n, n floats |
 | 0xdc | — | one word: 1 = busy |
-| 0xde | — | two words |
+| 0xde | — | a count C, then max(C, 1) words (C = 4 seen; the first word is a counter) |
 | 0xdf | — | length, text |
 | 0xe1 | — | a count, then the messages |
 
