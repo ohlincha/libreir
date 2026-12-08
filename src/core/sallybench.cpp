@@ -5,6 +5,7 @@
 #include "core/trafficlog.h"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QThread>
 #include <QtEndian>
 #include <cmath>
@@ -232,6 +233,19 @@ bool SallyBench::status(BenchStatus* st, QString*) {
 }
 
 // one round: blocks, start, then (gain search) the signal or (run) wait for the result
+// 0xdc until the board is not busy (the vendor software waits the same way; seen looping on 1)
+bool SallyBench::waitNotBusy(QString* e) {
+    QElapsedTimer t;
+    t.start();
+    for (;;) {
+        qint32 busy = 0;
+        if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e)) return false;
+        if (busy == 0) return true;
+        if (t.elapsed() > 60000) return fail(e, "the bench stays busy (no answer for a minute)");
+        QThread::msleep(m_link->isSimulated() ? 1 : 100);
+    }
+}
+
 bool SallyBench::readMessages(QString* e) {
     QStringList m;
     if (!m_drv.messages(&m, e)) return false;
@@ -247,6 +261,7 @@ bool SallyBench::round(const Round& r, bool gainSearch, bool sample, double* sig
     auto counters = [&] { return m_drv.tag(TagCounters, e) && m_drv.readWord(&a, e) && m_drv.readWord(&b, e); };
     auto word1 = [&](quint32 t) {
         if (t == TagMessages) return readMessages(e);
+        if (t == TagBusy) return waitNotBusy(e);
         return m_drv.tag(t, e) && m_drv.readWord(&a, e);
     };
     if (!m_drv.tag(TagMode, e) || !m_drv.word(0, e) || !m_drv.tag(TagRun, e) || !m_drv.word(0, e)) return false;
