@@ -40,6 +40,9 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0x0b | count n | one word; then the PC sends a 152-byte parameter block and n floats |
 | 0x6b | length, text (`CHK501=0\r\0`): a text command for the bench | length, text |
 | 0x68, 0x6f, 0x79 | — | — |
+| 0x66 | — (before a background's blocks) | — |
+| 0x67 | — (after a background's gain search) | — |
+| 0x7f | — (a background run starts with 0x79, 0x7f; a sample run and the gain search with 0x79, 0x68) | — |
 | 0xc9 | — | one word, one double |
 | 0xd3 | — | one word |
 | 0xd4 | — | 20 bytes |
@@ -50,19 +53,24 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0xdf | — | length, text |
 | 0xe1 | — | a count, then the messages |
 
+Block 0x04 +0x00 is the result type (`TR`), +0x04 the kind of run (32 sample, 6 background, 0 gain search), +0x38 the
+laser/2 over 15798.0.
+
 The 152-byte parameter block (read): +0x0c points, +0x20 laser wavenumber, +0x48 first x, +0x50 last x (cm⁻¹),
 +0x58 minimum y, +0x60 maximum y, +0x68 scale. The result is a single channel: the board does the FT.
 
 ## Named parameters (tag 0x02, seen)
 
-Codes are indices into the bench's option lists (the `[KEY]` sections of the owner's option-list file:
-`VALUES=*!code=name@...`, `*` = offered on this bench).
+Codes are indices into the bench's option lists (the `[KEY]` sections of the bench's set-up file `<bench>.nta`, or the
+plain lists `<bench>.nti`: `VALUES=*!code=name@...`, `*` = offered on this bench, entries without `!` are names added
+on the PC). The set-up file also has the laser wavenumber (`[INSTRUMENT] LWN`) and per measurement channel a
+calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in block 0x04.
 
 | Name | Meaning | Default seen |
 |---|---|---|
 | APT | aperture (15 = 12 mm, 14 = 10 mm) | 15 |
-| CHN | measurement channel (1 = front) | 1 |
-| DTC | detector (1 = DTGS) | 1 |
+| CHN | measurement channel (0 closed, 1 front, 5 the microscope) | 1 |
+| DTC | detector (0 test signal, 1 DTGS) | 1 |
 | LPF | low-pass filter (0 = open) | 0 |
 | SRC | source (0 = MIR) | 0 |
 | VEL | scanner velocity (6 = 10 kHz) | 6 |
@@ -74,5 +82,18 @@ Codes are indices into the bench's option lists (the `[KEY]` sections of the own
 
 1. Gain search (automatic gain): `de` `de`, `12`+0, `6`+0, `2` parameters (GNS=0), `3` (2000 points, 1 scan),
    `4` (full range, FT size 4096), `dc`, `e1`, `6f`, `d4`, `e1`, `79`, `68`, `e1`, `dc`, `de`, `c9` (the signal), `de`.
-2. The run: `12`, `6`, `2` (the gain found), `3`, `4`, `dc`, `e1`, `6f`, `d4`, `de`, `e1`, `79`, `68`, `de`, `e1`,
-   then poll `dc`/`d9` until `d9` = 1, `de`, `da` (the result).
+2. The run: `12`, `6`, (`66` for a background), `2` (the gain found), `3`, `4`, `dc`, `e1`, `6f`, `d4`, `de`, `e1`,
+   `79`, `68` (`7f` for a background), `de`, `e1`, then poll `dc`/`d9` until `d9` = 1, `de`, `da` (the result).
+
+Both start with `de` `de`; a background's gain search ends with `67` before its last `de`. At connect, after the boot:
+`d3`, `df`, `6b` (`CHK501=0`), `e1`.
+
+Interferogram points (seen at 4 and 2 cm⁻¹, inferred in between): 108 + (16/resolution) × ⌈0.9 × laser / 16⌉;
+FT size: the power of two at or above twice that.
+
+## Link adapter (LibreIR)
+
+LibreIR talks to the link through a USB link adapter (a microcontroller board with the link and the three control
+lines, level-shifted to the bench's 5 V), not through the PC's old interface card. Frames over its USB serial port:
+see `src/core/sallylink.h`. The adapter's firmware is not written yet: the link speed and the control lines' pins
+come from a logic-analyser recording first.
