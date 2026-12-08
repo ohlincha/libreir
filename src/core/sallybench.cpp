@@ -138,8 +138,10 @@ int SallyBench::autoGain(double peak, int listSize) {
 }
 
 int SallyBench::ftSize(int points) {
+    // twice the points after the 110 extra ones, up to a power of two (seen: 554 -> 1024, 998 -> 2048,
+    // 1888 -> 4096, 3664 -> 8192, 14330 -> 32768, 28550 -> 65536)
     int n = 1024;
-    while (n < 2 * points) n *= 2;
+    while (n < 2 * (points - 110)) n *= 2;
     return n;
 }
 

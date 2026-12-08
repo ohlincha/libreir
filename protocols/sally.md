@@ -88,8 +88,8 @@ calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in b
 Both start with `de` `de`; a background's gain search ends with `67` before its last `de`. At connect, after the boot:
 `d3`, `df`, `6b` (`CHK501=0`), `e1`.
 
-Interferogram points (seen at 0.5, 1, 2, 4 and 8 cm⁻¹): 2 × round(0.45 × laser / resolution + 55);
-FT size: the power of two at or above twice that.
+Interferogram points (seen at 0.5, 1, 2, 4, 8, 16 and 32 cm⁻¹): 2 × round(0.45 × laser / resolution + 55);
+FT size: the power of two at or above 2 × (points − 110).
 
 ## Link adapter (LibreIR)
 

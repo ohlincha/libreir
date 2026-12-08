@@ -250,6 +250,12 @@ private slots:
         QCOMPARE(SallyBench::interferogramPoints(1, 15799.71), 14330);
         QCOMPARE(SallyBench::interferogramPoints(2, 15799.71), 7220);
         QCOMPARE(SallyBench::interferogramPoints(8, 15799.71), 1888);
+        QCOMPARE(SallyBench::interferogramPoints(16, 15799.71), 998);
+        QCOMPARE(SallyBench::interferogramPoints(32, 15799.71), 554);
+        QCOMPARE(SallyBench::ftSize(554), 1024);
+        QCOMPARE(SallyBench::ftSize(998), 2048);
+        QCOMPARE(SallyBench::ftSize(3664), 8192);
+        QCOMPARE(SallyBench::ftSize(28550), 65536);
         // the automatic gain (list: Automatic + 8 steps)
         QCOMPARE(SallyBench::autoGain(0, 9), 7);       // no signal: the top step (seen)
         QCOMPARE(SallyBench::autoGain(0.6, 9), 0);
