@@ -43,7 +43,7 @@ public:
 private:
     QString code(const QString& list, const QString& ours) const;   // LibreIR value -> bench code
     double laserFor(int channel) const { return m_laser.forChannel(channel); }
-    bool round(const Round& r, bool gainSearch, double* signal, QString* error);
+    bool round(const Round& r, bool gainSearch, bool sample, double* signal, QString* error);
     std::unique_ptr<sally::Link> m_link;
     sally::Driver m_drv;
     sally::BoardFiles m_files;

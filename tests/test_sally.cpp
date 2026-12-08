@@ -186,6 +186,38 @@ private slots:
         QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
     }
 
+    void order() {
+        // the commands in the vendor software's order (seen 2026-12-08: connect, then a background and a sample with
+        // the automatic gain)
+        auto sim = std::make_unique<BoardSimulator>();
+        BoardSimulator* board = sim.get();
+        QString e;
+        BoardFiles f;
+        f.boot = QByteArray(200, '\x37');
+        f.firmware.insert("fw", "1\r\nUIB2.09\r\nfw\r\n:00000001FF\r\n");
+        f.options = kOptions;
+        SallyBench b(std::move(sim), f, nullptr);
+        QJsonObject id;
+        QVERIFY2(b.connectBench(&id, &e), qPrintable(e));
+        // boot: 6 (memory), d3 (version), df, 1 (firmware), 64, d4; then the connect: d3 df 6b e1
+        QCOMPARE(board->tags().join(' '), QString("6 d3 df 1 64 d4 d3 df 6b e1"));
+        board->clearTags();
+        ScanSettings s = b.defaults();
+        std::atomic_bool stop{false};
+        QByteArray file;
+        Spectrum sc;
+        Bench::Run run;
+        run.sample = false;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '),
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 67 de 12 6 66 2 3 4 dc e1 6f d4 de e1 79 7f de e1 dc d9 de da"));
+        board->clearTags();
+        run.sample = true;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(board->tags().join(' '),
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+    }
+
     void blocks() {
         // the run's blocks as the vendor software sent them with its defaults (4 cm-1, 32 scans, 4000-400, laser 15799.71)
         BoardFiles f;
