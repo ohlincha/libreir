@@ -73,8 +73,8 @@ private slots:
             got["stat1"] = get("/stat.htm");
             got["sample"] = get("/cmd.htm?WRK=1&RES=4.000000&APT=0x1F40&NSS=10&DDM=1");
             QByteArray all;
-            for (int i = 0; i < 60; ++i) {
-                QThread::msleep(5);
+            for (int i = 0; i < 2000 && !(all.contains("ID=IMDAFI>d") && all.contains("ID=MSTCO>SFW")); ++i) {
+                QThread::msleep(5);   // poll until both states were seen (slow CI machines need longer)
                 all += get("/stat.htm");
             }
             got["stats"] = all;
