@@ -117,10 +117,9 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
 
 // ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
 int SallyBench::interferogramPoints(double resolution, double laser) {
-    // single-sided, 108 points before the centre burst; after it a whole number of 16 cm-1 blocks of 0.9 laser/16
-    // points (seen: 3664 at 4 cm-1, 7220 at 2 cm-1, laser 15799.71)
-    const int block = int(std::ceil(0.9 * laser / 16));
-    return 108 + int(std::lround(block * 16 / resolution));
+    // an even count: 0.9 laser / resolution sampling points plus 110, rounded to an even number
+    // (seen with laser 15799.71: 28550 at 0.5, 14330 at 1, 7220 at 2, 3664 at 4, 1888 at 8 cm-1)
+    return 2 * int(std::lround(0.45 * laser / resolution + 55));
 }
 
 // as the vendor software picks it: the peak of the one-scan search (a fraction of full scale, at the lowest gain);
