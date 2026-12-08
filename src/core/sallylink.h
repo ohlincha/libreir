@@ -9,6 +9,11 @@
 //     'G' line (1)                 read a control line                                        -> 'g' status value (1)
 //     'X'                          reset the link (reset line pulsed)                         -> 'x' status
 //     'V'                          the adapter's name and version                             -> 'v' length (1) text
+//     'C' config (10)              use these roles and speed                                  -> 'c' status
+//     'Q'                          the roles and speed in use                                 -> 'q' status config (10)
+//     'P'                          find them (reset + one memory read per try; at open)       -> 'p' status [config (10)]
+//   config: bit rate (4), cable pins (1..9, 0 none) of data out, data in, reset, analyse, error, flags
+//   (bit 0 reset active low, bit 1 error active low)
 //   status: 0 done, 1 timed out (no acknowledge / no data), 2 error
 // The adapter's firmware: firmware/link-adapter (Raspberry Pi Pico or Pico 2).
 #include "core/sally.h"
@@ -24,7 +29,7 @@ class SerialLink : public Link {
 public:
     explicit SerialLink(const QString& portName);
     ~SerialLink() override;
-    bool open(QString* error);   // opens the port and asks the adapter for its version
+    bool open(QString* error);   // opens the port, asks the adapter for its version and lets it find the link
     bool write(const QByteArray& bytes, int timeoutMs, QString* error) override;
     bool read(int n, QByteArray* out, int timeoutMs, QString* error) override;
     bool setLine(int line, int value, QString* error) override;

@@ -50,6 +50,20 @@ bool SerialLink::open(QString* error) {
     QByteArray r;
     if (!command('V', {}, 2000, &r, -1, error)) return fail(error, QStringLiteral("No link adapter answers on %1.").arg(m_name));
     m_version = QString::fromLatin1(r);
+    // the adapter finds the link's speed and which cable pin does what (a reset and a memory read per try)
+    QByteArray cfg;
+    QString why;
+    if (!command('P', {}, 20000, &cfg, 10, &why))
+        return fail(error, QStringLiteral("Sally does not answer through the link adapter on %1. Check the cable and that Sally is switched on.").arg(m_name));
+    const quint32 rate = qFromLittleEndian<quint32>(cfg.constData());
+    m_version += QStringLiteral(", %1 Mbit/s, data out %2, in %3, reset %4%5, analyse %6, error %7")
+                     .arg(rate / 1000000)
+                     .arg(int(quint8(cfg[4])))
+                     .arg(int(quint8(cfg[5])))
+                     .arg(int(quint8(cfg[6])))
+                     .arg(quint8(cfg[9]) & 1 ? QStringLiteral(" (low)") : QString())
+                     .arg(int(quint8(cfg[7])))
+                     .arg(int(quint8(cfg[8])));
     return true;
 }
 
