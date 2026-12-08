@@ -4,13 +4,22 @@ Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.4.7](https://github.com/ohlincha/libreir/releases/latest)** (8 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.4.8](https://github.com/ohlincha/libreir/releases/latest)** (8 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.4.8
+
+- Measuring with the sample compartment vented is allowed: it is a choice, not an error (facility feedback). Each
+  spectrum keeps the compartment state; when the background was measured at another state than the sample, the
+  program says so (water and CO2 bands will not cancel) and suggests a new background.
+- **Live view** is a tick box in the right-hand panel (under the scan settings), always at hand.
+- Stop and Abort, as before: **Stop** ends the run and keeps the scans so far; **Abort…** (next to Stop while measuring,
+  and Measure → Abort) discards the run, so nothing is saved.
 
 ## New in 0.4.7
 
@@ -64,8 +73,7 @@ From the 2026-12-08 run on Harry:
   *Connected* (click it to disconnect). A red **SIMULATOR** banner shows while the simulator is in use.
 - **Scans or time** can change without a new background; resolution, range, aperture and the other settings of the
   spectral axis still need one.
-- **Vented sample compartment:** Measure and Measure background are refused until it is evacuated (the message has an
-  Evacuate button); Check signal still works. The same rule holds for scripts and agents.
+- **Vented sample compartment:** see 0.4.8 (measuring vented is allowed).
 
 ## New in 0.4.0: several users on one instrument
 

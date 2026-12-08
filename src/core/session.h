@@ -30,8 +30,8 @@ public:
 
     QJsonObject handle(const QJsonObject& request);
     static QJsonObject commandHelp();
-    // measuring (sample or background) is refused while the sample compartment is vented or venting
-    static const char* const kVentedMessage;
+    // vacuumNote: a sample measured at a different sample-compartment state than its background ("" when they match)
+    QString vacuumNote() const;
     bool sampleVented() const;
     QJsonObject state() const;
     bool isActive() const { return m_busy; }

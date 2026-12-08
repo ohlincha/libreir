@@ -83,16 +83,17 @@ private slots:
         QVERIFY(s.waitIdle(10000));
         QCOMPARE(s.state()["status"].toObject()["vacuum_sample"].toString(), QString("venting"));
         QVERIFY(s.waitIdle(30000));
-        // vented: no background or sample, Check signal still allowed
+        // vented: measuring is allowed (a choice, not an error); the state is kept with the background
         r = s.handle({{"cmd", "background"}});
-        QVERIFY(!r["ok"].toBool());
-        QCOMPARE(r["error"].toString(), QString(Session::kVentedMessage));
-        QVERIFY(!s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY(s.vacuumNote().isEmpty());   // vented background, vented sample: no note
         QVERIFY(s.handle({{"cmd", "check_signal"}, {"count", 1}})["ok"].toBool());
         QVERIFY(s.waitIdle(30000));
         QVERIFY(s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "evacuate"}})["ok"].toBool());
         QVERIFY(s.waitIdle(30000));
-        QTRY_VERIFY_WITH_TIMEOUT(!s.sampleVented(), 20000);   // evacuating: measuring is allowed again
+        QTRY_VERIFY_WITH_TIMEOUT(!s.sampleVented(), 20000);
+        QVERIFY(s.vacuumNote().contains("vented"));   // vented background, evacuated sample: say so
         // Stop during a background: the scans so far are kept (as the vendor software's Stop)
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 200}});
         s.handle({{"cmd", "background"}});

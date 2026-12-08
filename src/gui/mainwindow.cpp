@@ -535,9 +535,9 @@ QWidget* MainWindow::buildPanel() {
     m_measure->setObjectName("measure");
     m_measure->setCursor(Qt::PointingHandCursor);
     connect(m_measure, &QPushButton::clicked, this, [this] {
-        if (ventedBlocks()) return;
         run({{"cmd", "sample"}, {"name", m_sample->text()}});
-        run({{"cmd", "measure"}});
+        const QString note = m_session.vacuumNote();
+        if (run({{"cmd", "measure"}})["ok"].toBool() && !note.isEmpty()) message(note, true);
     });
     m_clear = new QPushButton("Clear");
     m_clear->setObjectName("clear");
@@ -578,7 +578,7 @@ QWidget* MainWindow::buildPanel() {
     m_newBg = ghost("Measure background");
     m_newBg->setToolTip("Measure the empty beam (no sample).");
     connect(m_newBg, &QPushButton::clicked, this, [this] {
-        if (!ventedBlocks()) run({{"cmd", "background"}});
+        run({{"cmd", "background"}});
     });
     auto* crow = new QHBoxLayout;
     crow->setSpacing(8);
@@ -654,6 +654,10 @@ QWidget* MainWindow::buildPanel() {
     m_estimate->setWordWrap(true);
     f->addRow(new QLabel, m_estimate);
     v->addLayout(f);
+    m_live = new QCheckBox("Live view");   // always at hand (facility wish)
+    m_live->setToolTip("Show the sample's spectrum as the scans come in.");
+    connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
+    v->addWidget(m_live);
 
     v->addSpacing(4);
     v->addWidget(section("Sample compartment"));
@@ -745,10 +749,6 @@ QWidget* MainWindow::buildLeftPanel() {
     m_advSummary = label("", "muted");
     m_advSummary->setWordWrap(true);
     v->addWidget(m_advSummary);
-    m_live = new QCheckBox("Live view during the sample");
-    m_live->setToolTip("Show the sample's spectrum as the scans come in.");
-    connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
-    v->addWidget(m_live);
 
     v->addSpacing(4);
     QVBoxLayout* bv = nullptr;
@@ -984,17 +984,6 @@ void MainWindow::connectDialog() {
     if (m_session.isAdmin()) m_settings->setValue("gui/host", host->text());
     m_settings->setValue("gui/sim", false);
     run({{"cmd", "connect"}, {"host", host->text().trimmed()}});
-}
-
-bool MainWindow::ventedBlocks() {
-    if (!m_session.sampleVented()) return false;
-    QMessageBox box(QMessageBox::Information, "Sample compartment", Session::kVentedMessage, QMessageBox::NoButton, this);
-    QPushButton* evac = box.addButton("Evacuate", QMessageBox::AcceptRole);
-    box.addButton(QMessageBox::Cancel);
-    box.setDefaultButton(evac);
-    box.exec();
-    if (box.clickedButton() == evac) run({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "evacuate"}});
-    return true;
 }
 
 void MainWindow::applySettings() {

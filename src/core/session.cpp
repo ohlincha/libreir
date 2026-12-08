@@ -27,7 +27,6 @@ static QJsonObject ok(QJsonObject o = {}) {
     return o;
 }
 static QJsonObject err(const QString& m) { return {{"ok", false}, {"error", m}}; }
-const char* const Session::kVentedMessage = "The sample compartment is vented. Evacuate it before measuring.";
 static double nowEpoch() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 
 static QString safeName(QString n) {
@@ -370,6 +369,17 @@ void Session::pollStatus() {
     QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
 }
 
+QString Session::vacuumNote() const {   // background and sample should share the sample-compartment state (air: water, CO2)
+    const bool vented = sampleVented();
+    QMutexLocker l(&m_mutex);
+    const QString bg = m_background.meta["sample_compartment"].toString();
+    if (m_background.isEmpty() || bg.isEmpty() || bg.startsWith("vent") == vented) return {};
+    return vented ? QStringLiteral("The sample compartment is vented; the background was measured evacuated. "
+                                   "Water and CO2 bands will not cancel: measure a new background.")
+                  : QStringLiteral("The background was measured with the sample compartment vented; it is now evacuated. "
+                                   "Water and CO2 bands will not cancel: measure a new background.");
+}
+
 bool Session::sampleVented() const {   // vented or venting (1, 0x101); unknown (-1) or evacuating is not
     QMutexLocker l(&m_mutex);
     return m_status.vacuumSample > 0 && (m_status.vacuumSample & 0xff) == 1;
@@ -528,7 +538,6 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
-    if (sampleVented()) return err(kVentedMessage);
     if (!isBackground) {
         QMutexLocker l(&m_mutex);
         if (m_background.isEmpty()) return err("measure a background first (empty beam)");
@@ -591,6 +600,10 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             sc.title = runName;
             sc.time = QDateTime::currentDateTime();
             sc.meta["settings"] = s.toJson();
+            {
+                QMutexLocker l(&m_mutex);   // measuring vented is allowed (a choice); the state is kept with the spectrum
+                if (m_status.vacuumSample >= 0) sc.meta["sample_compartment"] = vacuumText(m_status.vacuumSample);
+            }
             Spectrum result;
             if (!isBackground) {
                 QMutexLocker l(&m_mutex);

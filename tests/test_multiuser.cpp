@@ -236,8 +236,7 @@ private slots:
         QVERIFY(s.waitIdle(30000));
         s.handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}});
         QVERIFY(s.waitIdle(30000));
-        const QJsonObject r0 = s.handle({{"cmd", "measure"}});   // vented: refused
-        QCOMPARE(r0["error"].toString(), QString(Session::kVentedMessage));
+        QVERIFY(!s.vacuumNote().isEmpty());   // vented now, background evacuated: a note, measuring still allowed
         rec.problem("Signal low, ATR crystal?");
         QTest::qWait(50);
         rec.signOut("auto sign-out");

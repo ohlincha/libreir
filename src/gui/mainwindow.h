@@ -54,7 +54,6 @@ private:
     QWidget* buildHeader();
     QWidget* buildPanel();
     QWidget* buildLeftPanel();
-    bool ventedBlocks();   // the sample compartment is vented: say so, offer Evacuate; true if measuring must wait
     QWidget* buildCentre();
     void buildMenus();
     QJsonObject run(QJsonObject request, bool showError = true);
