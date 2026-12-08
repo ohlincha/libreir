@@ -1,7 +1,7 @@
 # LibreIR
 
-One open program for the lab's FTIR benches: Harry (Ethernet/HTTP) now, Sally
-(vendor interface card) later. C++17/Qt6 (0.4.8): `src/core` (spectrometer files, experiment files (.xpm) as methods (`experiment.cpp`; `LIBREIR_XPM_DIR` tests real ones), the FT, the Harry driver over HTTP
+One open program for the lab's FTIR benches: Harry (Ethernet/HTTP) and Sally (interface board over a
+transputer link; simulator only until the USB link adapter exists). C++17/Qt6 (0.4.8): `src/core` (spectrometer files, experiment files (.xpm) as methods (`experiment.cpp`; `LIBREIR_XPM_DIR` tests real ones), the FT, the Harry driver over HTTP
 with its allowlist and simulator, Session, local API, users/usage log/methods), `src/cli` (LibreIRCLI, JSON), `src/gui` (layout and theme from
 LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; planning notes in `../ftir/`.
 
@@ -27,6 +27,10 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   user settings only. In admin mode admin-only controls have a blue left border and an "Admin" tag (`adminAccent`).
   Session log entries are graded by `usage::level` (green/orange/red). Screenshot modes: see the top of `src/gui/main.cpp`
   (`LIBREIR_SHOT_USER=<folder>|admin`, `admin[:tab]`, `newuser:NAME`, `warn`, `usermenu`, `methods`).
+- Sally (0.5.0, branch sally-driver until released): `src/core/bench.h` (one interface; HarryBench wraps the Harry
+  driver), `sally.h` (owner's board files read at connect, never shipped; option lists, boot, tags, BoardSimulator),
+  `sallybench.h` (rounds in the recorded order, `tests/test_sally.cpp` order test), `sallylink.h` (USB adapter frames).
+  Protocol in `protocols/sally.md`; private notes and VM captures in `../vendor-private/sally-20261208/`.
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
   immediate settings, sample compartment), collapsible left panel (F9) or menus for the rest; lists/logs scroll in their box.

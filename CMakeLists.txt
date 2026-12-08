@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreIR VERSION 0.4.8 LANGUAGES CXX)
+project(LibreIR VERSION 0.5.0 LANGUAGES CXX)
 
 # LibreIR: one program for the lab's FTIR benches (Harry now; Sally later).
-# Layout:  src/core  library: spectrometer files, the FT, the Harry driver and simulator, session, local API (Qt Core, Network)
+# Layout:  src/core  library: spectrometer files, the FT, the Harry and Sally drivers and simulators, session, local API (Qt Core, Network, SerialPort)
 #          src/cli   libreir-cli (LibreIRCLI): JSON command line, also a client of a running program
 #          src/gui   Qt Widgets program
 #          tests     QtTest unit and end-to-end tests (simulators, synthetic fixtures only)
@@ -14,7 +14,7 @@ set(CMAKE_AUTOMOC ON)
 option(LIBREIR_GUI "Build the graphical program" ON)
 option(LIBREIR_TESTS "Build the tests" ON)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Network SerialPort)
 
 add_compile_definitions(LIBREIR_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -28,7 +28,7 @@ endif()
 file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h)
 add_library(libreir_core STATIC ${CORE_SOURCES})
 target_include_directories(libreir_core PUBLIC src)
-target_link_libraries(libreir_core PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(libreir_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort)
 
 # ---- command line
 add_executable(libreir-cli src/cli/main.cpp)

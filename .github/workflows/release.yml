@@ -27,7 +27,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git cmake ninja-build g++ dpkg-dev file \
-            qt6-base-dev libgl1-mesa-dev
+            qt6-base-dev libgl1-mesa-dev && (apt-get install -y -qq qt6-serialport-dev || apt-get install -y -qq libqt6serialport6-dev)
       - uses: actions/checkout@v4
       - name: Version
         run: |
@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2022_64, cache: true }
+        with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2022_64, modules: qtserialport, cache: true }
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Version
         shell: bash
@@ -126,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "${{ env.QT_VERSION }}", cache: true }
+        with: { version: "${{ env.QT_VERSION }}", modules: qtserialport, cache: true }
       - run: brew install ninja
       - name: Version
         run: echo "LUV_VERSION=$(packaging/version.sh)" >> "$GITHUB_ENV"
@@ -161,10 +161,31 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: macos-dmg, path: "dist/LibreIR-*-macOS-universal.dmg", if-no-files-found: error }
 
+  firmware:
+    name: Link adapter firmware (Pico, Pico 2)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and SDK
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-none-eabi libnewlib-arm-none-eabi ninja-build
+          git clone -q --depth 1 -b 2.1.1 https://github.com/raspberrypi/pico-sdk.git sdk
+          git -C sdk submodule update -q --init --depth 1 lib/tinyusb
+      - name: Build
+        run: |
+          mkdir -p dist
+          for b in pico pico2; do
+            cmake -S firmware/link-adapter -B fw-$b -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=$b
+            cmake --build fw-$b
+            cp fw-$b/libreir_link.uf2 dist/LibreIR-link-adapter-$b.uf2
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: firmware, path: "dist/*.uf2", if-no-files-found: error }
+
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v') && !cancelled()
-    needs: [deb, windows, macos]
+    needs: [deb, windows, macos, firmware]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:

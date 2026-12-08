@@ -61,6 +61,8 @@ private:
     void refresh();
     void showSpectra();
     void connectDialog();
+    bool instrumentFilesDialog();
+    QString instrumentName() const;   // the bench this PC was last set to
     void vacuumMenu(QMenu* m);
     void applySettings();
     void advancedDialog();
@@ -83,6 +85,8 @@ private:
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
     QComboBox* m_instBox = nullptr;
+    QAction* m_filesAct = nullptr;
+    QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
     QLabel* m_simBanner = nullptr;
     // left panel (collapsible)
