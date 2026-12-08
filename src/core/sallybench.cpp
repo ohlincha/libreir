@@ -1,5 +1,6 @@
 #include "core/sallybench.h"
 
+#include "core/sallylink.h"
 #include "core/specfile.h"
 #include "core/trafficlog.h"
 
@@ -375,9 +376,19 @@ std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* l
     std::unique_ptr<Link> link;
     if (sim) {
         link = std::make_unique<BoardSimulator>();
-    } else {
-        if (error) *error = QStringLiteral("Sally's link adapter is not supported yet (the simulator is: sally-sim).");
-        return nullptr;
+    } else {   // "sally" (the first USB link adapter) or "sally:PORT"
+        QString port = host.section(':', 1);
+        if (port.isEmpty()) {
+            const QStringList found = SerialLink::adapters();
+            if (found.isEmpty()) {
+                if (error) *error = QStringLiteral("No link adapter found: plug Sally's link adapter into a USB port.");
+                return nullptr;
+            }
+            port = found.first();
+        }
+        auto serial = std::make_unique<SerialLink>(port);
+        if (!serial->open(error)) return nullptr;
+        link = std::move(serial);
     }
     return std::make_unique<SallyBench>(std::move(link), files, log);
 }
