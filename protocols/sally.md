@@ -95,5 +95,5 @@ FT size: the power of two at or above twice that.
 
 LibreIR talks to the link through a USB link adapter (a microcontroller board with the link and the three control
 lines, level-shifted to the bench's 5 V), not through the PC's old interface card. Frames over its USB serial port:
-see `src/core/sallylink.h`. The adapter's firmware is not written yet: the link speed and the control lines' pins
-come from a logic-analyser recording first.
+see `src/core/sallylink.h`. Firmware: `firmware/link-adapter` (Pico or Pico 2, PIO link at 10 or 20 Mbit/s,
+loopback self-test); its pins and speed are a first guess until the logic-analyser recording.
