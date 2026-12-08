@@ -50,12 +50,15 @@ bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out
         if (!firmwareVersions(b).isEmpty()) f.firmware.insert(n, b);
     }
     if (f.firmware.isEmpty()) missing << QStringLiteral("PCI*.* (board firmware)");
-    const QStringList opts = matching(dir, bench + QStringLiteral(".nti"));
-    if (!opts.isEmpty()) {
+    // the bench as set up on this PC (<bench>.nta: lists, laser wavenumber, calibration), else the plain lists (.nti)
+    for (const QString& ext : {QStringLiteral(".nta"), QStringLiteral(".nti")}) {
+        const QStringList opts = matching(dir, bench + ext);
+        if (opts.isEmpty()) continue;
         f.optionsName = opts.first();
         f.options = readAll(dir.filePath(f.optionsName));
+        if (!parseOptions(f.options).isEmpty()) break;
     }
-    if (parseOptions(f.options).isEmpty()) missing << bench + QStringLiteral(".nti");
+    if (parseOptions(f.options).isEmpty()) missing << bench + QStringLiteral(".nta or ") + bench + QStringLiteral(".nti");
     if (!missing.isEmpty()) {
         if (why) *why = QStringLiteral("Not found in %1: %2.").arg(QDir::toNativeSeparators(folder), missing.join(", "));
         return false;
@@ -113,16 +116,39 @@ QMap<QString, OptionList> parseOptions(const QByteArray& ini) {
                     o.offered = true;
                     t = t.mid(1);
                 }
-                if (!t.startsWith('!')) continue;
+                // "!code=name" (the bench's own entries); "code=name" (names added on this PC)
+                if (t.startsWith('!')) t = t.mid(1);
                 const int eq = t.indexOf('=');
-                if (eq < 0) continue;
-                o.code = QString::fromLatin1(t.mid(1, eq - 1)).trimmed();
+                if (eq <= 0) continue;
+                o.code = QString::fromLatin1(t.left(eq)).trimmed();
                 o.name = QString::fromLatin1(t.mid(eq + 1)).trimmed();
                 out[key].items << o;
             }
         }
     }
     return out;
+}
+
+LaserSetup laserSetup(const QByteArray& ini) {
+    LaserSetup l;
+    QString section;
+    for (QByteArray line : ini.split('\n')) {
+        line = line.trimmed();
+        if (line.startsWith('[')) {
+            section = QString::fromLatin1(line.mid(1, line.indexOf(']') - 1));
+            continue;
+        }
+        const int eq = line.indexOf('=');
+        if (eq <= 0) continue;
+        const QByteArray k = line.left(eq), v = line.mid(eq + 1).trimmed();
+        if (section == "INSTRUMENT" && k == "LWN") l.wavenumber = v.toDouble();
+        if (section == "CALIB") {
+            bool ok = false;
+            const int chn = k.toInt(&ok);
+            if (ok && v.toDouble() > 1000) l.calibrated.insert(chn, v.toDouble());
+        }
+    }
+    return l;
 }
 
 Choices offeredChoices(const QMap<QString, OptionList>& lists) {
