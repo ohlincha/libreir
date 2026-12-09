@@ -20,6 +20,7 @@ static const QByteArray kOptions =
     "[DTC]\r\nVALUES=*!0=Test Ramp@*!1=DTGS@!2=MCT@\r\nENABLED=1\r\n"
     "[PLL]\r\nENABLED=0\r\n"
     "[CHN]\r\nVALUES=*!0=Closed@*!1=Front@!5=External@*5=Microscope here@\r\nENABLED=1\r\n"
+    "[SNR]\r\nVALUES=*!0=Background Position @*!1=1@*!2=2@*!15=15@!16=16@\r\nENABLED=1\r\n"
     "[INSTRUMENT]\r\nLWN=15798.15\r\n[CALIB]\r\nENABLED=1\r\n1=15799.710000\r\n";
 
 class TestSally : public QObject {
@@ -333,13 +334,14 @@ private slots:
             QCOMPARE(r.acquisition.mid(0x18, 2), QByteArray(w.mode));
             QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x48), w.centre);
             QCOMPARE(qFromLittleEndian<qint32>(r.processing.constData() + 0x44), 8192);
-            QCOMPARE(r.params.last().name, QByteArray("SAS"));
-            QCOMPARE(r.params.last().value, w.sas);
+            const Param& sas = r.params[r.params.size() - 2];   // then SNR (the changer in the set-up file)
+            QCOMPARE(sas.name, QByteArray("SAS"));
+            QCOMPARE(sas.value, w.sas);
             const auto g = b.gainRound(s, true);
             QCOMPARE(g.acquisition.mid(0x18, 2), QByteArray(w.gm));
             QCOMPARE(qFromLittleEndian<qint32>(g.acquisition.constData() + 0x14), w.gword);
             QCOMPARE(qFromLittleEndian<qint32>(g.acquisition.constData() + 0x10), 2000);
-            QCOMPARE(g.params.last().value, 6953);
+            QCOMPARE(g.params[g.params.size() - 2].value, 6953);
         }
         ScanSettings bad = b.defaults();
         bad.acquisition = "XX";
@@ -414,6 +416,28 @@ private slots:
         QCOMPARE(SallyBench::ftSize(998), 2048);
         QCOMPARE(SallyBench::ftSize(3664), 8192);
         QCOMPARE(SallyBench::ftSize(28550), 65536);
+        // the sample changer (seen): SNR after SAS, the sample's position for a sample, the background's for a background
+        s.samplePosition = 2;
+        s.backgroundPosition = 0;
+        const auto ps = b.runRound(s, true, 7), pb = b.runRound(s, false, 7), pg = b.gainRound(s, true);
+        QCOMPARE(ps.params.last().name, QByteArray("SNR"));
+        QCOMPARE(ps.params[ps.params.size() - 2].name, QByteArray("SAS"));
+        QCOMPARE(ps.params.last().value, 2);
+        QCOMPARE(pb.params.last().value, 0);
+        QCOMPARE(pg.params.last().value, 2);
+        QCOMPARE(encodeParams(ps.params).size() - encodeParams(ps.params.mid(0, ps.params.size() - 1)).size(), 12);
+        QString why;
+        QVERIFY(b.validate(s, &why));
+        s.samplePosition = 16;   // not offered in the set-up file
+        QVERIFY(!b.validate(s, &why));
+        QVERIFY(!b.unusedSettings().contains("sample_position"));
+        QCOMPARE(b.defaults().samplePosition, 1);
+        QCOMPARE(b.defaults().backgroundPosition, 0);
+        ScanSettings other = b.defaults();
+        other.samplePosition = 15;   // a background stays valid when only the sample's position changes
+        QCOMPARE(other.backgroundKey(), b.defaults().backgroundKey());
+        other.backgroundPosition = 2;
+        QVERIFY(other.backgroundKey() != b.defaults().backgroundKey());
         // the automatic gain (list: Automatic + 8 steps)
         QCOMPARE(SallyBench::autoGain(0, 9), 7);       // no signal: the top step (seen)
         QCOMPARE(SallyBench::autoGain(0.6, 9), 0);

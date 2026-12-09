@@ -669,6 +669,31 @@ QWidget* MainWindow::buildPanel() {
     connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
     v->addWidget(m_live);
 
+    // the sample changer (only when the bench has one): where the sample and the background are measured
+    m_changer = new QWidget;
+    {
+        auto* cv = new QVBoxLayout(m_changer);
+        cv->setContentsMargins(0, 4, 0, 0);
+        cv->setSpacing(6);
+        cv->addWidget(section("Sample changer"));
+        auto* cf = new QFormLayout;
+        cf->setHorizontalSpacing(10);
+        cf->setVerticalSpacing(6);
+        m_spo = new QComboBox;
+        m_rpo = new QComboBox;
+        m_spo->setToolTip("The changer position measured as the sample.");
+        m_rpo->setToolTip("The changer position measured as the background.");
+        cf->addRow(label("Sample", "muted"), m_spo);
+        cf->addRow(label("Background", "muted"), m_rpo);
+        cv->addLayout(cf);
+        connect(m_spo, QOverload<int>::of(&QComboBox::activated), this,
+                [this] { run({{"cmd", "set"}, {"sample_position", m_spo->currentData().toString().toInt()}}); });
+        connect(m_rpo, QOverload<int>::of(&QComboBox::activated), this,
+                [this] { run({{"cmd", "set"}, {"background_position", m_rpo->currentData().toString().toInt()}}); });
+    }
+    m_changer->hide();
+    v->addWidget(m_changer);
+
     v->addSpacing(4);
     m_vacSection = section("Sample compartment");
     v->addWidget(m_vacSection);
@@ -1353,6 +1378,15 @@ void MainWindow::refresh() {
             for (int i = 0; i < m_apt->count(); ++i) m_apt->setItemData(i, m_apt->itemData(i).toString().toInt());
             QSignalBlocker b(m_apt);
             m_apt->setCurrentIndex(std::max(0, m_apt->findData(s["aperture_um"].toInt())));
+        }
+    }
+    {   // the sample changer
+        const bool has = !caps["unused"].toArray().contains(QJsonValue("sample_position"));
+        m_changer->setVisible(has);
+        if (has) {
+            const QJsonArray pos = caps["choices"].toObject()["SNR"].toArray();
+            if (!m_spo->hasFocus()) fillChoices(m_spo, pos, QString::number(s["sample_position"].toInt()));
+            if (!m_rpo->hasFocus()) fillChoices(m_rpo, pos, QString::number(s["background_position"].toInt()));
         }
     }
     if (!m_scans->hasFocus()) m_scans->setValue(s["scans"].toInt(10));

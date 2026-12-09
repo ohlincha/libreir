@@ -129,6 +129,8 @@ private:
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
                 *m_clear = nullptr, *m_abort = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;
+    QComboBox *m_spo = nullptr, *m_rpo = nullptr;   // the sample changer's positions (sample, background)
+    QWidget* m_changer = nullptr;
     QSpinBox* m_scans = nullptr;
     QDoubleSpinBox *m_low = nullptr, *m_high = nullptr, *m_minutes = nullptr;
     QCheckBox* m_live = nullptr;

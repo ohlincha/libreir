@@ -64,6 +64,10 @@ SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, Traf
         m_choices.insert(key, mine);
         if (key == "GNS") m_toBench["GNS"] = m_toBench.value("SGN");
     }
+    // the sample changer's positions: 0 is the background position
+    if (m_choices.contains("SNR"))
+        for (Choice& c : m_choices["SNR"])
+            c.name = c.code == "0" ? QStringLiteral("Background position") : QStringLiteral("Position ") + c.code;
     // acquisition modes: the vendor software's own list on Sally (not in the bench files); codes as seen in the blocks.
     m_choices.insert("AQM", {{"SN", "Single sided"}, {"DN", "Double sided"}, {"SF", "Single sided, fast return"},
                              {"SD", "Single sided, forward-backward"}, {"DD", "Double sided, forward-backward"},
@@ -97,16 +101,27 @@ ScanSettings SallyBench::defaults() const {
     s.beamsplitter = -1;
     s.acquisition = "SN";
     s.phaseResolution = 128;
+    if (hasChanger()) {   // the sample at the first numbered position, the background at the background position
+        for (const Choice& c : m_choices.value("SNR"))
+            if (c.code != "0") {
+                s.samplePosition = c.code.toInt();
+                break;
+            }
+        s.backgroundPosition = 0;
+    }
     s.wantedHigh = 7899.85;
     s.wantedLow = 0;
     s.liveView = false;
     return s;
 }
 
+bool SallyBench::hasChanger() const { return m_choices.contains("SNR"); }
+
 QStringList SallyBench::unusedSettings() const {
-    return {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
-            "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
-            };
+    QStringList u = {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
+            "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes"};
+    if (!hasChanger()) u << "sample_position" << "background_position";
+    return u;
 }
 
 QList<double> SallyBench::phaseResolutions() const { return {16, 32, 64, 128, 256}; }
@@ -127,6 +142,8 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
     if (!phaseResolutions().contains(s.phaseResolution) || s.phaseResolution < s.resolution)
         return fail(why, "phase resolution: 16 to 256 cm-1, not finer than the resolution");
     if (!inList("CMA", QString::number(s.correlation))) return fail(why, "correlation: 0 no, 1 around peak low, 2 around peak high, 3 full interferogram");
+    if (hasChanger() && (!inList("SNR", QString::number(s.samplePosition)) || !inList("SNR", QString::number(s.backgroundPosition))))
+        return fail(why, "sample-changer position: one of the changer's");
     if (!inList("AQM", s.acquisition)) return fail(why, "acquisition mode: SN, DN, SF, SD, DD or DF");
     if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
         return fail(why, "gain: one of the bench's (-1 automatic)");
@@ -248,6 +265,8 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
                 {"SGW", 0},
                 {"XAS", 4},
                 {"SAS", geo.start}};
+    // the sample changer (when the set-up file has it): its position after SAS, in every round (seen)
+    if (hasChanger()) r.params.push_back({"SNR", sample ? s.samplePosition : s.backgroundPosition});
     r.acquisition = QByteArray(108, '\0');
     putI(r.acquisition, 0x00, 3);
     putI(r.acquisition, 0x04, 7);
@@ -549,6 +568,7 @@ std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* l
             "[VEL]\nVALUES=*!4=4 ;  5.0 KHz@*!5=5 ;  7.5 KHz@*!6=6 ; 10.0 KHz@*!7=7 ; 20.0 KHz@*!8=8 ; 40.0 KHz@\nENABLED=1\n"
             "[LPF]\nVALUES=*!0=Open@*!1=16 kHz@\nENABLED=1\n"
             "[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@*!5=32@*!6=64@*!7=128@\nENABLED=1\n"
+            "[SNR]\nVALUES=*!0=Background Position @*!1=1@*!2=2@*!3=3@*!4=4@*!5=5@*!6=6@*!7=7@*!8=8@*!9=9@*!10=10@*!11=11@*!12=12@*!13=13@*!14=14@*!15=15@\nENABLED=1\n"
             "[INSTRUMENT]\nLWN=15798.0\n";
     }
     std::unique_ptr<Link> link;

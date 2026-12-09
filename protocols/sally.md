@@ -131,3 +131,12 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
   original software sends 0. Scan data still need the bench.
 - The pump/pressure and amplifier readings are only read by a diagnostics tag (0x11) that the original software was
   not seen to send; nothing switches a pump. A sample-changer position is the named parameter `SNR` in the 0x02 block.
+
+## Sample changer (recorded in the VM, 2026-12-09)
+
+- Present when the set-up file's `[SNR]` list is enabled; its starred entries are the positions offered
+  (0 = "Background Position", then 1 ...; Sally's file stars 0-15).
+- The only change on the link: one more named parameter `SNR` (type 2, integer) after `SAS` in the 0x02 block of
+  every round (gain search and measurement); the block grows by 12 bytes. A sample sends the sample position, a
+  background the background position. No move, home or status tag; the bench moves the changer itself.
+- Experiment files keep the positions as `SPO` (sample) and `RPO` (background), as text.

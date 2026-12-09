@@ -37,6 +37,7 @@ public:
         QByteArray acquisition, processing;
         QByteArray display;   // check signal only: sent with tag 0x07 after the processing block
     };
+    bool hasChanger() const;   // the set-up file has the sample changer
     Round checkRound(const ScanSettings& s) const;   // one check-signal cycle
     Round gainRound(const ScanSettings& s, bool sample) const;   // the automatic gain's one-scan search
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
