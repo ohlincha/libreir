@@ -110,8 +110,9 @@ ScanSettings SallyBench::defaults() const {
             }
         s.backgroundPosition = 0;
     }
-    s.wantedHigh = 7899.85;
+    s.wantedHigh = 6000;   // the vendor default: below laser/2, so the range is up to laser/2
     s.wantedLow = 0;
+    s.repeatDelay = 60;    // the vendor default (sent in the acquisition block)
     s.liveView = false;
     return s;
 }
@@ -120,7 +121,7 @@ bool SallyBench::hasChanger() const { return m_choices.contains("SNR"); }
 
 QStringList SallyBench::unusedSettings() const {
     QStringList u = {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
-            "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes"};
+            "wanted_low", "delay_device", "delay_measure", "minutes"};
     if (!hasChanger()) u << "sample_position" << "background_position";
     return u;
 }
@@ -134,7 +135,13 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
     if (!resolutions().contains(QString::number(s.resolution))) return fail(why, "resolution: " + resolutions().join(", ") + " cm-1");
     if (s.minutes > 0) return fail(why, "Sally counts scans (no measuring for a time yet)");
     if (s.scans < 1 || s.scans > 10000) return fail(why, "scans: 1 to 10000");
-    if (s.low < 0 || s.high > 7900 || s.low >= s.high) return fail(why, "range: within 0 to 7900 cm-1, low below high");
+    const double top = fullLaser(s) ? laserFor(1) : laserFor(1) / 2;
+    if (s.wantedHigh <= 0 || s.wantedHigh > laserFor(1)) return fail(why, QStringLiteral("high limit: up to %1 cm-1").arg(laserFor(1), 0, 'f', 0));
+    if (s.low < 0 || s.high > top || s.low >= s.high)
+        return fail(why, QStringLiteral("range: within 0 to %1 cm-1 (a high limit above %2 cm-1 extends it to %3), low below high")
+                             .arg(int(top)).arg(int(laserFor(1) / 2)).arg(int(laserFor(1))));
+    if (s.gainSwitch && (s.gainSwitchWidth < 2 || s.gainSwitchWidth > 100000)) return fail(why, "gain switch window: 2 to 100000 points");
+    if (s.phaseCorrection != "ML" && s.phaseCorrection != "MLP") return fail(why, "phase correction: ML or MLP");
     if (!inList("APT", QString::number(s.apertureUm))) return fail(why, "aperture: one of the bench's");
     if (!inList("SRC", QString::number(s.source))) return fail(why, "source: one of the bench's");
     if (!inList("DTC", QString::number(s.detector))) return fail(why, "detector: one of the bench's");
@@ -154,28 +161,43 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
 
 // ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
 SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolution, bool twoSided, double laser,
-                                          int startBase) {
-    // as the vendor software works it out (seen with laser 15799.71, resolutions 0.25 to 32, phase resolutions 64 to 256,
-    // single and double sided): n = 0.9 laser / resolution sampling points; the phase interferogram has
+                                          int startBase, bool fullLaser, int switchWidth) {
+    // as the vendor software works it out (seen with lasers 15798 and 15799.71, resolutions 0.25 to 32, phase resolutions
+    // 32 to 256, single and double sided, half and full laser): with the full laser (both zero crossings) every count
+    // below is taken over 2 laser; n = 0.9 laser / resolution sampling points; the phase interferogram has
     // 1.8 laser / phase resolution points; a single-sided interferogram is n plus half the phase points, rounded down
     // to an even count; a double-sided one 2n.
+    const int k = fullLaser ? 2 : 1;
+    const double l = k * laser;
     Geometry g;
-    const double n = 0.9 * laser / resolution;
+    const double n = 0.9 * l / resolution;
     const int base = int(std::floor(n));
-    g.phasePoints = int(std::floor(1.8 * laser / phaseResolution));
+    g.phasePoints = int(std::floor(1.8 * l / phaseResolution));
     g.points = twoSided ? 2 * base : 2 * int(std::floor((base + g.phasePoints / 2.0) / 2));
+    g.fringes = g.points / k;
     g.centre = twoSided ? -base : -(g.phasePoints / 2);
-    // the start of acquisition: half the set-up file's peak position (ABP; 7954 for 15907, 8097 for 16193) less the
-    // points before the centre (0.9 laser / phase resolution single sided, 0.9 laser / resolution double sided), rounded
-    // down to an even number (seen: 7954 - 3554.9 -> 4398 in the virtual machine, 8097 - 3554.55 -> 4542 on Sally)
-    const double before = twoSided ? n : 0.9 * laser / phaseResolution;
-    g.start = 2 * int(std::floor((startBase - before) / 2));
+    // the start of acquisition, in laser fringes: half the set-up file's peak position (ABP; 7954 for 15907, 8097 for
+    // 16193) less the points before the centre (0.9 laser / phase resolution single sided, n double sided), worked out
+    // in points and rounded down to an even number (seen: 7954 - 3554.9 -> 4398, 8097 - 3554.55 -> 4542; full laser
+    // 15908 - 7109.87 -> 8798 -> 4399, 16194 - 14218.2 -> 1974 -> 987)
+    const double before = twoSided ? n : 0.9 * l / phaseResolution;
+    g.start = 2 * int(std::floor((k * startBase - before) / 2)) / k;
+    // the gain switch's window: half its width before the centre, rounded down to even (seen: 7109.1 - 175 -> 6934,
+    // 3554.55 - 300 -> 3254, 888.6 - 175 -> 712); a window that would start before point 2 starts there and keeps its
+    // end (seen: 444.3 - 500 -> -56, so 2 and 942 wide; 111.09 - 500 -> -390, so 2 and 608 wide)
+    if (switchWidth > 0) {
+        const int from = 2 * int(std::floor((before - switchWidth / 2.0) / 2));
+        g.switchStart = std::max(2, from);
+        g.switchWidth = from + switchWidth - g.switchStart;
+    }
     g.ftSize = 1024;
     while (g.ftSize < 2 * base) g.ftSize *= 2;
     g.phaseFt = 64;
     while (g.phaseFt < g.phasePoints) g.phaseFt *= 2;
     return g;
 }
+
+bool SallyBench::fullLaser(const ScanSettings& s) const { return s.wantedHigh > laserFor(1) / 2; }
 
 int SallyBench::interferogramPoints(double resolution, double laser) { return geometry(resolution, 128, false, laser).points; }
 
@@ -221,9 +243,16 @@ SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) cons
     putD(r.processing, 0x38, laser / 15798.0);
     putI(r.processing, 0x44, 4096);
     putI(r.processing, 0x48, -2000);
+    // no gain switch, the low-pass filter open (seen with LPF 1 and the gain switch on in the run)
+    putI(r.acquisition, 0x08, 0);
+    putI(r.acquisition, 0x0c, 0);
+    putI(r.acquisition, 0x3c, 0);
+    putI(r.acquisition, 0x40, 0);
+    putI(r.acquisition, 0x44, 1);
     for (Param& p : r.params) {
         if (p.name == "XAS") p.value = 2;
         if (p.name == "SAS") p.value = m_laser.startBase() - 1001;   // the same in every mode (seen: 6953, 7096)
+        if (p.name == "LPF" || p.name == "SGP" || p.name == "SGW") p.value = 0;
     }
     return r;
 }
@@ -248,15 +277,23 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     Round r;
     const int chn = 1;   // front (the channel list is not offered yet)
     const double laser = laserFor(chn);
-    const double half = laser / 2;
     const QString mode = m_choices.contains("AQM") && m_toBench["AQM"].contains(s.acquisition) ? s.acquisition : QStringLiteral("SN");
     const bool twoSided = mode.startsWith('D');
-    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser, m_laser.startBase());
-    const int points = geo.points;
+    // a wanted high limit above laser/2: both laser zero crossings, the range up to the laser (seen on Sally)
+    const bool full = fullLaser(s);
+    const int k = full ? 2 : 1;
+    const double range = full ? laser : laser / 2;
+    const int width = s.gainSwitch ? s.gainSwitchWidth : 0;
+    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser, m_laser.startBase(), full, width);
     auto bench = [&](const char* list, const QString& ours, int dflt) {
         const QString c = code(list, ours);
         return c.isEmpty() ? dflt : c.toInt();
     };
+    // the gain switch's factor: the set-up file's GSG list (OFF = 1, ON = 8 on Sally)
+    int switchFactor = s.gainSwitch ? 8 : 1;
+    for (const Choice& c : m_choices.value("GSG"))
+        if (c.name.trimmed().compare(s.gainSwitch ? "ON" : "OFF", Qt::CaseInsensitive) == 0) switchFactor = c.code.toInt();
+    const int sgp = width > 0 ? geo.switchStart / k : 0, sgw = geo.switchWidth / k;
     r.params = {{"APT", bench("APT", QString::number(s.apertureUm), 15)},
                 {"CHN", chn},
                 {"DTC", bench("DTC", QString::number(s.detector), 1)},
@@ -264,25 +301,29 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
                 {"SRC", bench("SRC", QString::number(s.source), 0)},
                 {"VEL", bench("VEL", s.velocity, 6)},
                 {"GNS", gainCode},
-                {"SGP", 0},
-                {"SGW", 0},
-                {"XAS", 4},
+                {"SGP", sgp},
+                {"SGW", sgw},
+                {"XAS", full ? 2 : 4},
                 {"SAS", geo.start}};
     // the sample changer (when the set-up file has it): its position after SAS, in every round (seen)
     if (hasChanger()) r.params.push_back({"SNR", sample ? s.samplePosition : s.backgroundPosition});
     r.acquisition = QByteArray(108, '\0');
     putI(r.acquisition, 0x00, 3);
-    putI(r.acquisition, 0x04, 7);
-    putI(r.acquisition, 0x10, points);
+    putI(r.acquisition, 0x04, gainCode);   // the gain (seen: 0, 3, 7 with GNS 0, 3, 7)
+    putI(r.acquisition, 0x08, sgp);
+    putI(r.acquisition, 0x0c, sgw);
+    putI(r.acquisition, 0x10, geo.fringes);
     putI(r.acquisition, 0x14, modeWord(mode));
     putS(r.acquisition, 0x18, mode.toLatin1(), 4);
     putS(r.acquisition, 0x1c, code("CMA", QString::number(s.correlation)).toLatin1(), 4);   // seen: NO, LO, HI, FUL
     putI(r.acquisition, 0x20, s.scans);
     putI(r.acquisition, 0x24, 1);
     putI(r.acquisition, 0x28, 60);
-    putD(r.acquisition, 0x30, 60.0);
-    putI(r.acquisition, 0x38, points);
-    putI(r.acquisition, 0x44, 1);
+    putD(r.acquisition, 0x2c, s.repeatDelay);   // the delay between repeats, s (seen: 60 the vendor default, 0)
+    putI(r.acquisition, 0x38, geo.points);
+    putI(r.acquisition, 0x3c, width > 0 ? geo.switchStart : 0);
+    putI(r.acquisition, 0x40, geo.switchWidth);
+    putI(r.acquisition, 0x44, switchFactor);
     putI(r.acquisition, 0x48, 1);
     putI(r.acquisition, 0x54, 1);
     putI(r.acquisition, 0x60, 1);
@@ -294,12 +335,13 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     putI(r.processing, 0x04, sample ? BitInterferogram | BitPhase | BitSample | BitRatio : BitInterferogram | BitSample);
     putD(r.processing, 0x08, s.high);
     putD(r.processing, 0x10, s.low);
-    putD(r.processing, 0x20, half);
-    putD(r.processing, 0x30, half);
-    putD(r.processing, 0x38, half / 15798.0);
+    putD(r.processing, 0x20, range);
+    putD(r.processing, 0x30, range);
+    putD(r.processing, 0x38, range / 15798.0);
     putS(r.processing, 0x40, "B3", 4);
     putI(r.processing, 0x44, geo.ftSize);
-    putI(r.processing, 0x48, geo.centre);
+    // the centre: counted back from the start with Mertz (ML), forward with MLP (seen: -7109 / +7109)
+    putI(r.processing, 0x48, s.phaseCorrection == "MLP" ? -geo.centre : geo.centre);
     putS(r.processing, 0x4c, "ML", 4);
     putI(r.processing, 0x50, geo.phasePoints);
     putI(r.processing, 0x54, geo.phaseFt);
@@ -416,8 +458,9 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
                          QByteArray* specFile, Spectrum* sc, QString* e) {
     const int gain = run.sample ? s.gainSample : s.gainBackground;
     m_messages.clear();
-    for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement
+    for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement; a background with a fixed gain: de, 67, de
         if (!readCounters(nullptr, e)) return false;
+        if (i == 0 && !run.sample && gain >= 0 && !m_drv.tag(TagBackgroundGain, e)) return false;
     }
     int gainCode = code("GNS", QString::number(gain)).toInt();
     if (gain < 0) {   // automatic: a one-scan search first, then the gain the vendor software would pick

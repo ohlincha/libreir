@@ -88,7 +88,8 @@ QJsonObject ScanSettings::toJson() const {
             {"filter", filter}, {"correlation", correlation}, {"wait_ready", waitReady}, {"gain_sample", gainSample},
             {"gain_background", gainBackground}, {"delay_device", delayDevice}, {"delay_measure", delayMeasure},
             {"sample_position", samplePosition}, {"background_position", backgroundPosition},
-            {"repeat", repeat}, {"repeat_delay", repeatDelay}, {"live_view", liveView}};
+            {"repeat", repeat}, {"repeat_delay", repeatDelay}, {"live_view", liveView}, {"gain_switch", gainSwitch},
+            {"gain_switch_width", gainSwitchWidth}, {"phase_correction", phaseCorrection}};
 }
 
 QJsonObject ScanSettings::backgroundKey() const {
@@ -172,6 +173,9 @@ ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b)
     in("repeat", &s.repeat);
     in("repeat_delay", &s.repeatDelay);
     if (o.contains("live_view")) s.liveView = o["live_view"].toBool(s.liveView);
+    if (o.contains("gain_switch")) s.gainSwitch = o["gain_switch"].isBool() ? o["gain_switch"].toBool() : intOf(o["gain_switch"], 0) != 0;
+    in("gain_switch_width", &s.gainSwitchWidth);
+    if (o.contains("phase_correction")) s.phaseCorrection = o["phase_correction"].toString(s.phaseCorrection).toUpper();
     return s;
 }
 

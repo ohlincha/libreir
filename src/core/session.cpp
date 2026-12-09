@@ -444,7 +444,7 @@ const QStringList& Session::adminSettings() {
     static const QStringList k{"source", "beamsplitter", "filter", "velocity", "wanted_high", "wanted_low",
                                "gain_sample", "gain_background", "preamp_sample", "preamp_background", "high_pass",
                                "low_pass", "wait_ready", "trigger", "acquisition", "correlation", "phase_resolution",
-                               "delay_device"};
+                               "delay_device", "gain_switch", "gain_switch_width", "phase_correction"};
     return k;
 }
 
