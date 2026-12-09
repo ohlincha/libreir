@@ -56,6 +56,7 @@ private:
     QWidget* buildLeftPanel();
     QWidget* buildCentre();
     void buildMenus();
+    void showNetworkHelp();
     QJsonObject run(QJsonObject request, bool showError = true);
     void message(const QString& text, bool error = false);
     void refresh();

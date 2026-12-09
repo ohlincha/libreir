@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QSignalBlocker>
+#include <QTextBrowser>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
@@ -158,7 +159,9 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     connect(&m_session, &Session::spectrumChanged, this, &MainWindow::showSpectra);
     connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
         if (!ok && job == "connect")
-            QMessageBox::warning(this, "Connection failed", err.left(1).toUpper() + err.mid(1));
+            QMessageBox::warning(this, "Connection failed", err.left(1).toUpper() + err.mid(1) +
+                                 (instrumentName() == "Harry" ? "\n\nCheck the cable and this computer's fixed address "
+                                                                "(Help > Harry network set-up)." : ""));
         else if (!ok && err == "aborted") message(jobWords(job, true) + " aborted; nothing was saved.", true);
         else if (!ok && err != "stopped") message(jobWords(job, true) + " failed: " + err, true);
         else if (ok) message({});
@@ -960,6 +963,7 @@ void MainWindow::buildMenus() {
     m_userMenus << settings;
 
     auto* help = menuBar()->addMenu("&Help");
+    help->addAction("Harry network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
     help->addAction("About LibreIR", this, [this] {
         QMessageBox::about(this, "About LibreIR",
                            "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for FTIR spectrometers."
@@ -970,6 +974,60 @@ void MainWindow::buildMenus() {
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
     });
+}
+
+// Harry's bench has the fixed address 10.10.0.1 and gives out no addresses: the computer needs one of its own.
+void MainWindow::showNetworkHelp() {
+    static const char* text = R"(
+<h3>Network set-up (Harry)</h3>
+<p>The bench has the address <b>10.10.0.1</b> on its Ethernet port and gives out no addresses, so the computer's
+Ethernet port needs a fixed address: <b>10.10.0.100</b>, mask <b>255.255.255.0</b>, no gateway and no DNS.
+Connect the cable from the bench to the computer, then:</p>
+<p><b>Windows 10 and 11</b></p>
+<ol>
+<li>Settings &rarr; Network &amp; internet &rarr; Ethernet (Windows 10: Settings &rarr; Network &amp; Internet &rarr;
+Ethernet &rarr; the adapter's name).</li>
+<li>Under <i>IP assignment</i> choose <b>Edit</b> (Windows 10: <i>IP settings &rarr; Edit</i>), then <b>Manual</b>.</li>
+<li>Switch <b>IPv4</b> on. IP address <tt>10.10.0.100</tt>, Subnet mask <tt>255.255.255.0</tt> (or prefix length
+<tt>24</tt>); leave Gateway and DNS empty.</li>
+<li><b>Save</b>.</li>
+</ol>
+<p>Windows 7: Control Panel &rarr; Network and Sharing Center &rarr; Change adapter settings &rarr; the Ethernet
+adapter &rarr; Properties &rarr; Internet Protocol Version 4 &rarr; <i>Use the following IP address</i>.</p>
+<p><b>macOS</b></p>
+<ol>
+<li>System Settings &rarr; Network &rarr; the Ethernet port (for a USB adapter: its name) &rarr; <b>Details&hellip;</b>
+(macOS 12 and older: System Preferences &rarr; Network &rarr; Ethernet).</li>
+<li>TCP/IP: Configure IPv4 <b>Manually</b>; IP address <tt>10.10.0.100</tt>, Subnet mask <tt>255.255.255.0</tt>,
+Router empty.</li>
+<li><b>OK</b>, then <b>Apply</b> if asked.</li>
+</ol>
+<p><b>Linux</b></p>
+<ul>
+<li>Desktop (GNOME): Settings &rarr; Network &rarr; the wired connection's &#9881; &rarr; IPv4 &rarr; <b>Manual</b>;
+Address <tt>10.10.0.100</tt>, Netmask <tt>255.255.255.0</tt>, Gateway empty; <b>Apply</b>, then switch the connection
+off and on.</li>
+<li>Terminal (NetworkManager; replace <tt>eth0</tt> with the port's name from <tt>nmcli device</tt>):<br>
+<pre>sudo nmcli connection add type ethernet ifname eth0 con-name harry \
+     ipv4.method manual ipv4.addresses 10.10.0.100/24 ipv6.method disabled
+sudo nmcli connection up harry</pre></li>
+</ul>
+<p>Check with <tt>ping 10.10.0.1</tt> (bench switched on), then pick Harry and press <b>Connect</b>.
+A bench set to another address: the administrator enters it under <i>Instrument address</i> in the admin window;
+give the computer an address in the same network.</p>
+)";
+    QDialog d(this);
+    d.setWindowTitle("Harry network set-up");
+    auto* lay = new QVBoxLayout(&d);
+    auto* tb = new QTextBrowser;
+    tb->setOpenExternalLinks(true);
+    tb->setHtml(text);
+    lay->addWidget(tb);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    lay->addWidget(bb);
+    d.resize(760, 740);
+    d.exec();
 }
 
 void MainWindow::vacuumMenu(QMenu* m) {
