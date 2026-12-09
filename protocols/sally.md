@@ -6,8 +6,9 @@ connect time; that program, the bench firmware file and the bench's option lists
 vendor software, and LibreIR reads them from there (Instrument files…). LibreIR does not ship them.
 
 Worked out from the vendor software's link library and measurement code, and from the vendor software running in a
-virtual machine against a stand-in link library that logs every call (2026-12-08). **Seen** = in those logs;
-**read** = from the code; **inferred** = worked out. Nothing here has been tried on the bench yet.
+virtual machine against a stand-in link library that logs every call (2026-12-08), and from a recording of the vendor
+software measuring a background and a sample on Sally itself (2026-12-09). **Seen** = in those logs; **on Sally** = in
+that recording; **read** = from the code; **inferred** = worked out. LibreIR itself has not been run on the bench yet.
 
 ## Link (read)
 
@@ -49,21 +50,26 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0xc9 | — | one word, one double |
 | 0xd3 | — | one word |
 | 0xd4 | — | 20 bytes |
-| 0xd9 | — | one word: the number of finished results waiting (> 0 = read one with 0xda) |
-| 0xda | — | one word (0: on this processor; else the link to switch to), the 152-byte parameter block, one word, n, n floats |
+| 0xd9 | — | one word: the results waiting, one bit each (on Sally): 0x01 background single channel (0xda), 0x02 interferogram (0xcb), 0x04 sample single channel (0xdb), 0x10 phase (0xcd), 0x20 sample against the background (0xcc) |
+| 0xda, 0xcb, 0xdb, 0xcd, 0xcc | — | one word (0: on this processor; else the link to switch to), the 152-byte parameter block, one word, n, n floats |
+| 0xca | — | two words: the scans done so far, 0 (polled after 0xde while it reports scanning) |
+| 0x7b | — (a background: once the board is idle with nothing waiting; then 0xd9 shows 0x01) | — |
 | 0xdc | — | one word: 1 = busy |
-| 0xde | — | a count C, then max(C, 1) words (C = 4 seen; the first word is a counter) |
+| 0xde | — | a count C, then max(C, 1) words (C = 1 on Sally, 4 in the emulator); the first word is the board's state: 0x04 setting up the bench, 0x20 scanning, 0x100/0x40/0x80/0x400/0x800 transforming, 0 idle |
 | 0xdf | — | length, text |
 | 0xe1 | — | a count, then the messages |
 
-Polling while a run is under way (seen): `dc`, `d9`; when a result waits `de`, `da`; else `de`, `de`, `e1` and again.
+Polling while a run is under way (on Sally): `dc`, `d9`; when a result waits `de`, its tag, `de`, `e1`; else `de`
+(`ca` if scanning), `de` (`ca`), `e1` and again. A background: once `dc` = 0 and `d9` = 0, `de`, `7b`, `d9` (= 1), `da`.
+A run is over when `dc` = 0 and `d9` = 0 (after `7b` for a background).
 
 Check signal (seen, about every 0.3 s): `de` once, then per cycle `12 6 2 3 4 7 dc e1 6f d4 de e1 79 68 de e1`, poll
 `dc`/`d9`, `de`, `da`, `de`. The blocks are the gain search's with acquisition +0x24 = −1 and processing +0x04 = 1024
 (interferogram view) or 2048 (spectrum view); the view does not change the display block.
 
-Block 0x04 +0x00 is the result type (`TR`), +0x04 the kind of run (32 sample, 6 background, 0 gain search), +0x38 the
-laser/2 over 15798.0.
+Block 0x04 +0x00 is the result type (`TR`, `AB`), +0x04 the results asked for, by the bits of `d9` (on Sally: 6 for a
+background, 54 for a sample; in the virtual machine 32 for a sample; 0 the gain search; 1024/2048 the check signal),
++0x38 the laser used over 15798.0.
 
 The 152-byte parameter block (read): +0x0c points, +0x20 laser wavenumber, +0x48 first x, +0x50 last x (cm⁻¹),
 +0x58 minimum y, +0x60 maximum y, +0x68 scale. The result is a single channel: the board does the FT.
@@ -92,7 +98,7 @@ calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in b
 1. Gain search (automatic gain): `de` `de`, `12`+0, `6`+0, `2` parameters (GNS=0), `3` (2000 points, 1 scan),
    `4` (full range, FT size 4096), `dc`, `e1`, `6f`, `d4`, `e1`, `79`, `68`, `e1`, `dc`, `de`, `c9` (the signal), `de`.
 2. The run: `12`, `6`, (`66` for a background), `2` (the gain found), `3`, `4`, `dc`, `e1`, `6f`, `d4`, `de`, `e1`,
-   `79`, `68` (`7f` for a background), `de`, `e1`, then poll `dc`/`d9` until `d9` = 1, `de`, `da` (the result).
+   `79`, `68` (`7f` for a background), `de`, `e1`, then poll as above and read each result `d9` names.
 
 Both start with `de` `de`; a background's gain search ends with `67` before its last `de`. At connect, after the boot:
 `d3`, `df`, `6b` (`CHK501=0`), `e1`.
@@ -106,8 +112,9 @@ Geometry (laser L = 15799.71, resolution r, phase resolution p; default p = 128;
 n = 0.9 L / r; phase points P = floor(1.8 L / p) (processing +0x50), phase FT size the power of two at or above P
 (+0x54). Single sided: points = floor(n) + P/2 rounded down to even, centre (processing +0x48) = −floor(P/2).
 Double sided: points = 2 floor(n), centre = −floor(n). FT size (+0x44): the power of two (at least 1024) at or above
-2 floor(n). Parameter SAS = 7954 − (0.9 L / p single sided, n double sided) rounded up to an even number; the gain
-search keeps 2000 points, centre −2000, SAS 6953, XAS 2.
+2 floor(n). Parameter SAS = (ABP + 1)/2 − (0.9 L / p single sided, n double sided), rounded down to an even number
+(7954 − 3554.9 → 4398 in the virtual machine; 8097 − 3554.55 → 4542 on Sally); the gain search keeps 2000 points,
+centre −2000, SAS (ABP + 1)/2 − 1001, XAS 2.
 
 ## Link adapter (LibreIR)
 
@@ -153,3 +160,24 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
 - Emulated board with a stand-in bench: `d9` reads 0 while scanning and 2 when done; Stop (0x69) before the first scan
   finishes gives `d9` = 2 with an empty `da`. `c9`'s double is the largest signed sample over full scale (not the
   absolute value). The `da` header is the 152-byte block the PC sent with tag 0x0b, echoed back.
+
+## On Sally (recording of the vendor software, 2026-12-09)
+
+A background and a sample (double sided forward-backward, 4 cm⁻¹, phase resolution 16, 8 scans, 4000–400 cm⁻¹,
+absorbance). What it added:
+
+- Results by bit (table above). Background: `cb` (interferogram, 28 436 points = forward and backward), then after `7b`
+  `da` (single channel, 1868 points 3999.6–399.2 cm⁻¹). Sample: `cb`, `cd` (phase, 1024 points), `db` (single channel),
+  `cc` (absorbance, clipped to −1.9…6). All floats; the 152-byte header gives points (+0x0c), laser (+0x20), first and
+  last x (+0x48, +0x50), minimum and maximum (+0x58, +0x60).
+- Timing: the bench took about 40 s to set itself up for the background (state 0x04; every named parameter goes to the
+  bench as text, `CHN=1` … `SNR=0`, each answered `STA 00`), then about 0.85 s a scan; the sample about 9 s in all.
+  The transform takes about 3 s after the last scan.
+- `e1` passes on the whole bench dialogue (`VSN` → `STA 00 ANS VSNI 66V/1.86`, `TST` → `TST0`, `RDY` → `RDY1`, `LSO0`,
+  `SCL=2000`, `TBW`). LibreIR keeps those in the traffic log; only fault texts reach the operator.
+- With a wanted high limit above laser/2 (the experiment file's 15000) the PC sends the whole laser wavenumber (15798)
+  instead of half, and the acquisition block differs from the virtual-machine runs: +0x04 = 3 (7), +0x08/+0x0c = SGP/SGW
+  (3467, 175, also as named parameters), +0x38 = 2 × points, +0x3c/+0x40 = 2 × SGP/SGW, +0x44 = scans; FT size 16384,
+  processing +0x48 = +points; named parameter XAS = 2. LibreIR offers only the half-laser range (up to 7899 cm⁻¹), as
+  the virtual-machine runs.
+- Not recorded: the start of the background's gain search (the recorder attached during it), Stop and Abort on the bench.

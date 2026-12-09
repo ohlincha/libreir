@@ -386,10 +386,28 @@ bool Driver::benchCommand(const QString& text, QString* reply, QString* error) {
     return true;
 }
 
-bool Driver::readData(DataHeader* h, QVector<float>* y, QString* error) {
+quint32 resultTag(quint32 bit) {
+    switch (bit) {
+    case BitBackground: return TagData;
+    case BitInterferogram: return TagInterferogram;
+    case BitSample: return TagSampleChannel;
+    case BitPhase: return TagPhase;
+    case BitRatio: return TagRatio;
+    default: return 0;
+    }
+}
+
+quint32 nextResultBit(quint32 ready) {
+    // the order the board delivered them on Sally: interferogram, phase, sample, ratio; the background after 0x7b
+    for (quint32 b : {BitInterferogram, BitPhase, BitSample, BitRatio, BitBackground})
+        if (ready & b) return b;
+    return 0;
+}
+
+bool Driver::readData(DataHeader* h, QVector<float>* y, QString* error, quint32 resultTag) {
     qint32 linkNo = 0, extra = 0, n = 0;
     QByteArray hb, data;
-    if (!tag(TagData, error) || !readWord(&linkNo, error)) return false;
+    if (!tag(resultTag, error) || !readWord(&linkNo, error)) return false;
     if (linkNo != 0) return (error && (*error = QStringLiteral("The result is on another processor (not supported yet).")).size()), false;
     if (!readBlock(0x98, &hb, error) || !readWord(&extra, error) || !readWord(&n, error)) return false;
     if (n < 0 || n > (1 << 22)) return (error && (*error = QStringLiteral("Unexpected answer from the board.")).size()), false;
@@ -577,12 +595,16 @@ void BoardSimulator::process() {
             break;
         }
         case TagStartA: case TagStartB: case TagReady: case TagPrepare: case TagReset: case 0xaaaaaaaau:
-        case TagStartBackground: case TagBackgroundRun: case TagBackgroundGain:
+        case TagStartBackground: case TagBackgroundRun: case TagBackgroundGain: case TagKeepBackground:
             if (t == TagStartA || t == TagStartBackground) {
                 ++m_runs;
                 m_polls = 0;
                 m_aborted = false;
+                m_scanned = false;
+                m_waiting = 0;
+                m_background = t == TagStartBackground;
             }
+            if (t == TagKeepBackground && m_runs > 0 && m_scanned && m_background) m_waiting |= BitBackground;
             break;
         case TagStop:   // the current scan finishes, the result waits
             m_polls = m_pollsPerRun;
@@ -590,6 +612,7 @@ void BoardSimulator::process() {
         case TagAbort:   // the run is abandoned: no result, not busy
             m_aborted = true;
             m_runs = 0;
+            m_waiting = 0;
             break;
         case TagScanInfo: {
             out(0);
@@ -601,14 +624,32 @@ void BoardSimulator::process() {
         case TagStatusD4: outBytes(QByteArray(20, '\0')); break;
         case TagVersion: out(qint32(kBoardVersion)); break;
         case TagDataReady: {
-            const bool ready = m_runs > 0 && m_polls >= m_pollsPerRun;
-            if (m_runs > 0 && !ready) ++m_polls;
-            out(ready ? 1 : 0);
+            // as on Sally: one bit at a time for the results the processing block asked for; a background's
+            // single channel only after 0x7b
+            if (m_runs > 0 && !m_scanned && !m_aborted) {
+                if (m_polls < m_pollsPerRun) {
+                    ++m_polls;
+                } else {
+                    m_scanned = true;
+                    const quint32 asked = m_proc.size() == 404 ? qFromLittleEndian<quint32>(m_proc.constData() + 0x04) : 0;
+                    m_waiting = asked & (BitInterferogram | BitPhase | BitRatio | (m_background ? 0u : quint32(BitSample)));
+                    if (!(asked & (BitInterferogram | BitPhase | BitSample | BitRatio))) m_waiting = BitBackground;   // check signal
+                }
+            }
+            out(qint32(nextResultBit(m_waiting)));
             break;
         }
-        case TagBusy: out(m_runs > 0 && m_polls < m_pollsPerRun && !m_aborted ? 1 : 0); break;
+        case TagBusy: out(scanning() ? 1 : 0); break;
+        case TagScanCount: {
+            const int scans = m_acq.size() == 108 ? qFromLittleEndian<qint32>(m_acq.constData() + 0x20) : 1;
+            out(m_pollsPerRun > 0 ? qMin(scans, scans * m_polls / m_pollsPerRun) : scans);
+            out(0);
+            break;
+        }
         case TagCounters:   // as the board program answers: 1 + helpers, then one word per processor
-            out(4); out(0); out(0); out(0); out(0); break;
+            // the first word is the board's state: 0x20 while scanning (seen on Sally; 0x04 idle, 0x100/0x40/0x80/0x400
+            // while it transforms)
+            out(4); out(scanning() ? 0x20 : 0); out(0); out(0); out(0); break;
         case TagMessages:
             out(qint32(m_messages.size()));
             for (const QString& m : m_messages) {
@@ -625,9 +666,28 @@ void BoardSimulator::process() {
             outBytes(v);
             break;
         }
-        case TagData: {
-            if (m_runs == 0) {   // no result: as the board answers, 164 zero bytes (link 0, header, word, n = 0)
+        case TagData: case TagInterferogram: case TagSampleChannel: case TagPhase: case TagRatio: {
+            quint32 bit = 0;
+            for (quint32 b : {BitBackground, BitInterferogram, BitSample, BitPhase, BitRatio})
+                if (resultTag(b) == t) bit = b;
+            if (m_runs == 0 || !(m_waiting & bit)) {   // no result: as the board answers, 164 zero bytes (link 0, header, word, n = 0)
                 outBytes(QByteArray(164, '\0'));
+                break;
+            }
+            m_waiting &= ~bit;
+            if (bit == BitInterferogram || bit == BitPhase) {   // not used by LibreIR: a short stand-in of the right shape
+                DataHeader h;
+                h.kind = h.kind2 = 8;
+                h.points = bit == BitPhase ? 1024 : 2048;
+                h.firstX = 0;
+                h.lastX = h.points - 1;
+                QByteArray y(4 * h.points, '\0');
+                out(0);
+                outBytes(h.encode());
+                out(0);
+                out(h.points);
+                outBytes(y);
+                if (!m_waiting && !m_background) m_runs = 0;
                 break;
             }
             // a synthetic single channel over the processing block's range
@@ -677,7 +737,7 @@ void BoardSimulator::process() {
             out(0);
             out(h.points);
             outBytes(y);
-            m_runs = 0;
+            if (!m_waiting) m_runs = 0;
             break;
         }
         default:
