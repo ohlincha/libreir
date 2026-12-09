@@ -107,6 +107,7 @@ static QString jobWords(const QString& job, bool noun) {
     if (job == "background") return noun ? "Background" : "background";
     if (job == "check_signal") return noun ? "Check signal" : "checking signal";
     if (job == "vacuum") return noun ? "Vacuum" : "vacuum";
+    if (job == "microscope") return noun ? "Microscope" : "switching";
     if (job == "connect") return noun ? "Connection" : "connecting";
     return job;
 }
@@ -160,8 +161,8 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     connect(&m_session, &Session::jobFinished, this, [this](const QString& job, bool ok, const QString& err) {
         if (!ok && job == "connect")
             QMessageBox::warning(this, "Connection failed", err.left(1).toUpper() + err.mid(1) +
-                                 (instrumentName() == "Harry" ? "\n\nCheck the cable and this computer's fixed address "
-                                                                "(Help > Harry network set-up)." : ""));
+                                 (instrumentName() != "Sally" ? "\n\nCheck the cable and this computer's fixed address "
+                                                               "(Help > Network set-up)." : ""));
         else if (!ok && err == "aborted") message(jobWords(job, true) + " aborted; nothing was saved.", true);
         else if (!ok && err != "stopped") message(jobWords(job, true) + " failed: " + err, true);
         else if (ok) message({});
@@ -250,6 +251,8 @@ QWidget* MainWindow::buildHeader() {
     m_instBox->addItem("Harry (simulator)", "sim");
     m_instBox->addItem("Sally", "sally");
     m_instBox->addItem("Sally (simulator)", "sally-sim");
+    m_instBox->addItem("Selene", "selene");
+    m_instBox->addItem("Selene (simulator)", "selene-sim");
     m_instBox->setToolTip("The spectrometer to connect to");
     m_instBox->setMinimumWidth(150);
     {   // the last choice (before 0.5: a simulator flag)
@@ -812,6 +815,44 @@ QWidget* MainWindow::buildLeftPanel() {
     bv->addWidget(adminB);
     v->addWidget(m_benchBox);
 
+    // the microscope (Selene): where the beam goes, and the switches on the microscope's base
+    m_scopeBox = new QWidget;
+    auto* mv = new QVBoxLayout(m_scopeBox);
+    mv->setContentsMargins(0, 4, 0, 0);
+    mv->setSpacing(8);
+    mv->addWidget(section("Microscope"));
+    m_beamBox = new QComboBox;
+    m_beamBox->addItem("Sample compartment", 0);
+    m_beamBox->addItem("Microscope", 1);
+    m_beamBox->setToolTip("Where the beam goes: the bench's sample compartment and detector, or the microscope and its "
+                          "detector (cooled with liquid nitrogen). Each needs its own background.");
+    connect(m_beamBox, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
+        const int ch = m_beamBox->currentData().toInt();
+        run({{"cmd", "set"}, {"channel", ch}, {"detector", ch == 1 ? 0x4060 : 0x4020}});
+    });
+    mv->addWidget(m_beamBox);
+    auto pair = [&](const QString& a, const QString& ta, const QString& b, const QString& tb, QPushButton** pa,
+                    QPushButton** pb, const QString& ca, const QString& cb) {
+        auto* row = new QHBoxLayout;
+        row->setSpacing(6);
+        *pa = ghost(a);
+        *pb = ghost(b);
+        (*pa)->setToolTip(ta);
+        (*pb)->setToolTip(tb);
+        for (QPushButton* x : {*pa, *pb}) {
+            x->setCheckable(true);
+            row->addWidget(x, 1);
+        }
+        connect(*pa, &QPushButton::clicked, this, [this, ca] { run({{"cmd", "microscope"}, {"set", ca}}); });
+        connect(*pb, &QPushButton::clicked, this, [this, cb] { run({{"cmd", "microscope"}, {"set", cb}}); });
+        mv->addLayout(row);
+    };
+    pair("IR", "Infrared light to the sample (measuring)", "Visible", "Visible light and the camera (finding the spot)",
+         &m_scopeIr, &m_scopeVis, "ir", "vis");
+    pair("Reflection", "Light from above (reflection)", "Transmission", "Light from below (transmission)", &m_scopeRefl,
+         &m_scopeTrans, "refl", "trans");
+    v->addWidget(m_scopeBox);
+
     m_simBox = new QWidget;
     auto* sv = new QVBoxLayout(m_simBox);
     sv->setContentsMargins(0, 4, 0, 0);
@@ -913,7 +954,8 @@ void MainWindow::buildMenus() {
     inst->addAction("&Connect…", this, &MainWindow::connectDialog);
     inst->addAction("Use the &simulator (no instrument)", this, [this] {
         if (m_session.isConnected()) run({{"cmd", "disconnect"}});
-        const QString sim = m_instBox->currentData().toString().startsWith("sally") ? "sally-sim" : "sim";
+        const QString cur = m_instBox->currentData().toString();
+        const QString sim = cur.startsWith("sally") ? "sally-sim" : cur.startsWith("selene") ? "selene-sim" : "sim";
         m_instBox->setCurrentIndex(m_instBox->findData(sim));
         m_settings->setValue("gui/instrument", sim);
         run({{"cmd", "connect"}, {"host", sim}});
@@ -963,14 +1005,14 @@ void MainWindow::buildMenus() {
     m_userMenus << settings;
 
     auto* help = menuBar()->addMenu("&Help");
-    help->addAction("Harry network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
+    help->addAction("Network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
     help->addAction("About LibreIR", this, [this] {
         QMessageBox::about(this, "About LibreIR",
                            "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for FTIR spectrometers."
                            "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "Tested with: Harry (connection, background, sample, vacuum). Sally: simulator only.<br><br>"
+                           "Tested with: Harry (connection, background, sample, vacuum). Sally, Selene: simulator only.<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
     });
@@ -979,7 +1021,7 @@ void MainWindow::buildMenus() {
 // Harry's bench has the fixed address 10.10.0.1 and gives out no addresses: the computer needs one of its own.
 void MainWindow::showNetworkHelp() {
     static const char* text = R"(
-<h3>Network set-up (Harry)</h3>
+<h3>Network set-up (Harry, Selene)</h3>
 <p>The bench has the address <b>10.10.0.1</b> on its Ethernet port and gives out no addresses, so the computer's
 Ethernet port needs a fixed address: <b>10.10.0.100</b>, mask <b>255.255.255.0</b>, no gateway and no DNS.
 Connect the cable from the bench to the computer, then:</p>
@@ -1012,12 +1054,12 @@ off and on.</li>
      ipv4.method manual ipv4.addresses 10.10.0.100/24 ipv6.method disabled
 sudo nmcli connection up harry</pre></li>
 </ul>
-<p>Check with <tt>ping 10.10.0.1</tt> (bench switched on), then pick Harry and press <b>Connect</b>.
+<p>Check with <tt>ping 10.10.0.1</tt> (bench switched on), then pick the instrument and press <b>Connect</b>.
 A bench set to another address: the administrator enters it under <i>Instrument address</i> in the admin window;
 give the computer an address in the same network.</p>
 )";
     QDialog d(this);
-    d.setWindowTitle("Harry network set-up");
+    d.setWindowTitle("Network set-up");
     auto* lay = new QVBoxLayout(&d);
     auto* tb = new QTextBrowser;
     tb->setOpenExternalLinks(true);
@@ -1045,7 +1087,8 @@ void MainWindow::vacuumMenu(QMenu* m) {
 }
 
 QString MainWindow::instrumentName() const {
-    return m_settings->value("gui/instrument").toString().startsWith("sally") ? QStringLiteral("Sally") : QStringLiteral("Harry");
+    const QString inst = m_settings->value("gui/instrument").toString();
+    return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
 
 // Sally's board program, firmware and the bench's lists come with the instrument's original software: the owner points
@@ -1092,7 +1135,7 @@ void MainWindow::connectDialog() {
     }
     const QString inst = m_instBox->currentData().toString();
     m_settings->setValue("gui/instrument", inst);
-    if (inst == "sim" || inst == "sally-sim") {
+    if (inst == "sim" || inst == "sally-sim" || inst == "selene-sim") {
         run({{"cmd", "connect"}, {"host", inst}});
         return;
     }
@@ -1105,10 +1148,12 @@ void MainWindow::connectDialog() {
     d.setWindowTitle("Connect");
     auto* v = new QVBoxLayout(&d);
     auto* f = new QFormLayout;
-    auto* host = new QLineEdit(m_settings->value("gui/host", "10.10.0.1").toString());
+    const bool selene = inst == "selene";
+    const QString hostKey = selene ? "selene/host" : "gui/host";
+    auto* host = new QLineEdit(m_settings->value(hostKey, "10.10.0.1").toString());
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
-    f->addRow("Harry at", host);
+    f->addRow(selene ? "Selene at" : "Harry at", host);
     v->addLayout(f);
     auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
                           "spectrometer.");
@@ -1121,8 +1166,8 @@ void MainWindow::connectDialog() {
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     v->addWidget(bb);
     if (d.exec() != QDialog::Accepted) return;
-    if (m_session.isAdmin()) m_settings->setValue("gui/host", host->text());
-    run({{"cmd", "connect"}, {"host", host->text().trimmed()}});
+    if (m_session.isAdmin()) m_settings->setValue(hostKey, host->text());
+    run({{"cmd", "connect"}, {"host", (selene ? "selene@" : "") + host->text().trimmed()}});
 }
 
 void MainWindow::applySettings() {
@@ -1351,6 +1396,22 @@ void MainWindow::refresh() {
     const QJsonObject bench = st["status"].toObject(), id = st["identity"].toObject();
     const QString job = st["job"].toString();
     m_simBox->setVisible(connected && st["simulated"].toBool());
+    {   // the microscope (Selene)
+        const bool scope = connected && st["capabilities"].toObject()["microscope"].toBool();
+        m_scopeBox->setVisible(scope);
+        if (scope) {
+            QSignalBlocker b(m_beamBox);
+            m_beamBox->setCurrentIndex(std::max(0, m_beamBox->findData(st["settings"].toObject()["channel"].toInt())));
+            m_beamBox->setEnabled(!busy);
+            const QJsonObject ms = st["microscope"].toObject();
+            const QString view = ms["view"].toString(), mode = ms["mode"].toString();
+            m_scopeIr->setChecked(view == "ir");
+            m_scopeVis->setChecked(view == "vis");
+            m_scopeRefl->setChecked(mode == "refl");
+            m_scopeTrans->setChecked(mode == "trans");
+            for (QPushButton* x : {m_scopeIr, m_scopeVis, m_scopeRefl, m_scopeTrans}) x->setEnabled(!busy);
+        }
+    }
     {
         QSignalBlocker b(m_simFilm);
         m_simFilm->setChecked(st["sim_sample"].toBool());
@@ -1361,8 +1422,9 @@ void MainWindow::refresh() {
     if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
     if (connected) {
         QSignalBlocker b(m_instBox);
-        const bool sally = st["instrument"].toString() == "sally";
-        m_instBox->setCurrentIndex(m_instBox->findData(sally ? (simulated ? "sally-sim" : "sally") : (simulated ? "sim" : "harry")));
+        const QString kind = st["instrument"].toString();
+        const QString data = kind == "sally" || kind == "selene" ? (simulated ? kind + "-sim" : kind) : (simulated ? "sim" : "harry");
+        m_instBox->setCurrentIndex(m_instBox->findData(data));
     }
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)

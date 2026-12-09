@@ -92,6 +92,10 @@ private:
     QLabel* m_simBanner = nullptr;
     // left panel (collapsible)
     QWidget *m_leftExpanded = nullptr, *m_leftStrip = nullptr, *m_benchBox = nullptr, *m_simBox = nullptr;
+    // Selene's microscope: the beam (sample compartment / microscope), IR / visible, reflection / transmission
+    QWidget* m_scopeBox = nullptr;
+    QComboBox* m_beamBox = nullptr;
+    QPushButton *m_scopeIr = nullptr, *m_scopeVis = nullptr, *m_scopeRefl = nullptr, *m_scopeTrans = nullptr;
     class QAction* m_hideLeft = nullptr;
     QMenu* m_userMenu = nullptr;
     // users
