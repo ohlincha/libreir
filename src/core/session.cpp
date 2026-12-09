@@ -181,6 +181,12 @@ QJsonObject Session::commandHelp() {
     };
 }
 
+static QJsonArray phaseList(const Bench* b) {
+    QJsonArray a;
+    for (double v : b ? b->phaseResolutions() : QList<double>{16, 32}) a.append(v);
+    return a;
+}
+
 QJsonObject Session::state() const {
     QMutexLocker l(&m_mutex);
     QJsonObject o{{"version", LIBREIR_VERSION}, {"connected", m_connected}, {"host", m_host},
@@ -214,7 +220,7 @@ QJsonObject Session::state() const {
     o["background"] = bg;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
-                                    {"scans_max", 1000}, {"phase_resolutions", QJsonArray{16, 32}},
+                                    {"scans_max", 1000}, {"phase_resolutions", phaseList(m_driver.get())},
                                     {"choices", harry::choicesToJson(m_choices)},
                                     {"vacuum", !m_driver || m_driver->hasVacuum()},
                                     {"check_signal", !m_driver || m_driver->hasCheckSignal()},

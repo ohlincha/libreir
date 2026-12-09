@@ -238,7 +238,8 @@ private slots:
         struct Want { const char* mode; int points, word, sas, centre; const char* gm; int gword; };
         const Want want[] = {{"SN", 3664, 4, 7842, -111, "SN", 4}, {"DN", 7108, 4, 4398, -3554, "DN", 4},
                              {"SF", 3664, 1, 7842, -111, "SF", 1}, {"SD", 3664, 3, 7842, -111, "SN", 4},
-                             {"DD", 7108, 3, 4398, -3554, "SN", 4}};
+                             {"DD", 7108, 3, 4398, -3554, "SN", 4},
+                             {"DF", 7108, 1, 4398, -3554, "DF", 1}};
         for (const Want& w : want) {
             ScanSettings s = b.defaults();
             s.acquisition = w.mode;
@@ -263,6 +264,47 @@ private slots:
         bad.acquisition = "XX";
         QString why;
         QVERIFY(!b.validate(bad, &why));
+    }
+
+    void geometryAsRecorded() {
+        // (resolution, phase resolution, double sided) -> points, centre, SAS, FT size, phase points, as the vendor software sent them
+        struct G { double res, phr; bool two; int points, centre, start, ft, ph; };
+        const G seen[] = {{4, 128, false, 3664, -111, 7842, 8192, 222},  {4, 130, false, 3662, -109, 7844, 8192, 218},
+                          {4, 126, false, 3666, -112, 7840, 8192, 225},  {0.25, 128, false, 56988, -111, 7842, 131072, 222},
+                          {32, 128, false, 554, -111, 7842, 1024, 222},  {4, 128, true, 7108, -3554, 4398, 8192, 222},
+                          {8, 130, true, 3554, -1777, 6176, 4096, 218},  {8, 128, true, 3554, -1777, 6176, 4096, 222},
+                          {2, 128, true, 14218, -7109, 844, 16384, 222}, {2, 64, false, 7330, -222, 7730, 16384, 444},
+                          {4, 130, true, 7108, -3554, 4398, 8192, 218},  {8, 256, false, 1832, -55, 7898, 4096, 111}};
+        for (const G& g : seen) {
+            const auto r = SallyBench::geometry(g.res, g.phr, g.two, 15799.71);
+            QCOMPARE(r.points, g.points);
+            QCOMPARE(r.centre, g.centre);
+            QCOMPARE(r.start, g.start);
+            QCOMPARE(r.ftSize, g.ft);
+            QCOMPARE(r.phasePoints, g.ph);
+            QCOMPARE(r.phaseFt, g.ph > 256 ? 512 : g.ph > 128 ? 256 : 128);
+        }
+    }
+
+    void correlation() {
+        BoardFiles f;
+        f.options = kOptions;
+        SallyBench b(std::make_unique<BoardSimulator>(), f, nullptr);
+        const char* code[] = {"NO", "LO", "HI", "FUL"};
+        for (int c = 0; c < 4; ++c) {
+            ScanSettings s = b.defaults();
+            s.correlation = c;
+            QString why;
+            QVERIFY2(b.validate(s, &why), qPrintable(why));
+            QCOMPARE(QByteArray(b.runRound(s, true, 7).acquisition.constData() + 0x1c), QByteArray(code[c]));
+            QCOMPARE(QByteArray(b.gainRound(s, true).acquisition.constData() + 0x1c), QByteArray(code[c]));
+        }
+        ScanSettings s = b.defaults();
+        s.correlation = 4;
+        QVERIFY(!b.validate(s, nullptr));
+        s = b.defaults();
+        s.phaseResolution = 2;
+        QVERIFY(!b.validate(s, nullptr));
     }
 
     void blocks() {

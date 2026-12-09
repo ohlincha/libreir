@@ -27,6 +27,7 @@ public:
     bool hasVacuum() const override { return false; }   // not from LibreIR yet
     bool hasCheckSignal() const override { return false; }
     QStringList unusedSettings() const override;
+    QList<double> phaseResolutions() const override;
     bool simSampleIn() const override;
     void setSimSample(bool in) override;
 
@@ -37,6 +38,10 @@ public:
     };
     Round gainRound(const ScanSettings& s, bool sample) const;   // the automatic gain's one-scan search
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
+    struct Geometry {
+        int points = 0, centre = 0, start = 0, ftSize = 0, phasePoints = 0, phaseFt = 0;
+    };
+    static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser);
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
     static int modeWord(const QString& mode);

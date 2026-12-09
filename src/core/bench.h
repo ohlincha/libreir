@@ -36,6 +36,7 @@ public:
     virtual ScanSettings defaults() const { return ScanSettings(); }
     virtual bool hasVacuum() const { return true; }        // vent/evacuate and their states
     virtual bool hasCheckSignal() const { return true; }
+    virtual QList<double> phaseResolutions() const { return {16, 32}; }
     virtual QStringList unusedSettings() const { return {}; }   // settings this bench does not take (not shown)
     // the simulated sample in the beam (simulators only)
     virtual bool simSampleIn() const { return false; }

@@ -48,6 +48,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
+#include <algorithm>
 #include <functional>
 
 using namespace ir;
@@ -1162,8 +1163,12 @@ void MainWindow::advancedDialog() {
         acq->addRow("Mode", combo("acquisition", "AQM", "Interferogram acquisition mode"));
         acq->addRow("Correlation", combo("correlation", "CMA", "Correlation mode (checks on each scan)"));
         auto* phr = new QComboBox;
-        phr->addItem("32 cm⁻¹", "32");
-        phr->addItem("16 cm⁻¹", "16");
+        {   // the bench's phase resolutions, coarsest first
+            QList<double> pr;
+            for (const QJsonValue& x : m_session.state()["capabilities"].toObject()["phase_resolutions"].toArray()) pr << x.toDouble();
+            std::sort(pr.begin(), pr.end(), std::greater<double>());
+            for (double x : pr) phr->addItem(QString::number(x) + " cm⁻¹", QString::number(x));
+        }
         phr->setCurrentIndex(std::max(0, phr->findData(QString::number(s["phase_resolution"].toDouble()))));
         phr->setToolTip("Phase resolution");
         w["phase_resolution"] = phr;
