@@ -115,3 +115,19 @@ LibreIR talks to the link through a USB link adapter (a microcontroller board wi
 lines, level-shifted to the bench's 5 V), not through the PC's old interface card. Frames over its USB serial port:
 see `src/core/sallylink.h`. Firmware: `firmware/link-adapter` (Pico or Pico 2, PIO link at 10 or 20 Mbit/s,
 loopback self-test); its pins and speed are a first guess until the logic-analyser recording.
+
+## Board answers in detail (board program run in an emulator, 2026-12-09)
+
+- `d3` answers the fixed word `ab98984b` once the board program runs; LibreIR stops with a clear message otherwise.
+- `d9` is a status word (result slot status combined with flags), not a count. It can be non-zero while `da` still
+  returns no points, so a result counts as ready only when `da` gives n > 0; otherwise polling goes on.
+- `da` with no result: 164 zero bytes (link word 0, 152-byte header, word 0, n = 0).
+- `de`: 4, then 4 words. `d4`: 5 words. `c9`: a word and a double. Tags 02/03/04/06/07/12/68/69/6f/79/8d have no answer.
+- `e1`: the number of new messages (the board keeps up to 128), then per message a length word (even, at most 84) and
+  the text padded with spaces. Bench faults arrive as texts (no pressure, laser missing, scanner off, beamsplitter not
+  in position, optics power failure, adjust mode ...), as do acquisition faults (ADC overflow, missed starting point,
+  data overrun, resolution too high, timeout). LibreIR logs each with plain advice.
+- Tag 06 with the value 1 makes the board answer the bench's text queries itself (a built-in bench stand-in); the
+  original software sends 0. Scan data still need the bench.
+- The pump/pressure and amplifier readings are only read by a diagnostics tag (0x11) that the original software was
+  not seen to send; nothing switches a pump. A sample-changer position is the named parameter `SNR` in the 0x02 block.

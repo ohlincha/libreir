@@ -133,6 +133,25 @@ private slots:
         QCOMPARE(m.size(), 2);   // none new
     }
 
+    // the board's answers as its program gives them (emulated): no result is an empty da; advice for known messages
+    void boardAnswers() {
+        BoardSimulator sim;
+        Driver d(&sim);
+        QString why, version;
+        makeFiles();
+        BoardFiles f;
+        QVERIFY(readBoardFiles(dir.path(), "Bench", &f, &why));
+        QVERIFY2(d.boot(f, &version, &why), qPrintable(why));
+        DataHeader h;
+        QVector<float> y;
+        QVERIFY2(d.readData(&h, &y, &why), qPrintable(why));
+        QCOMPARE(h.points, 0);
+        QVERIFY(y.isEmpty());
+        QVERIFY(adviceFor("ERROR 2: Laser A missing").contains("laser"));
+        QVERIFY(adviceFor("Data overrun in 3 blocks").contains("velocity"));
+        QVERIFY(adviceFor("APT 14").isEmpty());
+    }
+
     void dataRead() {
         BoardSimulator sim;
         Driver d(&sim);

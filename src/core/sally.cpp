@@ -322,6 +322,9 @@ bool Driver::boot(const BoardFiles& files, QString* version, QString* error, con
     if (!word(qint32(0xaaaaaaaa), error) || !tag(TagRun, error) || !word(m_memoryMB * 0x100000, error) ||
         !tag(TagVersion, error) || !readWord(&w, error))
         return false;
+    if (quint32(w) != kBoardVersion)
+        return (error && (*error = QStringLiteral("The interface board did not start its program (unexpected answer %1).")
+                                       .arg(quint32(w), 8, 16, QLatin1Char('0'))).size()), false;
     QString vsn;
     if (!versionText(&vsn, error)) return false;
     const QString v = benchVersion(vsn);
@@ -399,6 +402,33 @@ bool Driver::readData(DataHeader* h, QVector<float>* y, QString* error) {
         (*y)[i] = f;
     }
     return true;
+}
+
+QString adviceFor(const QString& m) {
+    static const struct { const char* text; const char* advice; } table[] = {
+        {"No pressure", "Check the compressed air or nitrogen supply to the bench."},
+        {"Laser A missing", "The reference laser is not detected: check that the laser is on and warmed up."},
+        {"Laser B missing", "The reference laser is not detected: check that the laser is on and warmed up."},
+        {"Scanner is switched off", "Switch the scanner on at the bench."},
+        {"Power on reset", "The bench was restarted; wait until it is ready, then measure again."},
+        {"STEP/SCAN-mode", "The scanner is in step-scan mode; switch it back to rapid scan."},
+        {"Undefined controller error", "Restart the bench; if it repeats, call the instrument responsible."},
+        {"Beamsplitter not in position", "Check that the beamsplitter is seated and locked."},
+        {"Beamsplitter unlocked", "Check that the beamsplitter is seated and locked."},
+        {"Optics power failure", "The bench optics lost power: check the bench power supply."},
+        {"adjust mode", "The scanner is (or was) in adjust mode; leave adjust mode at the bench."},
+        {"too large for ADC", "The signal is too strong: lower the gain or use a smaller aperture."},
+        {"missed starting point", "The scan start was missed: measure again; if it repeats, lower the scanner velocity."},
+        {"Data overrun", "Data were lost: lower the scanner velocity or use a coarser resolution."},
+        {"Resolution too high", "The mirror travel is too short for this resolution: choose a coarser resolution."},
+        {"timeout occurred", "The bench did not answer in time: check that it is on and connected."},
+        {"No answer received", "The bench did not answer: check that it is on and connected."},
+        {"No internal phase modulation", "This acquisition mode is not available on this bench."},
+        {"Unknown command ignored", "The bench ignored a setting it does not know."},
+    };
+    for (const auto& t : table)
+        if (m.contains(QLatin1String(t.text), Qt::CaseInsensitive)) return QString::fromLatin1(t.advice);
+    return {};
 }
 
 // ---- simulated board
@@ -568,7 +598,7 @@ void BoardSimulator::process() {
             break;
         }
         case TagStatusD4: outBytes(QByteArray(20, '\0')); break;
-        case TagVersion: out(0x100); break;
+        case TagVersion: out(qint32(kBoardVersion)); break;
         case TagDataReady: {
             const bool ready = m_runs > 0 && m_polls >= m_pollsPerRun;
             if (m_runs > 0 && !ready) ++m_polls;
@@ -595,6 +625,10 @@ void BoardSimulator::process() {
             break;
         }
         case TagData: {
+            if (m_runs == 0) {   // no result: as the board answers, 164 zero bytes (link 0, header, word, n = 0)
+                outBytes(QByteArray(164, '\0'));
+                break;
+            }
             // a synthetic single channel over the processing block's range
             double high = 4000, low = 400, half = 7899.85;
             int fft = 8192;

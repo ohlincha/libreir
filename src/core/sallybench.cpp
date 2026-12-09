@@ -324,8 +324,10 @@ bool SallyBench::readMessages(QString* e) {
     QStringList m;
     if (!m_drv.messages(&m, e)) return false;
     for (const QString& t : m) {
-        if (m_log) m_log->note("Sally: " + t);
-        m_messages << t;
+        const QString a = adviceFor(t);
+        const QString line = a.isEmpty() ? t.trimmed() : t.trimmed() + " (" + a + ")";
+        if (m_log) m_log->note("Sally: " + line);
+        m_messages << line;
     }
     return true;
 }
@@ -400,17 +402,20 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     QElapsedTimer clock;
     clock.start();
     const double est = s.estimateSeconds();
-    // the vendor software's polling (seen): dc, d9; a result waits: de, then da; else de, de, e1. Stop: 0x69 once after
+    // the vendor software's polling (seen): dc, d9; a result waits: de, then da; else de, de, e1. d9 is a status word:
+    // non-zero with an empty da (n = 0) means not ready yet, and polling goes on. Stop: 0x69 once after
     // the two de's, then the board finishes the scan and delivers. Abort: 0x8d after each de until the board is idle.
     bool stopSent = false;
     QElapsedTimer abortClock;
+    DataHeader h;
+    QVector<float> y;
     for (;;) {
         qint32 busy = 0, ready = 0;
         if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
             return false;
-        if (ready > 0) {   // the board counts finished results waiting to be read
-            if (!readCounters(nullptr, e)) return false;
-            break;
+        if (ready != 0) {   // a result may wait (status word; the result can still be empty: then poll on)
+            if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e)) return false;
+            if (h.points > 0) break;
         }
         const bool aborting = run.abort && *run.abort;
         if (aborting && abortClock.isValid() && busy == 0) return fail(e, "aborted");
@@ -432,9 +437,6 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
                                                 : "no result from the bench; it reported: " + m_messages.join("; "));
         QThread::msleep(m_link->isSimulated() ? 1 : 100);
     }
-    DataHeader h;
-    QVector<float> y;
-    if (!m_drv.readData(&h, &y, e)) return false;
     if (h.points < 2 || y.size() != h.points) return fail(e, "the result is empty");
     Spectrum out;
     out.ordinate = kSingleChannel;
@@ -481,17 +483,19 @@ bool SallyBench::checkSignal(const ScanSettings& s, const Preview& preview, cons
         if (!round(r, false, true, nullptr, e)) return false;
         QElapsedTimer clock;
         clock.start();
+        DataHeader h;
+        QVector<float> y;
         for (;;) {
             qint32 busy = 0, ready = 0;
             if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
                 return false;
-            if (ready > 0) break;
+            if (ready != 0) {   // a status word: the result may still be empty, then poll on
+                if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e) || !readCounters(nullptr, e)) return false;
+                if (h.points > 0) break;
+            }
             if (clock.elapsed() > 20000) return fail(e, "no check-signal result from the bench (timed out)");
             QThread::msleep(m_link->isSimulated() ? 1 : 50);
         }
-        DataHeader h;
-        QVector<float> y;
-        if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e) || !readCounters(nullptr, e)) return false;
         if (h.points < 2 || y.size() != h.points) return fail(e, "the check-signal result is empty");
         Spectrum sc;
         sc.ordinate = kSingleChannel;

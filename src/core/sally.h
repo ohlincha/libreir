@@ -77,6 +77,12 @@ public:
 };
 
 // ---- tags (the board program's command numbers)
+// 0xd3's answer from the board program (the same in every version seen)
+constexpr quint32 kBoardVersion = 0xab98984b;
+
+// plain advice for the board's and bench's messages (empty when none is known)
+QString adviceFor(const QString& message);
+
 enum Tag : quint32 {
     TagFirmware = 0x01,   // + length + firmware file (boot only)
     TagParams = 0x02,     // + length + named parameters (12 bytes each, "END")
@@ -98,8 +104,8 @@ enum Tag : quint32 {
     TagReset = 0x78,        // boot only (when the board asks for it)
     TagScanInfo = 0xc9,     // -> 1 word + 1 double
     TagStatusD4 = 0xd4,     // -> 5 words
-    TagVersion = 0xd3,      // -> 1 word
-    TagDataReady = 0xd9,    // -> 1 word: finished results waiting (0 = none yet)
+    TagVersion = 0xd3,      // -> 1 word (kBoardVersion from the board program)
+    TagDataReady = 0xd9,    // -> 1 word: result-slot status and flags (0 = none; non-zero may still give n = 0)
     TagData = 0xda,         // -> 1 word link (0: this one), 152-byte header, 1 word, 1 word n, n floats
     TagBusy = 0xdc,         // -> 1 word (1: busy)
     TagCounters = 0xde,     // -> count C (= helpers + 1), then C words
