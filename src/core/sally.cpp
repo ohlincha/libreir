@@ -142,6 +142,7 @@ LaserSetup laserSetup(const QByteArray& ini) {
         if (eq <= 0) continue;
         const QByteArray k = line.left(eq), v = line.mid(eq + 1).trimmed();
         if (section == "INSTRUMENT" && k == "LWN") l.wavenumber = v.toDouble();
+        if (section == "INSTRUMENT" && k == "ABP" && v.toInt() > 0) l.peakPosition = v.toInt();
         if (section == "CALIB") {
             bool ok = false;
             const int chn = k.toInt(&ok);

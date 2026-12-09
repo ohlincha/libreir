@@ -152,7 +152,8 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
 }
 
 // ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
-SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolution, bool twoSided, double laser) {
+SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolution, bool twoSided, double laser,
+                                          int startBase) {
     // as the vendor software works it out (seen with laser 15799.71, resolutions 0.25 to 32, phase resolutions 64 to 256,
     // single and double sided): n = 0.9 laser / resolution sampling points; the phase interferogram has
     // 1.8 laser / phase resolution points; a single-sided interferogram is n plus half the phase points, rounded down
@@ -163,10 +164,10 @@ SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolut
     g.phasePoints = int(std::floor(1.8 * laser / phaseResolution));
     g.points = twoSided ? 2 * base : 2 * int(std::floor((base + g.phasePoints / 2.0) / 2));
     g.centre = twoSided ? -base : -(g.phasePoints / 2);
-    // the start of acquisition: 7954 less the points before the centre (0.9 laser / phase resolution single sided,
+    // the start of acquisition: half the set-up file's peak position (ABP; 7954 for 15907) less the points before the centre (0.9 laser / phase resolution single sided,
     // 0.9 laser / resolution double sided), rounded up to an even count
     const double before = twoSided ? n : 0.9 * laser / phaseResolution;
-    g.start = 7954 - 2 * int(std::ceil(before / 2));
+    g.start = startBase - 2 * int(std::ceil(before / 2));
     g.ftSize = 1024;
     while (g.ftSize < 2 * base) g.ftSize *= 2;
     g.phaseFt = 64;
@@ -220,7 +221,7 @@ SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) cons
     putI(r.processing, 0x48, -2000);
     for (Param& p : r.params) {
         if (p.name == "XAS") p.value = 2;
-        if (p.name == "SAS") p.value = 6953;   // the same in every mode (seen)
+        if (p.name == "SAS") p.value = m_laser.startBase() - 1001;   // the same in every mode (seen: 6953, 7096)
     }
     return r;
 }
@@ -248,7 +249,7 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     const double half = laser / 2;
     const QString mode = m_choices.contains("AQM") && m_toBench["AQM"].contains(s.acquisition) ? s.acquisition : QStringLiteral("SN");
     const bool twoSided = mode.startsWith('D');
-    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser);
+    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser, m_laser.startBase());
     const int points = geo.points;
     auto bench = [&](const char* list, const QString& ours, int dflt) {
         const QString c = code(list, ours);
@@ -569,7 +570,7 @@ std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* l
             "[LPF]\nVALUES=*!0=Open@*!1=16 kHz@\nENABLED=1\n"
             "[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@*!5=32@*!6=64@*!7=128@\nENABLED=1\n"
             "[SNR]\nVALUES=*!0=Background Position @*!1=1@*!2=2@*!3=3@*!4=4@*!5=5@*!6=6@*!7=7@*!8=8@*!9=9@*!10=10@*!11=11@*!12=12@*!13=13@*!14=14@*!15=15@\nENABLED=1\n"
-            "[INSTRUMENT]\nLWN=15798.0\n";
+            "[INSTRUMENT]\nLWN=15798.0\nABP=15907\n";
     }
     std::unique_ptr<Link> link;
     if (sim) {

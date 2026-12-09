@@ -44,7 +44,8 @@ public:
     struct Geometry {
         int points = 0, centre = 0, start = 0, ftSize = 0, phasePoints = 0, phaseFt = 0;
     };
-    static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser);
+    static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser,
+                             int startBase = 7954);   // startBase: (ABP + 1) / 2 from the set-up file
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
     static int modeWord(const QString& mode);
