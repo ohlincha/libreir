@@ -61,6 +61,8 @@ bool experimentToMethod(const QByteArray& bytes, const QString& name, const Choi
         s["low"] = std::min(a, b);
         s["high"] = std::max(a, b);
     }
+    integer("SPO", "sample_position");      // the sample changer (seen in Sally's experiment files: "1", "0")
+    integer("RPO", "background_position");
     integer("DEL", "delay_device");
     integer("DLY", "delay_measure");
     if (has("RGN")) {

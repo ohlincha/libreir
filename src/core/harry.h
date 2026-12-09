@@ -77,6 +77,7 @@ struct ScanSettings {
     int waitReady = 0;              // RDX: 0 (16 vacuum ready, 8 sample temperature, 2 detector cooled)
     int gainSample = -1, gainBackground = -1;     // GNS: -1 automatic (the vendor software's default), 1 (x1) ...
     int delayDevice = 0, delayMeasure = 0;        // DEL (the bench waits, status WAT), DLY (stored only), s
+    int samplePosition = 0, backgroundPosition = 0;   // SNR: sample-changer positions (0 = the background position)
     int repeat = 1, repeatDelay = 0;              // REP (counts down n..1, one request each), DLR, s; samples only
     bool liveView = true;           // DDM=1 for samples: progress files during the run (the vendor software's default, 2026-12-08)
 

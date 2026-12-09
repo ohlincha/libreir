@@ -87,13 +87,15 @@ QJsonObject ScanSettings::toJson() const {
             {"trigger", trigger}, {"preamp_sample", preampSample}, {"preamp_background", preampBackground},
             {"filter", filter}, {"correlation", correlation}, {"wait_ready", waitReady}, {"gain_sample", gainSample},
             {"gain_background", gainBackground}, {"delay_device", delayDevice}, {"delay_measure", delayMeasure},
+            {"sample_position", samplePosition}, {"background_position", backgroundPosition},
             {"repeat", repeat}, {"repeat_delay", repeatDelay}, {"live_view", liveView}};
 }
 
 QJsonObject ScanSettings::backgroundKey() const {
     QJsonObject o = toJson();
-    // what a background does not depend on: the sample's own gain and preamp, how long it is measured, repeats
-    for (const char* k : {"gain_sample", "preamp_sample", "scans", "minutes", "repeat", "repeat_delay", "live_view"}) o.remove(k);
+    // what a background does not depend on: the sample's own gain, preamp and changer position, how long it is
+    // measured, repeats
+    for (const char* k : {"gain_sample", "preamp_sample", "sample_position", "scans", "minutes", "repeat", "repeat_delay", "live_view"}) o.remove(k);
     return o;
 }
 
@@ -156,6 +158,8 @@ ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b)
     dbl("wanted_low", &s.wantedLow);
     dbl("phase_resolution", &s.phaseResolution);
     in("trigger", &s.trigger);
+    in("sample_position", &s.samplePosition);
+    in("background_position", &s.backgroundPosition);
     in("preamp_sample", &s.preampSample);
     in("preamp_background", &s.preampBackground);
     in("filter", &s.filter);
