@@ -436,6 +436,8 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
         if (ready != 0) {   // a result may wait (status word; the result can still be empty: then poll on)
             if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e)) return false;
             if (h.points > 0) break;
+            // stopped before the first scan finished: the board reports done with an empty result (seen in emulation)
+            if (stopSent) return fail(e, "stopped before the first scan was finished (nothing to keep)");
         }
         const bool aborting = run.abort && *run.abort;
         if (aborting && abortClock.isValid() && busy == 0) return fail(e, "aborted");

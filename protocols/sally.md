@@ -150,3 +150,6 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
   cycle ends; LibreIR finishes the cycle and sends nothing more.
 - The optics set-up pages (interferometer, export, service, bench log) send nothing on the link when saved; the
   service pages' motor-table updates were not run.
+- Emulated board with a stand-in bench: `d9` reads 0 while scanning and 2 when done; Stop (0x69) before the first scan
+  finishes gives `d9` = 2 with an empty `da`. `c9`'s double is the largest signed sample over full scale (not the
+  absolute value). The `da` header is the 152-byte block the PC sent with tag 0x0b, echoed back.
