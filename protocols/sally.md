@@ -140,3 +140,13 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
   every round (gain search and measurement); the block grows by 12 bytes. A sample sends the sample position, a
   background the background position. No move, home or status tag; the bench moves the changer itself.
 - Experiment files keep the positions as `SPO` (sample) and `RPO` (background), as text.
+
+## Values from the set-up file (VM with Sally's own set-up file, 2026-12-09)
+
+- The scan start (`SAS`) follows the set-up file's interferogram peak position `[INSTRUMENT] ABP`: the base is
+  (ABP + 1) / 2 (15907 -> 7954, Sally's 16193 -> 8097); the gain search and check signal use base - 1001 (6953, 7096).
+- The laser wavenumber in the processing block is the channel's `[CALIB]` value when present, else `LWN`.
+- Check signal sends `SNR` = the sample position. Leaving it, the original software sends 0x69 after each `de` until the
+  cycle ends; LibreIR finishes the cycle and sends nothing more.
+- The optics set-up pages (interferometer, export, service, bench log) send nothing on the link when saved; the
+  service pages' motor-table updates were not run.

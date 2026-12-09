@@ -438,6 +438,15 @@ private slots:
         QCOMPARE(other.backgroundKey(), b.defaults().backgroundKey());
         other.backgroundPosition = 2;
         QVERIFY(other.backgroundKey() != b.defaults().backgroundKey());
+        // Sally's own set-up file (ABP 16193, LWN 15798.0): the gain search and check signal start at 7096 (seen)
+        BoardFiles f2;
+        f2.options = QByteArray(kOptions).replace("LWN=15798.15", "LWN=15798.15\r\nABP=16193");
+        SallyBench b2(std::make_unique<BoardSimulator>(), f2, nullptr);
+        const auto c2 = b2.checkRound(b2.defaults());
+        for (const Param& p : c2.params)
+            if (p.name == "SAS") QCOMPARE(p.value, 7096);
+        QCOMPARE(b2.runRound(b2.defaults(), true, 7).params[c2.params.size() - 2].value,
+                 SallyBench::geometry(4, 128, false, 15799.71, 8097).start);
         // the automatic gain (list: Automatic + 8 steps)
         QCOMPARE(SallyBench::autoGain(0, 9), 7);       // no signal: the top step (seen)
         QCOMPARE(SallyBench::autoGain(0.6, 9), 0);

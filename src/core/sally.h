@@ -59,6 +59,8 @@ Choices offeredChoices(const QMap<QString, OptionList>& lists);
 struct LaserSetup {
     double wavenumber = 15798.0;
     QMap<int, double> calibrated;
+    int peakPosition = 15907;   // [INSTRUMENT] ABP, the interferogram peak's position (the scan start follows it)
+    int startBase() const { return (peakPosition + 1) / 2; }   // seen: 15907 -> 7954, 16193 -> 8097
     double forChannel(int chn) const { return calibrated.value(chn, wavenumber); }
 };
 LaserSetup laserSetup(const QByteArray& ini);   // the '*' entries of the enabled lists
