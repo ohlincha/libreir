@@ -28,6 +28,11 @@ namespace ir {
 
 class TrafficLog;
 
+// The benches that speak this HTTP form. Harry: a vacuum bench (lists recorded 2026-12-01). Selene: a small purged bench
+// with an IR microscope (Eos) on its right exit; its lists from the vendor's instrument files and a VM recording
+// (2026-12-09), untested on the bench: one source, no vacuum, CHN picks the sample compartment or the microscope.
+enum class BenchModel { Harry, Selene };
+
 // ---- transport: one GET, one answer (the bench closes the connection: HTTP/1.0)
 class HttpTransport {
 public:
@@ -86,6 +91,7 @@ struct ScanSettings {
     bool gainSwitch = false;
     int gainSwitchWidth = 1000;
     QString phaseCorrection = "ML";
+    int channel = 1;                // CHN: Harry 1 (sample compartment); Selene 0 sample compartment, 1 microscope (right exit)
 
     QJsonObject toJson() const;
     static ScanSettings fromJson(const QJsonObject& o, const ScanSettings& base);
@@ -102,25 +108,31 @@ struct Choice {
 using Choices = QMap<QString, QVector<Choice>>;
 
 namespace harry {
-bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort = false);
+using M = BenchModel;
+bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort = false, M m = M::Harry);
 // The WRK=1 request, parameters in the vendor software's order. sample: the sample's gain and preamp, and DDM=1 with the live view;
 // repLeft: REP (the vendor software counts down n..1, one request per repeat).
-QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1, int del = -1);   // del: DEL, -1 the device delay
+QString measureRequest(const ScanSettings& s, bool sample = false, int repLeft = 1, int del = -1,
+                       M m = M::Harry);   // del: DEL, -1 the device delay
 // The vendor software 6.5's Check Signal: a WRK=3 loop with its own resolution, mode and range, the experiment's optics
 QString checkSignalRequest(const ScanSettings& s);
 // a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of the vendor software's forms
 bool parseMeasureRequest(const QString& pathAndQuery, ScanSettings* s, bool* sample, int* repLeft, bool* preview);
-bool validate(const ScanSettings& s, QString* why);   // every value within the lists / ranges below
+bool validate(const ScanSettings& s, QString* why, M m = M::Harry);   // every value within the lists / ranges below
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
 QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
 Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
-Choices allowedChoices();     // the codes LibreIR may send: Harry's cfg lists, AQM and CMA only as the vendor software sent them
-Choices offeredChoices(const Choices& bench);   // what to offer: the bench's lists within the allowed ones
+Choices allowedChoices(M m = M::Harry);   // the codes LibreIR may send: the bench's cfg lists, AQM and CMA only as sent
+Choices offeredChoices(const Choices& bench, M m = M::Harry);   // what to offer: the bench's lists within the allowed ones
 QJsonObject choicesToJson(const Choices& c);
-QStringList resolutions();                                    // offered: 4, 2 (seen)
-QList<int> apertures();                                       // the allowed aperture codes (um)
-QByteArray simulatedConfigPage();   // the simulator's cfg.htm: the lists only (no owner data)
+QStringList resolutions(M m = M::Harry);                      // offered: 4, 2 (seen)
+QList<int> apertures(M m = M::Harry);                         // the allowed aperture codes (um)
+QByteArray simulatedConfigPage(M m = M::Harry);   // the simulator's cfg.htm: the lists only (no owner data)
+ScanSettings defaults(M m);   // the vendor software's own defaults for the bench
+// Selene's microscope (Eos) switches, sent as direct bench commands: "ir", "vis", "refl", "trans" (MOT56=1, 2, 4, 5);
+// "panel" and "light" read the microscope's front panel and illumination (MSR56=4, 5). Empty: not one of them.
+QString microscopeRequest(const QString& what);
 }  // namespace harry
 
 struct BenchStatus {
@@ -138,7 +150,7 @@ QString vacuumText(int code);    // "vented", "evacuated", "venting…", "evacua
 
 class HarryDriver {
 public:
-    explicit HarryDriver(HttpTransport* io) : m_io(io) {}
+    explicit HarryDriver(HttpTransport* io, BenchModel m = BenchModel::Harry) : m_io(io), m_model(m) {}
     bool connectBench(QJsonObject* identity, QString* error);
     bool status(BenchStatus* st, QString* error);
     using Progress = std::function<void(int done, int total, const BenchStatus&)>;
@@ -166,19 +178,21 @@ public:
     bool stopScan(QString* error);
     bool abortScan(QString* error);          // BRK=1: only on the operator's explicit Abort
     bool vacuum(int code, QString* error);   // 1, 2, 4, 5 (see above)
+    bool microscope(const QString& what, QString* answer, QString* error);   // Selene: harry::microscopeRequest
     Choices choices() const { return m_choices; }   // from cfg.htm on connect
 
 private:
     bool req(const QString& pq, QByteArray* body, QString* error, int timeoutMs = 8000, QString* type = nullptr);
     bool waitResult(const QString& before, QChar kind, int timeoutMs, BenchStatus* st, QString* error);
     HttpTransport* m_io;
+    BenchModel m_model;
     Choices m_choices;
 };
 
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
 class HarrySimulator {
 public:
-    HarrySimulator();
+    explicit HarrySimulator(BenchModel m = BenchModel::Harry);
     QByteArray handle(const QString& pathAndQuery, QString* contentType, int* status);
     void setTimeScale(double s) { m_scale = s > 0 ? s : 1e-6; }
     void setSample(bool in) { m_sample = in; }
@@ -193,6 +207,8 @@ private:
     void keepFile(int n, const ScanSettings& s, int kind);
     void advanceVacuum();
     QElapsedTimer m_clock;
+    BenchModel m_model;
+    int m_scopePanel = 0x05;   // Selene's microscope: IR (bit 0) and reflection (bit 2) set; the real bits are not known yet
     double m_scale = 1;
     bool m_sample = false;
     bool m_sampleFollowsDdm = false;
@@ -223,7 +239,7 @@ class SimHttpTransport : public HttpTransport {
 public:
     explicit SimHttpTransport(std::shared_ptr<HarrySimulator> sim) : m_sim(std::move(sim)) {}
     bool get(const QString& pathAndQuery, QByteArray* body, QString* contentType, int timeoutMs, QString* error) override;
-    QString describe() const override { return QStringLiteral("simulated Harry"); }
+    QString describe() const override { return QStringLiteral("simulated bench"); }
     bool isSimulated() const override { return true; }
     HarrySimulator* simulator() { return m_sim.get(); }
 

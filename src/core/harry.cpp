@@ -89,7 +89,7 @@ QJsonObject ScanSettings::toJson() const {
             {"gain_background", gainBackground}, {"delay_device", delayDevice}, {"delay_measure", delayMeasure},
             {"sample_position", samplePosition}, {"background_position", backgroundPosition},
             {"repeat", repeat}, {"repeat_delay", repeatDelay}, {"live_view", liveView}, {"gain_switch", gainSwitch},
-            {"gain_switch_width", gainSwitchWidth}, {"phase_correction", phaseCorrection}};
+            {"gain_switch_width", gainSwitchWidth}, {"phase_correction", phaseCorrection}, {"channel", channel}};
 }
 
 QJsonObject ScanSettings::backgroundKey() const {
@@ -158,6 +158,7 @@ ScanSettings ScanSettings::fromJson(const QJsonObject& o, const ScanSettings& b)
     dbl("wanted_high", &s.wantedHigh);
     dbl("wanted_low", &s.wantedLow);
     dbl("phase_resolution", &s.phaseResolution);
+    in("channel", &s.channel);
     in("trigger", &s.trigger);
     in("sample_position", &s.samplePosition);
     in("background_position", &s.backgroundPosition);
@@ -219,7 +220,15 @@ Choices parseChoices(const QByteArray& html) {
 
 // Harry's lists (cfg.htm, 2026-12-01): what the vendor software offers in its dropdowns, so what LibreIR may send. AQM without SN
 // and CMA as the vendor software's choices (0 off, 8 velocity, 44 on, 512 gate scans CTR): the values the vendor software was seen to send.
-Choices allowedChoices() {
+static Choices seleneChoices();
+// the simulator's bench name (the page heading the driver reads the model and serial number from)
+static QString simName(M model) { return model == M::Selene ? QStringLiteral("SELENE SN_SIM") : QStringLiteral("VERTEX 80V SN_SIM"); }
+
+Choices allowedChoices(M model) {
+    if (model == M::Selene) {
+        static const Choices sc = seleneChoices();
+        return sc;
+    }
     static const Choices c = [] {
         Choices m;
         auto add = [&](const char* key, std::initializer_list<std::pair<const char*, const char*>> items) {
@@ -245,14 +254,65 @@ Choices allowedChoices() {
         add("GNS", {{"1", "x1"}, {"2", "x2"}, {"4", "x4"}, {"8", "x8"}, {"16", "x16"}, {"-1", "Automatic"}});
         add("HPF", {{"0", "Open"}, {"1", "On"}});
         add("SON", {{"0", "Off"}, {"1", "On"}, {"4", "Trigger Measurement"}, {"8", "Trigger Sequence"}});
+        add("CHN", {{"1", "Sample Compartment"}});
         return m;
     }();
     return c;
 }
 
-Choices offeredChoices(const Choices& bench) {
+// Selene (the vendor's instrument file for the bench and its microscope configuration, 2026-12-09): one source, KBr,
+// filter-wheel positions 1-6, apertures to 12 mm, velocities 5-40 kHz, low-pass 10 kHz or open, preamp A-D, the bench's
+// DTGS or the microscope's MCT, CHN 0 sample compartment / 1 right exit (the microscope). AQM, CMA, SON, RDX as sent.
+static Choices seleneChoices() {
+    Choices m;
+    auto add = [&](const char* key, std::initializer_list<std::pair<const char*, const char*>> items) {
+        for (const auto& [code, name] : items) m[key].append({QString::fromUtf8(code), QString::fromUtf8(name)});
+    };
+    add("OPF", {{"1", "Open"}, {"2", "Filter Polystyrene Foil"}, {"3", "Filter NG11"}, {"4", "Filter 4"}, {"5", "Filter 5"},
+                {"6", "Filter 6"}});
+    add("SRC", {{"101", "MIR"}});
+    add("APT", {{"250", "0.25 mm"}, {"500", "0.5 mm"}, {"1000", "1 mm"}, {"1500", "1.5 mm"}, {"2000", "2 mm"},
+                {"2500", "2.5 mm"}, {"3000", "3 mm"}, {"3500", "3.5 mm"}, {"4000", "4 mm"}, {"5000", "5 mm"},
+                {"6000", "6 mm"}, {"7000", "7 mm"}, {"8000", "8 mm"}, {"9000", "9 mm"}, {"10000", "10 mm"},
+                {"12000", "12 mm"}});
+    add("DTC", {{"16416", "RT-DLaTGS [Internal]"}, {"16480", "Microscope MCT [External]"}});
+    add("CHN", {{"0", "Sample Compartment"}, {"1", "Right Exit"}});
+    add("PGN", {{"0", "A"}, {"1", "B"}, {"2", "C"}, {"3", "D"}});
+    add("LPF", {{"10.0", "10 KHz"}, {"40.0", "Open"}});
+    add("RDX", {{"0", "Off"}, {"2", "Detector cooled"}});
+    add("VEL", {{"5.00", "5 kHz"}, {"10.0", "10 kHz"}, {"20.0", "20 kHz"}, {"40.0", "40 kHz"}});
+    add("AQM", {{"DD", "Double Sided,Forward-Backward"}, {"SD", "Single Sided,Forward-Backward"}, {"DN", "Double sided"}});
+    add("BMS", {{"1", "KBr"}});
+    add("CMA", {{"0", "Off"}});
+    add("GNS", {{"1", "x1"}, {"2", "x2"}, {"4", "x4"}, {"8", "x8"}, {"16", "x16"}, {"-1", "Automatic"}});
+    add("HPF", {{"0", "Open"}, {"1", "On"}});
+    add("SON", {{"0", "Off"}, {"1", "On"}});
+    return m;
+}
+
+ScanSettings defaults(M model) {
+    ScanSettings s;
+    if (model == M::Harry) return s;
+    // the vendor software's request on Selene (VM, 2026-12-09): MIR 101, DTGS, sample compartment, 6 mm, 10 kHz,
+    // high-pass open, preamp A
+    s.source = 101;
+    s.detector = 0x4020;
+    s.channel = 0;
+    s.apertureUm = 6000;
+    s.highPass = 0;
+    s.preampSample = s.preampBackground = 0;
+    return s;
+}
+
+QString microscopeRequest(const QString& what) {
+    static const QMap<QString, QString> m{{"ir", "MOT56%3d1"}, {"vis", "MOT56%3d2"}, {"refl", "MOT56%3d4"},
+                                          {"trans", "MOT56%3d5"}, {"panel", "MSR56%3d4"}, {"light", "MSR56%3d5"}};
+    return m.contains(what) ? "/cmd.htm?WRK=8&UNI=" + m[what] : QString();
+}
+
+Choices offeredChoices(const Choices& bench, M model) {
     Choices out;
-    const Choices allowed = allowedChoices();
+    const Choices allowed = allowedChoices(model);
     for (auto it = allowed.begin(); it != allowed.end(); ++it) {
         const QVector<Choice> fromBench = bench.value(it.key());
         if (fromBench.isEmpty() || it.key() == "CMA" || it.key() == "RDX") {   // CMA, RDX: bits; the vendor software's own choices
@@ -277,62 +337,68 @@ QJsonObject choicesToJson(const Choices& c) {
     return o;
 }
 
-QByteArray simulatedConfigPage() {
+QByteArray simulatedConfigPage(M model) {
     QString rows;
-    // the bench's own lists (as Harry's, with the choices LibreIR does not offer)
-    Choices c = allowedChoices();
+    // the bench's own lists (as the real bench's, with the choices LibreIR does not offer)
+    Choices c = allowedChoices(model);
     c["AQM"].append(Choice{"SN", "Single sided"});
     c["CMA"] = {{"4", "ADC FS"}, {"8", "Vel"}, {"32", "IFG_Length_Diff"}, {"512", "Gate scans CTR"}};
     c["RDX"].removeFirst();
-    c["VAC"] = {{"0", "Standby"}, {"1", "Evacuate instrument"}, {"2", "Vent instrument"},
-                {"3", "Evacuate interferometer compartment"}, {"4", "Evacuate sample compartment"},
-                {"5", "Vent sample compartment"}};
-    c["CHN"] = {{"1", "Sample Compartment"}};
+    if (model == M::Harry)
+        c["VAC"] = {{"0", "Standby"}, {"1", "Evacuate instrument"}, {"2", "Vent instrument"},
+                    {"3", "Evacuate interferometer compartment"}, {"4", "Evacuate sample compartment"},
+                    {"5", "Vent sample compartment"}};
+    else
+        c["SRC"].prepend(Choice{"0", "Off"});
     c["SOT"] = {{"0", "Scans"}, {"1", "Minutes"}};
     for (auto it = c.begin(); it != c.end(); ++it) {
         QString list;
         for (const Choice& x : it.value()) list += "*!" + x.code + "=" + x.name + "@";
         rows += QStringLiteral("<TR><TD>%1</TD><TD ID=%1>%2</TD></TR>\n").arg(it.key(), list);
     }
-    return ("<HTML><HEAD><TITLE>Optics Config</TITLE></HEAD><BODY><H2>VERTEX 80V SN_SIM Optics Config</H2>\n"
+    return ("<HTML><HEAD><TITLE>Optics Config</TITLE></HEAD><BODY><H2>" + simName(model) + " Optics Config</H2>\n"
             "<FIELDSET><LEGEND><B>COMBO Cmds</B></LEGEND>\n<TABLE BORDER>\n" + rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
 }
 
-QStringList resolutions() { return {"4", "2"}; }
-QList<int> apertures() {
+QStringList resolutions(M) { return {"4", "2"}; }
+QList<int> apertures(M model) {
     QList<int> a;
-    for (const Choice& c : allowedChoices().value("APT")) a << c.code.toInt();
+    for (const Choice& c : allowedChoices(model).value("APT")) a << c.code.toInt();
     return a;
 }
 
-static bool inList(const char* key, const QString& code) {
-    for (const Choice& c : allowedChoices().value(key))
-        if (c.code == code) return true;
-    return false;
-}
-
-bool validate(const ScanSettings& s, QString* why) {
+bool validate(const ScanSettings& s, QString* why, M model) {
     auto no = [&](const QString& m) { return fail(why, m); };
-    if (!resolutions().contains(QString::number(s.resolution))) return no("resolution: 4 or 2 cm-1");
+    auto inList = [&](const char* key, const QString& code) {
+        for (const Choice& c : allowedChoices(model).value(key))
+            if (c.code == code) return true;
+        return false;
+    };
+    const bool sel = model == M::Selene;
+    if (!inList("CHN", QString::number(s.channel))) return no(sel ? "channel: 0 sample compartment, 1 microscope" : "channel: 1");
+    // the microscope's exit goes with the microscope's detector (as the vendor software sent it), the bench's with the bench's
+    if (sel && (s.channel == 1) != (s.detector == 0x4060)) return no("the microscope channel goes with the microscope detector (0x4060)");
+    if (!resolutions(model).contains(QString::number(s.resolution))) return no("resolution: 4 or 2 cm-1");
     if (s.minutes <= 0 && (s.scans < 1 || s.scans > 1000)) return no("scans: 1 to 1000");
     if (s.minutes < 0 || s.minutes > 600 || (s.minutes > 0 && s.minutes < 0.1)) return no("minutes: 0.1 to 600 (0: count scans)");
-    if (!inList("APT", QString::number(s.apertureUm))) return no("aperture: one of the bench's (0.25 to 8 mm)");
+    if (!inList("APT", QString::number(s.apertureUm))) return no(sel ? "aperture: one of the bench's (0.25 to 12 mm)" : "aperture: one of the bench's (0.25 to 8 mm)");
     if (s.low < 350 || s.high > 7900 || s.low >= s.high) return no("range: within 350 to 7900 cm-1, low below high");
-    if (!inList("SRC", QString::number(s.source))) return no("source: 103 MIR, 101 MIR left, 200 right input, 0 off");
-    if (!inList("LPF", s.lowPass)) return no("low-pass filter: 5.00, 10.0, 20.0, 40.0 or 80.0 (open) kHz");
+    if (!inList("SRC", QString::number(s.source))) return no(sel ? "source: 101 MIR" : "source: 103 MIR, 101 MIR left, 200 right input, 0 off");
+    if (!inList("LPF", s.lowPass)) return no(sel ? "low-pass filter: 10.0 or 40.0 (open) kHz" : "low-pass filter: 5.00, 10.0, 20.0, 40.0 or 80.0 (open) kHz");
     if (!inList("HPF", QString::number(s.highPass))) return no("high-pass filter: 1 on or 0 open");
     if (!inList("BMS", QString::number(s.beamsplitter))) return no("beamsplitter: 1 (KBr)");
-    if (!inList("DTC", QString::number(s.detector))) return no("detector: 0x4020 RT-DLaTGS, 0x4040 LN-MCT, 0x4000 LN-MCT 2x2 mm");
-    if (!inList("VEL", s.velocity)) return no("velocity: one of the bench's (1.60 to 160. kHz)");
+    if (!inList("DTC", QString::number(s.detector)))
+        return no(sel ? "detector: 0x4020 RT-DLaTGS, 0x4060 microscope MCT" : "detector: 0x4020 RT-DLaTGS, 0x4040 LN-MCT, 0x4000 LN-MCT 2x2 mm");
+    if (!inList("VEL", s.velocity)) return no(sel ? "velocity: 5.00, 10.0, 20.0 or 40.0 kHz" : "velocity: one of the bench's (1.60 to 160. kHz)");
     if (!inList("AQM", s.acquisition)) return no("acquisition: DD, SD or DN");
     if (s.wantedLow < 0 || s.wantedHigh > 15800 || s.wantedLow >= s.wantedHigh) return no("wanted range: 0 to 15800 cm-1, low below high");
     if (s.phaseResolution != 16 && s.phaseResolution != 32) return no("phase resolution: 16 or 32 cm-1");
-    if (!inList("SON", QString::number(s.trigger))) return no("trigger: 0 off, 1 on, 4 measurement, 8 sequence");
+    if (!inList("SON", QString::number(s.trigger))) return no(sel ? "trigger: 0 off, 1 on" : "trigger: 0 off, 1 on, 4 measurement, 8 sequence");
     if (!inList("PGN", QString::number(s.preampSample)) || !inList("PGN", QString::number(s.preampBackground)))
-        return no("preamp: 0 A, 1 B, 2 C, 3 Ref");
+        return no(sel ? "preamp: 0 A, 1 B, 2 C, 3 D" : "preamp: 0 A, 1 B, 2 C, 3 Ref");
     if (!inList("OPF", QString::number(s.filter))) return no("optical filter: 1 to 6");
-    if (!inList("CMA", QString::number(s.correlation))) return no("correlation: 0 off, 8 velocity, 44 on, 512 gate scans CTR");
-    if (!inList("RDX", QString::number(s.waitReady))) return no("wait for: 0, 2 detector cooled, 8 sample temperature, 16 vacuum");
+    if (!inList("CMA", QString::number(s.correlation))) return no(sel ? "correlation: 0 off" : "correlation: 0 off, 8 velocity, 44 on, 512 gate scans CTR");
+    if (!inList("RDX", QString::number(s.waitReady))) return no(sel ? "wait for: 0, 2 detector cooled" : "wait for: 0, 2 detector cooled, 8 sample temperature, 16 vacuum");
     if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
         return no("gain: 1, 2, 4, 8, 16 or -1 (automatic)");
     // DEL also carries the rest of a repeat interval (up to the 3600 s repeat delay)
@@ -346,21 +412,24 @@ static QString hex4(int v) { return "0x" + QString::number(v, 16).toUpper().righ
 static QString f6(double v) { return QString::number(v, 'f', 6); }
 
 // The fixed head of the vendor software's request on Harry (2026-12-01): ITC=1, operator "Administrator", no sample name or form.
-static const char* kHead = "AMD=7&UWN=1&ITC=1&CNM=Administrator&SNM=&SFM=";
+// Selene (VM, 2026-12-09): ITC=0.
+static QString head(M model) {
+    return QStringLiteral("AMD=7&UWN=1&ITC=%1&CNM=Administrator&SNM=&SFM=").arg(model == M::Selene ? 0 : 1);
+}
 
-QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del) {
+QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del, M model) {
     // DEL: the bench's wait before scanning; the device-change delay, or (repeats after the first) what is left of the
     // repeat interval, start to start (the vendor software, 2026-12-08: DLR=30 -> DEL 22, 21, ...)
     const int delDevice = del >= 0 ? del : s.delayDevice;
     // The vendor software's order (Harry 2026-12-01, the vendor software 6.5 and 7.0 the same)
-    QString q = QStringLiteral("/cmd.htm?WRK=1&") + kHead;
+    QString q = QStringLiteral("/cmd.htm?WRK=1&") + head(model);
     q += QStringLiteral("&DLY=%1&DEL=%2&RES=%3&SRC=%4&LPF=%5&HPF=%6&BMS=%7&APT=%8&DTC=%9")
              .arg(s.delayMeasure).arg(delDevice).arg(f6(s.resolution)).arg(s.source).arg(s.lowPass)
              .arg(s.highPass).arg(s.beamsplitter).arg(hex4(s.apertureUm), hex4(s.detector));
     q += QStringLiteral("&VEL=%1&AQM=%2&HFW=%3&LFW=%4&PHR=%5&SON=%6&PGN=%7&OPF=%8&CMA=%9")
              .arg(s.velocity, s.acquisition, f6(s.wantedHigh), f6(s.wantedLow), f6(s.phaseResolution))
              .arg(s.trigger).arg(sample ? s.preampSample : s.preampBackground).arg(s.filter).arg(s.correlation);
-    q += "&COR=1&LCL=0&LCH=32768&CHN=1";
+    q += "&COR=1&LCL=0&LCH=32768&CHN=" + QString::number(s.channel);
     q += s.minutes > 0 ? "&SOT=1&MIN=" + f6(s.minutes) : "&SOT=0&NSS=" + QString::number(s.scans);
     q += QStringLiteral("&RDX=%1&FSS=0&TSR=256&GNS=%2&REP=%3&DDM=%4&DLR=%5")
              .arg(s.waitReady).arg(sample ? s.gainSample : s.gainBackground).arg(repLeft)
@@ -372,7 +441,7 @@ QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del)
 // TSR=0; the optics as in the experiment (aperture, filters, phase resolution followed it). Delays, trigger, wait
 // conditions and correlation off (as sent).
 QString checkSignalRequest(const ScanSettings& s) {
-    QString q = QStringLiteral("/cmd.htm?WRK=3&") + kHead;
+    QString q = QStringLiteral("/cmd.htm?WRK=3&") + head(M::Harry);
     q += QStringLiteral("&DLY=0&DEL=0&RES=14.217618&SRC=%1&LPF=%2&HPF=%3&BMS=%4&APT=%5&DTC=%6&VEL=%7")
              .arg(s.source).arg(s.lowPass).arg(s.highPass).arg(s.beamsplitter).arg(hex4(s.apertureUm), hex4(s.detector), s.velocity);
     q += QStringLiteral("&AQM=0x4e44&HFW=15789.797586&LFW=10.000000&PHR=%1&SON=0&PGN=%2&OPF=%3&CMA=0")
@@ -413,6 +482,7 @@ bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int
     s.wantedHigh = num("HFW", &o); ok &= o;
     s.wantedLow = num("LFW", &o); ok &= o;
     s.phaseResolution = num("PHR", &o); ok &= o;
+    ok &= toInt("CHN", &s.channel);
     if (v.value("SOT") == "1") {
         s.minutes = num("MIN", &o);
         ok &= o;
@@ -427,13 +497,19 @@ bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int
     return ok;
 }
 
-bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
+bool checkRequest(const QString& pq, QString* why, bool operatorAbort, M model) {
     static const QSet<QString> exact = {
         "/opuslinks.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/cmd.htm?WRK=8&UNI=ITC%3d1",
-        "/cmd.htm?WRK=8&BRK=2",    // Stop
+        "/cmd.htm?WRK=8&BRK=2"};   // Stop
+    static const QSet<QString> harryOnly = {
         "/cmd.htm?WRK=8&ABP=-1",   // leaving Check Signal (the vendor software 6.5)
         "/cmd.htm?WRK=8&UNI=VAC%3d1", "/cmd.htm?WRK=8&UNI=VAC%3d2", "/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=VAC%3d5"};
     if (exact.contains(pq)) return true;
+    if (model == M::Harry && harryOnly.contains(pq)) return true;
+    // Selene: the microscope's switches and reads (the vendor software's direct commands, VM 2026-12-09)
+    if (model == M::Selene)
+        for (const char* w : {"ir", "vis", "refl", "trans", "panel", "light"})
+            if (pq == microscopeRequest(w)) return true;
     // Abort: the bench's answer to it crashed the vendor software on Harry; only when the operator asks for it explicitly
     if (pq == "/cmd.htm?WRK=8&BRK=1")
         return operatorAbort || fail(why, "Abort (BRK=1) only on the operator's explicit Abort");
@@ -444,7 +520,8 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
     bool sample = false, preview = false;
     int rep = 1;
     if (parseMeasureRequest(pq, &s, &sample, &rep, &preview)) {
-        if (preview) {   // Check Signal: its own fixed values, the experiment's optics
+        if (preview) {   // Check Signal: its own fixed values, the experiment's optics (Harry only: not seen on Selene)
+            if (model != M::Harry) return fail(why, "check signal: Harry only");
             ScanSettings opt;   // the fixed values are checked by the exact comparison below
             opt.source = s.source; opt.lowPass = s.lowPass; opt.highPass = s.highPass; opt.beamsplitter = s.beamsplitter;
             opt.apertureUm = s.apertureUm; opt.detector = s.detector; opt.velocity = s.velocity;
@@ -453,9 +530,9 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
             if (pq != checkSignalRequest(opt)) return fail(why, "not the allowed check-signal request");
             return true;
         }
-        if (!validate(s, why)) return false;
+        if (!validate(s, why, model)) return false;
         if (rep < 1 || rep > s.repeat) return fail(why, "REP: 1 to 100");
-        if (pq != measureRequest(s, sample, rep)) return fail(why, "not the allowed measure request");
+        if (pq != measureRequest(s, sample, rep, -1, model)) return fail(why, "not the allowed measure request");
         return true;
     }
     return fail(why, "not on the list of allowed requests");
@@ -473,7 +550,7 @@ QMap<QString, QString> parseStatus(const QByteArray& html) {
 }
 
 QString instrumentName(const QByteArray& page) {
-    static const QRegularExpression re("(VERTEX[^<]*?SN_\\w+)");
+    static const QRegularExpression re("([A-Z][A-Z0-9 ]*? SN_\\w+)");   // "<model> SN_<serial>"
     return re.match(QString::fromLatin1(page)).captured(1).trimmed();
 }
 
@@ -498,7 +575,7 @@ QString vacuumText(int c) {
 
 bool HarryDriver::req(const QString& pq, QByteArray* body, QString* error, int timeoutMs, QString* type) {
     QString why;
-    if (!harry::checkRequest(pq, &why)) return fail(error, "refused (" + why + "): " + pq);
+    if (!harry::checkRequest(pq, &why, false, m_model)) return fail(error, "refused (" + why + "): " + pq);
     QString t;
     return m_io->get(pq, body, type ? type : &t, timeoutMs, error);
 }
@@ -564,10 +641,23 @@ bool HarryDriver::stopScan(QString* error) {
 bool HarryDriver::abortScan(QString* error) {
     QString why;
     const QString pq = "/cmd.htm?WRK=8&BRK=1";
-    if (!harry::checkRequest(pq, &why, true)) return fail(error, why);
+    if (!harry::checkRequest(pq, &why, true, m_model)) return fail(error, why);
     QByteArray b;
     QString t;
     return m_io->get(pq, &b, &t, 8000, error);   // the bench answers with its menu page (seen); not retried
+}
+
+bool HarryDriver::microscope(const QString& what, QString* answer, QString* error) {
+    if (m_model != BenchModel::Selene) return fail(error, "no microscope on this bench");
+    const QString pq = harry::microscopeRequest(what);
+    if (pq.isEmpty()) return fail(error, "microscope: ir, vis, refl, trans, panel or light");
+    QByteArray b;
+    if (!req(pq, &b, error)) return false;
+    // the vendor software looks for "STA 00 ANS MSR" and then 8 characters 0/1 (most significant bit first)
+    static const QRegularExpression ans("STA\\s+00\\s+ANS\\s+MSR\\s*([01]{8})");
+    const auto mm = ans.match(QString::fromLatin1(b));
+    *answer = mm.hasMatch() ? mm.captured(1) : QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().left(200);
+    return true;
 }
 
 bool HarryDriver::vacuum(int code, QString* error) {
@@ -620,7 +710,7 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
     if (before.state != "IDL" && before.state != "SET")
         return fail(error, "the spectrometer is busy (" + before.state + "); wait or press Stop");
     QByteArray b;
-    if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del), &b, error)) return false;
+    if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), &b, error)) return false;
     if (!b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
@@ -736,11 +826,11 @@ bool HarryDriver::checkSignal(const ScanSettings& s, const Preview& preview, con
 
 // ======================================================================= simulator
 
-HarrySimulator::HarrySimulator() { m_clock.start(); }
+HarrySimulator::HarrySimulator(BenchModel m) : m_model(m) { m_clock.start(); }
 
-static QByteArray page(const QString& title, const QString& body) {
-    return QStringLiteral("<HTML><HEAD><TITLE>%1</TITLE></HEAD><BODY><H2>VERTEX 80V SN_SIM %1</H2>%2</BODY></HTML>")
-        .arg(title, body).toLatin1();
+static QByteArray page(const QString& title, const QString& body, BenchModel m = BenchModel::Harry) {
+    return QStringLiteral("<HTML><HEAD><TITLE>%1</TITLE></HEAD><BODY><H2>%3 %1</H2>%2</BODY></HTML>")
+        .arg(title, body, harry::simName(m)).toLatin1();
 }
 
 void HarrySimulator::advanceVacuum() {}
@@ -749,16 +839,16 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
     *type = "text/html";
     *status = 200;
     const double t = now();
-    if (pq == "/opuslinks.htm") return page("Private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>");
-    if (pq.startsWith("/cfg.htm")) return harry::simulatedConfigPage();
-    if (pq == "/msg.htm") return page("Messages", "<P>No error</P>");
-    if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Harry (simulated)</P>");
+    if (pq == "/opuslinks.htm") return page("Private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>", m_model);
+    if (pq.startsWith("/cfg.htm")) return harry::simulatedConfigPage(m_model);
+    if (pq == "/msg.htm") return page("Messages", "<P>No error</P>", m_model);
+    if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Harry (simulated)</P>", m_model);
     if (pq == "/diag.htm") {   // the structure Harry's page has (names inside links, coloured result cells)
         QString rows;
         for (const char* n : {"Scanner", "Detectors", "HeNe Laser", "IR Source", "Automation Units", "Instrument Ready"})
             rows += QStringLiteral("<TR><TD ID=DIAG_X><A HREF=\"/diag_x.htm\">\n%1</A></TD>\n<TD BGCOLOR=#8FBC8F>OK</TD></TR>\n").arg(n);
         return page("Diagnostics Page", "<FIELDSET><LEGEND><B>List of checked functions</B></LEGEND>\n<TABLE>\n" + rows +
-                                        "</TABLE></FIELDSET>");
+                                        "</TABLE></FIELDSET>", m_model);
     }
     if (pq == "/stat.htm") return statPage();
     if (pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&")) {   // measure / the vendor software's live preview
@@ -797,12 +887,28 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
                 m_meas.scans = done;
                 m_measDur = 0;   // the next stat.htm lists the result
                 m_progressFile.clear();
-                return page("EWS Menu", "");
+                return page("EWS Menu", "", m_model);
             }
         }
         m_measuring = false;
         m_progressFile.clear();
-        return page("EWS Menu", "");
+        return page("EWS Menu", "", m_model);
+    }
+    if (m_model == BenchModel::Selene && pq.startsWith("/cmd.htm?WRK=8&UNI=M")) {
+        // the microscope: MOT56=1 IR, 2 visible, 4 reflection, 5 transmission; MSR56=4 the panel, 5 the illumination.
+        // The answer form is the one the vendor software parses ("STA 00 ANS MSR" + 8 bits); the real bits are not known yet.
+        const QString c = pq.section("UNI=", 1);
+        if (c == "MOT56%3d1") m_scopePanel = (m_scopePanel & ~0x03) | 0x01;
+        else if (c == "MOT56%3d2") m_scopePanel = (m_scopePanel & ~0x03) | 0x02;
+        else if (c == "MOT56%3d4") m_scopePanel = (m_scopePanel & ~0x0c) | 0x04;
+        else if (c == "MOT56%3d5") m_scopePanel = (m_scopePanel & ~0x0c) | 0x08;
+        const int v = c == "MSR56%3d5" ? 128 : m_scopePanel;
+        const QString bits = QString::number(v, 2).rightJustified(8, '0');
+        return page("Direct Command", "<P>STA 00 ANS MSR " + bits + "</P>", m_model);
+    }
+    if (m_model == BenchModel::Selene && pq.startsWith("/cmd.htm?WRK=8&UNI=VAC")) {   // no vacuum on Selene
+        *status = 404;
+        return page("Error", "<P>Unknown command</P>", m_model);
     }
     if (pq.startsWith("/cmd.htm?WRK=8&UNI=VAC%3d")) {
         const int code = pq.right(1).toInt();
@@ -816,10 +922,10 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
         if (code == 4) m_vacSample = 2;
         if (code == 5) m_vacSample = 1;
         m_vacChange = t;
-        return page("EWS Menu", "");
+        return page("EWS Menu", "", m_model);
     }
-    if (pq.startsWith("/cmd.htm?WRK=8&UNI=ITC")) return page("EWS Menu", "");
-    if (pq.startsWith("/cmd.htm?WRK=8&")) return page("EWS Menu", "");   // other direct commands: the menu page, as above
+    if (pq.startsWith("/cmd.htm?WRK=8&UNI=ITC")) return page("EWS Menu", "", m_model);
+    if (pq.startsWith("/cmd.htm?WRK=8&")) return page("EWS Menu", "", m_model);   // other direct commands: the menu page, as above
     static const QRegularExpression file("^/([wda])(\\d+)\\.0$");
     const auto m = file.match(pq);
     if (m.hasMatch()) {
@@ -901,11 +1007,13 @@ QByteArray HarrySimulator::statPage() {
     rows += row("#Rest Time", "SRTI", QString::number(restTime, 'f', 2));
     if (!m_result.isEmpty()) rows += row("Data File", "DAFI", m_result);
     if (!m_progressFile.isEmpty()) rows += row("Intermediate Data File", "IMDAFI", m_progressFile);
-    rows += row("#Pressure IF Comp", "PRESIC", QString::number(std::lround(pb)));
-    rows += row("#Pressure Sample Comp", "PRESSM", QString::number(std::lround(ps)));
-    rows += row("#Status IF Comp", "STPRESIC", QString::number(vb));
-    rows += row("#Status Sample Comp", "STPRESSM", QString::number(vs));
-    rows += row("#Status Flaps", "STFLAPS", QString::number(flaps));
+    if (m_model == BenchModel::Harry) {   // Selene has no vacuum: no pressures (its real status page is not known yet)
+        rows += row("#Pressure IF Comp", "PRESIC", QString::number(std::lround(pb)));
+        rows += row("#Pressure Sample Comp", "PRESSM", QString::number(std::lround(ps)));
+        rows += row("#Status IF Comp", "STPRESIC", QString::number(vb));
+        rows += row("#Status Sample Comp", "STPRESSM", QString::number(vs));
+        rows += row("#Status Flaps", "STFLAPS", QString::number(flaps));
+    }
     return ("<HTML><HEAD><TITLE>OStat</TITLE></HEAD><BODY><FIELDSET><LEGEND><B>Instrument Status</B></LEGEND><TABLE BORDER>\n" +
             rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
 }
@@ -953,7 +1061,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     const QString aqm = aqmText(q.queryItemValue("AQM"));
     // two sweeps (forward and backward) for a forward-backward mode; recorded preview files (a) hold one
     const int sweeps = kind != 1 && (aqm == "DD" || aqm == "SD") ? 2 : 1;
-    const double lwn = 15799.797586;
+    const double lwn = m_model == BenchModel::Selene ? 15798.0 : 15799.797586;   // Selene: its instrument file
     // recorded lengths at 4 and 2 cm-1; other resolutions scaled from 4 cm-1 (not seen)
     const int len = s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
               zpd = s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
@@ -1058,7 +1166,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     ins.isParams = true;
     ins.params = {{"HFL", lwn}, {"LFL", 0.0}, {"ASS", s.scans}, {"ASG", 1}, {"DUR", dur},
                   {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
-                  {"SSP", 1}, {"SSM", 1}, {"FOC", 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
+                  {"SSP", 1}, {"SSM", 1}, {"FOC", m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
                   {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
                   {"INS", QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
     SpecBlock acq;
@@ -1072,8 +1180,8 @@ QByteArray HarrySimulator::resultFile(int n) {
     opt.type = specfile::kOptics;
     opt.isParams = true;
     opt.params = {{"VSC", int(num("VEL", 10) * 1000)}, {"SRC", QString("MIR")},
-                  {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString("Sample Compartment")},
-                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString("RT-DLaTGS [Internal Pos.1]")},
+                  {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString(q.queryItemValue("CHN") == "1" && m_model == BenchModel::Selene ? "Right Exit" : "Sample Compartment")},
+                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString(m_model == BenchModel::Harry ? "RT-DLaTGS [Internal Pos.1]" : q.queryItemValue("DTC") == "0x4060" ? "Microscope MCT [External]" : "RT-DLaTGS [Internal]")},
                   {"BMS", QString("KBr")}, {"PGN", int(num("PGN", 3))}, {"HPF", int(num("HPF", 1))},
                   {"LPF", QString::number(num("LPF", 10), 'f', 1)}, {"SON", QString("Off")}};
     SpecBlock ft;

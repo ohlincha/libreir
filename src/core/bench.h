@@ -30,6 +30,13 @@ public:
     virtual bool checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
                              QString* error) = 0;
     virtual bool vacuum(int code, QString* error) = 0;
+    // an IR microscope on the bench (Selene's Eos): switches and reads, see harry::microscopeRequest
+    virtual bool hasMicroscope() const { return false; }
+    virtual bool microscope(const QString& what, QString* answer, QString* error) {
+        Q_UNUSED(what); Q_UNUSED(answer);
+        if (error) *error = QStringLiteral("no microscope on this bench");
+        return false;
+    }
     virtual Choices choices() const = 0;                       // what to offer, per list
     virtual bool validate(const ScanSettings& s, QString* why) const = 0;
     virtual QStringList resolutions() const = 0;
@@ -38,18 +45,18 @@ public:
     virtual bool hasCheckSignal() const { return true; }
     virtual QList<double> phaseResolutions() const { return {16, 32}; }
     virtual QStringList unusedSettings() const {
-        return {"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction"};
+        return {"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction", "channel"};
     }   // settings this bench does not take (not shown)
     // the simulated sample in the beam (simulators only)
     virtual bool simSampleIn() const { return false; }
     virtual void setSimSample(bool) {}
 };
 
-// Harry: the HTTP driver and its simulator
+// Harry and Selene: the HTTP driver and its simulator
 class HarryBench : public Bench {
 public:
-    HarryBench(const QString& host, double simTimeScale, TrafficLog* log);
-    QString kind() const override { return QStringLiteral("harry"); }
+    HarryBench(const QString& host, double simTimeScale, TrafficLog* log, BenchModel model = BenchModel::Harry);
+    QString kind() const override { return m_model == BenchModel::Selene ? QStringLiteral("selene") : QStringLiteral("harry"); }
     QString describe() const override { return m_io->describe(); }
     bool isSimulated() const override { return m_io->isSimulated(); }
     bool connectBench(QJsonObject* identity, QString* error) override { return m_driver->connectBench(identity, error); }
@@ -63,19 +70,33 @@ public:
         return m_driver->checkSignal(s, preview, stop, count, error);
     }
     bool vacuum(int code, QString* error) override { return m_driver->vacuum(code, error); }
-    Choices choices() const override { return harry::offeredChoices(m_driver->choices()); }
-    bool validate(const ScanSettings& s, QString* why) const override { return harry::validate(s, why); }
-    QStringList resolutions() const override { return harry::resolutions(); }
+    bool hasMicroscope() const override { return m_model == BenchModel::Selene; }
+    bool microscope(const QString& what, QString* answer, QString* error) override {
+        return m_driver->microscope(what, answer, error);
+    }
+    Choices choices() const override { return harry::offeredChoices(m_driver->choices(), m_model); }
+    bool validate(const ScanSettings& s, QString* why) const override { return harry::validate(s, why, m_model); }
+    QStringList resolutions() const override { return harry::resolutions(m_model); }
+    ScanSettings defaults() const override { return harry::defaults(m_model); }
+    bool hasVacuum() const override { return m_model == BenchModel::Harry; }
+    bool hasCheckSignal() const override { return m_model == BenchModel::Harry; }   // not seen on Selene
+    QStringList unusedSettings() const override {
+        QStringList u{"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction"};
+        if (m_model == BenchModel::Harry) u << "channel";
+        return u;
+    }
     bool simSampleIn() const override { return m_sim && m_sim->sampleIn(); }
     void setSimSample(bool in) override { if (m_sim) m_sim->setSample(in); }
 
 private:
+    BenchModel m_model;
     std::shared_ptr<HarrySimulator> m_sim;
     std::unique_ptr<HttpTransport> m_io;
     std::unique_ptr<HarryDriver> m_driver;
 };
 
-// A bench from a connect request's host: "sim" (simulated Harry), "sally-sim" (simulated Sally), else Harry's address
+// A bench from a connect request's host: "sim" (simulated Harry), "sally-sim" (simulated Sally), "selene-sim"
+// (simulated Selene), "selene@<address>" (Selene), else Harry's address
 std::unique_ptr<Bench> makeBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& sallyFiles,
                                  QString* error);
 
