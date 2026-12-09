@@ -31,8 +31,12 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   driver), `sally.h` (owner's board files read at connect, never shipped; option lists, boot, tags, BoardSimulator),
   `sallybench.h` (rounds in the recorded order, `tests/test_sally.cpp` order test), `sallylink.h` (USB adapter frames).
   Protocol in `protocols/sally.md`; private notes and VM captures in `../vendor-private/sally-20261208/`.
+- Selene (0.6.0, simulator only): the Harry HTTP driver with `BenchModel::Selene` (own lists, CHN 0 sample
+  compartment / 1 microscope with DTC 0x4060, ITC=0, no vacuum, no check signal; microscope MOT56/MSR56 via
+  `harry::microscopeRequest`); host `selene@<addr>` / `selene-sim`; `tests/test_selene.cpp` holds the VM-recorded request.
+  Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: MCL stage, camera, maps.
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
   immediate settings, sample compartment), collapsible left panel (F9) or menus for the rest; lists/logs scroll in their box.
-- Window text is plain, neutral lab language: no vendor software names, recordings, protocol codes, nicknames other than the instrument names (Harry, Sally), test dates or
+- Window text is plain, neutral lab language: no vendor software names, recordings, protocol codes, nicknames other than the instrument names (Harry, Sally, Selene, Eos), test dates or
   dev notes (only the traffic log is technical).

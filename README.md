@@ -5,13 +5,25 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.5.6](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.6.0](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.6.0: Selene and its microscope (simulator)
+
+Selene (a small purged bench with an IR microscope, Eos) joins Harry and Sally. Untested on Selene itself: built from
+the bench's instrument files and the original software's requests; *Selene (simulator)* runs without it.
+
+- Pick *Selene* at the top left; the address is asked on Connect (10.10.0.1; *Help → Network set-up*).
+- No vacuum controls: Selene is purged with dry air or nitrogen.
+- Left panel, *Microscope*: where the beam goes (*Sample compartment* or *Microscope*: the microscope's detector,
+  cooled with liquid nitrogen; each needs its own background), *IR* / *Visible* and *Reflection* / *Transmission*
+  (the same as the buttons on the microscope's base).
+- Not yet: the stage, the camera and maps.
 
 ## New in 0.5.6
 

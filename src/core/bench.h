@@ -83,6 +83,7 @@ public:
     QStringList unusedSettings() const override {
         QStringList u{"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction"};
         if (m_model == BenchModel::Harry) u << "channel";
+        else u << "detector";   // Selene: set with the beam (sample compartment or microscope), not on its own
         return u;
     }
     bool simSampleIn() const override { return m_sim && m_sim->sampleIn(); }
