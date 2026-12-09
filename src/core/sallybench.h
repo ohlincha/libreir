@@ -44,9 +44,14 @@ public:
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
     struct Geometry {
         int points = 0, centre = 0, start = 0, ftSize = 0, phasePoints = 0, phaseFt = 0;
+        int fringes = 0;        // acquisition +0x10: points per laser fringe counted (points / 2 with the full laser)
+        int switchStart = 0, switchWidth = 0;   // the gain switch's window, in points (0 without a window)
     };
-    static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser,
-                             int startBase = 7954);   // startBase: (ABP + 1) / 2 from the set-up file
+    // startBase: (ABP + 1) / 2 from the set-up file; fullLaser: both laser zero crossings sampled (a wanted high limit
+    // above laser/2); switchWidth: the gain switch's window in points (0 = no gain switch)
+    static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser, int startBase = 7954,
+                             bool fullLaser = false, int switchWidth = 0);
+    bool fullLaser(const ScanSettings& s) const;   // the wanted high limit is above laser/2
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
     static int modeWord(const QString& mode);

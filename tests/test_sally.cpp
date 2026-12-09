@@ -4,6 +4,8 @@
 #include "core/sallybench.h"
 
 #include <QTemporaryDir>
+#include <QtEndian>
+#include <cstring>
 #include <QtTest>
 
 using namespace ir;
@@ -260,6 +262,13 @@ private slots:
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
         QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de cb de e1 dc d9 de cd de e1 dc d9 de db de e1 "
                          "dc d9 de cc de e1 dc d9"));
+        // a background with a fixed gain: de 67 de, then the run (seen on Sally and in the VM)
+        board->clearTags();
+        s.gainBackground = 8;
+        run.sample = false;
+        QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QVERIFY2(board->tags().join(' ').startsWith("de 67 de 12 6 66 2 3 4 dc e1 6f d4 de e1 79 7f de e1"), qPrintable(board->tags().join(' ')));
+        run.sample = true;
         // check signal, two cycles (seen: de, then per cycle the blocks with the display block 7, ..., de da de)
         board->clearTags();
         int previews = 0;
@@ -383,6 +392,202 @@ private slots:
         }
         // on Sally (its own set-up file: ABP 16193, laser 15798; double sided, 4 cm-1): SAS 4542, rounded down to even
         QCOMPARE(SallyBench::geometry(4, 16, true, 15798, 8097).start, 4542);
+        // the gain switch on in the default experiment (window 1000): from point 2, 608 wide (seen)
+        const auto sw = SallyBench::geometry(4, 128, false, 15799.71, 7954, false, 1000);
+        QCOMPARE(sw.switchStart, 2);
+        QCOMPARE(sw.switchWidth, 608);
+    }
+
+    void blocksAsOnSally() {
+        // golden: the blocks the vendor software sent on Sally itself (2026-12-09; background then sample; values only).
+        // Its set-up file: laser 15798, peak position 16193, the changer; its experiment: double sided forward-backward,
+        // 4 cm-1, phase resolution 32, 8 scans, 4000-400, wanted high limit 8000 (> laser/2: the full laser), fixed gain
+        // x8, low pass 16 kHz, gain switch on with a 350-point window, phase correction MLP, no repeat delay.
+        BoardFiles f;
+        f.options = "[APT]\r\nVALUES=*!14=10 mm@*!15=12 mm@\r\nENABLED=1\r\n[CHN]\r\nVALUES=*!0=Closed@*!1=Front@\r\nENABLED=1\r\n"
+                    "[DTC]\r\nVALUES=*!0=Test Ramp@*!1=DTGS@\r\nENABLED=1\r\n[SRC]\r\nVALUES=*!0=MIR-Source@\r\nENABLED=1\r\n"
+                    "[VEL]\r\nVALUES=*!5=5 ;  7.5 KHz@*!6=6 ; 10.0 KHz@\r\nENABLED=1\r\n"
+                    "[LPF]\r\nVALUES=*!0=Open @*!1=1 ; 16 KHz@\r\nENABLED=1\r\n"
+                    "[SGN]\r\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@*!5=32@*!6=64@*!7=128@\r\nENABLED=1\r\n"
+                    "[GSG]\r\nVALUES=*!1=OFF@*!8=ON@\r\nENABLED=1\r\n"
+                    "[SNR]\r\nVALUES=*!0=Background Position @*!1=1@*!2=2@\r\nENABLED=1\r\n"
+                    "[INSTRUMENT]\r\nABP=16193\r\nLWN=15798.\r\n";
+        SallyBench b(std::make_unique<BoardSimulator>(), f, nullptr);
+        ScanSettings s = b.defaults();
+        s.acquisition = "DD";
+        s.resolution = 4;
+        s.phaseResolution = 32;
+        s.scans = 8;
+        s.wantedHigh = 8000;
+        s.lowPass = "1";
+        s.gainSwitch = true;
+        s.gainSwitchWidth = 350;
+        s.phaseCorrection = "MLP";
+        s.repeatDelay = 0;
+        s.samplePosition = 1;
+        s.backgroundPosition = 0;
+        s.gainSample = s.gainBackground = 8;
+        QString why;
+        QVERIFY2(b.validate(s, &why), qPrintable(why));
+        QVERIFY(b.fullLaser(s));
+        auto acqWant = [] {
+            QByteArray a(108, '\0');
+            const int ints[][2] = {{0x00, 3},     {0x04, 3},    {0x08, 3467}, {0x0c, 175}, {0x10, 7109}, {0x14, 3},
+                                   {0x20, 8},     {0x24, 1},    {0x28, 60},   {0x38, 14218}, {0x3c, 6934}, {0x40, 350},
+                                   {0x44, 8},     {0x48, 1},    {0x54, 1},    {0x60, 1}};
+            for (const auto& v : ints) qToLittleEndian<qint32>(v[1], a.data() + v[0]);
+            std::memcpy(a.data() + 0x18, "DD", 2);
+            std::memcpy(a.data() + 0x1c, "NO", 2);
+            return a;
+        };
+        auto procWant = [](int results) {
+            QByteArray p(404, '\0');
+            auto d = [&](int o, double v) { std::memcpy(p.data() + o, &v, 8); };
+            std::memcpy(p.data(), "AB", 2);
+            qToLittleEndian<qint32>(results, p.data() + 0x04);
+            d(0x08, 4000);
+            d(0x10, 400);
+            d(0x20, 15798);
+            d(0x30, 15798);
+            d(0x38, 1.0);
+            std::memcpy(p.data() + 0x40, "B3", 2);
+            const int ints[][2] = {{0x44, 16384}, {0x48, 7109}, {0x50, 1777}, {0x54, 2048}, {0x5c, 1}};
+            for (const auto& v : ints) qToLittleEndian<qint32>(v[1], p.data() + v[0]);
+            std::memcpy(p.data() + 0x4c, "ML", 2);
+            std::memcpy(p.data() + 0x60, "NO", 2);
+            return p;
+        };
+        const QStringList params = {"APT=15", "CHN=1", "DTC=1", "LPF=1", "SRC=0", "VEL=6", "GNS=3", "SGP=3467", "SGW=175",
+                                    "XAS=2", "SAS=4542"};
+        for (const bool sample : {false, true}) {
+            const auto r = b.runRound(s, sample, 3);
+            QStringList got;
+            for (const Param& p : r.params) got << QString::fromLatin1(p.name) + "=" + QString::number(p.value);
+            QCOMPARE(got, QStringList(params) << (sample ? "SNR=1" : "SNR=0"));
+            QCOMPARE(encodeParams(r.params).size(), 152);
+            QCOMPARE(r.acquisition.toHex(), acqWant().toHex());
+            QByteArray proc = r.processing;
+            proc.replace(0x84, 32, QByteArray(32, '\0'));   // the sample name (empty in that experiment)
+            QCOMPARE(proc.toHex(), procWant(sample ? 54 : 6).toHex());
+        }
+        // the same experiment in the virtual machine, one thing changed at a time (2026-12-09)
+        auto acqI = [](const SallyBench::Round& r, int o) { return qFromLittleEndian<qint32>(r.acquisition.constData() + o); };
+        auto procI = [](const SallyBench::Round& r, int o) { return qFromLittleEndian<qint32>(r.processing.constData() + o); };
+        auto procD = [](const SallyBench::Round& r, int o) { double v; std::memcpy(&v, r.processing.constData() + o, 8); return v; };
+        auto param = [](const SallyBench::Round& r, const char* n) {
+            for (const Param& p : r.params)
+                if (p.name == n) return p.value;
+            return -999;
+        };
+        ScanSettings t = s;
+        t.wantedHigh = 7000;   // half laser: laser/2, XAS 4, one point per fringe
+        auto r = b.runRound(t, false, 3);
+        QCOMPARE(procD(r, 0x20), 7899.0);
+        QCOMPARE(procD(r, 0x38), 0.5);
+        QCOMPARE(param(r, "XAS"), 4);
+        QCOMPARE(acqI(r, 0x10), 7108);
+        QCOMPARE(acqI(r, 0x38), 7108);
+        QCOMPARE(procI(r, 0x48), 3554);
+        QCOMPARE(procI(r, 0x44), 8192);
+        QCOMPARE(procI(r, 0x50), 888);
+        QCOMPARE(param(r, "SGP"), 3378);
+        QCOMPARE(param(r, "SGW"), 350);
+        QCOMPARE(acqI(r, 0x3c), 3378);
+        QCOMPARE(param(r, "SAS"), 4542);
+        t.wantedHigh = 7899;   // laser/2 itself: still half
+        QCOMPARE(param(b.runRound(t, false, 3), "XAS"), 4);
+        t.wantedHigh = 7900;   // just above laser/2: full
+        QCOMPARE(param(b.runRound(t, false, 3), "XAS"), 2);
+        t = s;
+        t.gainSwitch = false;   // no switch: SGP/SGW 0, factor 1
+        r = b.runRound(t, false, 3);
+        QCOMPARE(param(r, "SGP"), 0);
+        QCOMPARE(param(r, "SGW"), 0);
+        QCOMPARE(acqI(r, 0x3c), 0);
+        QCOMPARE(acqI(r, 0x40), 0);
+        QCOMPARE(acqI(r, 0x44), 1);
+        t = s;
+        t.gainSwitchWidth = 600;
+        r = b.runRound(t, false, 3);
+        QCOMPARE(param(r, "SGP"), 3404);
+        QCOMPARE(param(r, "SGW"), 300);
+        QCOMPARE(acqI(r, 0x3c), 6808);
+        t = s;
+        t.resolution = 2;
+        r = b.runRound(t, false, 3);
+        QCOMPARE(acqI(r, 0x10), 14218);
+        QCOMPARE(acqI(r, 0x38), 28436);
+        QCOMPARE(param(r, "SAS"), 987);
+        QCOMPARE(param(r, "SGP"), 7021);
+        QCOMPARE(procI(r, 0x44), 32768);
+        QCOMPARE(procI(r, 0x48), 14218);
+        t = s;
+        t.phaseResolution = 64;
+        QCOMPARE(procI(b.runRound(t, false, 3), 0x50), 888);
+        QCOMPARE(procI(b.runRound(t, false, 3), 0x54), 1024);
+        t = s;
+        t.acquisition = "SN";
+        r = b.runRound(t, false, 3);
+        QCOMPARE(acqI(r, 0x10), 3998);
+        QCOMPARE(acqI(r, 0x38), 7996);
+        QCOMPARE(procI(r, 0x48), 888);
+        QCOMPARE(param(r, "SAS"), 7652);
+        QCOMPARE(param(r, "SGP"), 356);
+        QCOMPARE(acqI(r, 0x3c), 712);
+        t.wantedHigh = 7000;
+        r = b.runRound(t, false, 3);
+        QCOMPARE(acqI(r, 0x10), 3998);
+        QCOMPARE(procI(r, 0x48), 444);
+        QCOMPARE(param(r, "SAS"), 7652);
+        QCOMPARE(param(r, "SGP"), 268);
+        t.gainSwitchWidth = 1000;   // a window that would start before the interferogram: from point 2, same end
+        r = b.runRound(t, false, 3);
+        QCOMPARE(param(r, "SGP"), 2);
+        QCOMPARE(param(r, "SGW"), 942);
+        QCOMPARE(acqI(r, 0x3c), 2);
+        QCOMPARE(acqI(r, 0x40), 942);
+        t = s;
+        t.phaseCorrection = "ML";   // Mertz: the centre counted back
+        QCOMPARE(procI(b.runRound(t, false, 3), 0x48), -7109);
+        t = s;
+        t.scans = 16;
+        QCOMPARE(acqI(b.runRound(t, false, 3), 0x20), 16);
+        QCOMPARE(acqI(b.runRound(t, false, 3), 0x44), 8);
+        t = s;
+        t.repeatDelay = 60;   // the vendor default: a double at +0x2c
+        double dly;
+        std::memcpy(&dly, b.runRound(t, false, 3).acquisition.constData() + 0x2c, 8);
+        QCOMPARE(dly, 60.0);
+        // the automatic gain: the gain found at acquisition +0x04 (7); the search itself with the low-pass filter open
+        // and no gain switch, over the full laser
+        QCOMPARE(acqI(b.runRound(s, true, 7), 0x04), 7);
+        const auto g = b.gainRound(s, true);
+        QCOMPARE(param(g, "LPF"), 0);
+        QCOMPARE(param(g, "SGP"), 0);
+        QCOMPARE(param(g, "SGW"), 0);
+        QCOMPARE(param(g, "XAS"), 2);
+        QCOMPARE(param(g, "SAS"), 7096);
+        QCOMPARE(acqI(g, 0x04), 0);
+        QCOMPARE(acqI(g, 0x10), 2000);
+        QCOMPARE(acqI(g, 0x38), 4000);
+        QCOMPARE(acqI(g, 0x3c), 0);
+        QCOMPARE(acqI(g, 0x40), 0);
+        QCOMPARE(acqI(g, 0x44), 1);
+        QCOMPARE(acqI(g, 0x28), 0);
+        QCOMPARE(QByteArray(g.acquisition.constData() + 0x18), QByteArray("SN"));
+        QCOMPARE(procI(g, 0x04), 0);
+        QCOMPARE(procD(g, 0x10), 15798.0);
+        QCOMPARE(procD(g, 0x20), 15798.0);
+        QCOMPARE(procI(g, 0x44), 4096);
+        QCOMPARE(procI(g, 0x48), -2000);
+        QCOMPARE(procI(g, 0x50), 1777);
+        QCOMPARE(procI(g, 0x54), 2048);
+        // the range follows the laser mode
+        t = s;
+        t.high = 9000;
+        QVERIFY(b.validate(t, &why));
+        t.wantedHigh = 7000;
+        QVERIFY(!b.validate(t, &why));
     }
 
     void correlation() {

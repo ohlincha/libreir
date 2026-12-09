@@ -56,6 +56,9 @@ bool experimentToMethod(const QByteArray& bytes, const QString& name, const Choi
     num("HFW", "wanted_high");
     num("LFW", "wanted_low");
     num("PHR", "phase_resolution");
+    if (has("GSG")) s["gain_switch"] = str("GSG").toUpper() == "ON";   // Sally's gain switch, its window and phase correction
+    integer("GSW", "gain_switch_width");
+    if (has("PHZ") && (str("PHZ").toUpper() == "ML" || str("PHZ").toUpper() == "MLP")) s["phase_correction"] = str("PHZ").toUpper();
     if (has("HFQ") && has("LFQ")) {   // the range kept (shown and saved): either order
         const double a = f.param("HFQ").toDouble(), b = f.param("LFQ").toDouble();
         s["low"] = std::min(a, b);

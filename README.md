@@ -5,13 +5,27 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.5.4](https://github.com/ohlincha/libreir/releases/latest)** (9 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.5](https://github.com/ohlincha/libreir/releases/latest)** (9 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.5.5: Sally's own experiment settings
+
+The original software's blocks were reproduced byte for byte in a virtual machine from Sally's own set-up and
+experiment files, then each setting was changed on its own. LibreIR now sends the same:
+
+- A high limit above half the laser wavenumber measures up to the full laser range (twice the points, as Sally's own
+  experiments do); below it, the range stops at half the laser as before.
+- The gain switch (a higher gain away from the centre burst, over a window of points) and its window, the phase
+  correction's direction (as Sally's experiments use) and the delay between repeats are settings, and are read from
+  experiment files.
+- The gain actually used is sent with the run; the automatic gain's search runs with the low-pass filter open; a
+  background with a fixed gain starts as the original software does.
+- Untested on Sally itself.
 
 ## New in 0.5.4: Sally as it really answers
 

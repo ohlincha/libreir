@@ -35,8 +35,8 @@ that recording; **read** = from the code; **inferred** = worked out. LibreIR its
 | Tag | PC sends after the tag | Board answers |
 |---|---|---|
 | 0x02 | length, then named parameters: name (4 bytes), type (2, = 0), length (2, = 2), value (4); ends with `END` and 8 zero bytes | — |
-| 0x03 | 108 bytes: acquisition (interferogram points at +0x10 and +0x38, scans at +0x20, ...) | — |
-| 0x04 | 404 bytes: processing (range as doubles at +0x08/+0x10, laser/2 at +0x20 and +0x30, apodisation at +0x40, FT size at +0x44, sample name at +0x84) | — |
+| 0x03 | 108 bytes: acquisition (see below) | — |
+| 0x04 | 404 bytes: processing (range as doubles at +0x08/+0x10, laser/2 or the laser at +0x20 and +0x30, apodisation at +0x40, FT size at +0x44, centre at +0x48, phase points at +0x50, sample name at +0x84) | — |
 | 0x06, 0x12 | one word | — |
 | 0x0b | count n | one word; then the PC sends a 152-byte parameter block and n floats |
 | 0x6b | length, text (`CHK501=0\r\0`): a text command for the bench | length, text |
@@ -71,6 +71,13 @@ Block 0x04 +0x00 is the result type (`TR`, `AB`), +0x04 the results asked for, b
 background, 54 for a sample; in the virtual machine 32 for a sample; 0 the gain search; 1024/2048 the check signal),
 +0x38 the laser used over 15798.0.
 
+Block 0x03 (acquisition; seen): +0x00 3; +0x04 the gain code (as GNS: 0 in the gain search, then the gain used);
++0x08/+0x0c SGP/SGW; +0x10 the points in laser fringes (the points, or half of them with the full laser); +0x14 the
+mode word; +0x18 the mode; +0x1c the correlation; +0x20 scans; +0x24 1 (−1 check signal); +0x28 60 (0 in the gain
+search); +0x2c the delay between repeats in seconds (double; 60 the default experiment, 0 in Sally's); +0x38 the
+points; +0x3c/+0x40 the gain switch's window start and width in points (0 without); +0x44 the gain switch factor
+(the set-up file's `GSG` list: 1 off, 8 on); +0x48, +0x54, +0x60 1.
+
 The 152-byte parameter block (read): +0x0c points, +0x20 laser wavenumber, +0x48 first x, +0x50 last x (cm⁻¹),
 +0x58 minimum y, +0x60 maximum y, +0x68 scale. The result is a single channel: the board does the FT.
 
@@ -79,7 +86,8 @@ The 152-byte parameter block (read): +0x0c points, +0x20 laser wavenumber, +0x48
 Codes are indices into the bench's option lists (the `[KEY]` sections of the bench's set-up file `<bench>.nta`, or the
 plain lists `<bench>.nti`: `VALUES=*!code=name@...`, `*` = offered on this bench, entries without `!` are names added
 on the PC). The set-up file also has the laser wavenumber (`[INSTRUMENT] LWN`) and per measurement channel a
-calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in block 0x04.
+calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in block 0x04 (the whole laser when the
+wanted high limit is above laser/2, see below).
 
 | Name | Meaning | Default seen |
 |---|---|---|
@@ -90,8 +98,9 @@ calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in b
 | SRC | source (0 = MIR) | 0 |
 | VEL | scanner velocity (6 = 10 kHz) | 6 |
 | GNS | signal gain (0 while the automatic gain is found, then the gain chosen) | 0, 7 |
-| SGP, SGW | | 0 |
-| XAS, SAS | | 2/4, 6953/7842 |
+| SGP, SGW | the gain switch's window: start and width in laser fringes (0 without the gain switch) | 0 |
+| XAS | 4 half laser (one point per fringe), 2 full laser (both zero crossings) and in the gain search | 4 |
+| SAS | the scan start in laser fringes (below) | 7842 |
 
 ## A measurement (seen; the vendor software's order)
 
@@ -100,7 +109,7 @@ calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in b
 2. The run: `12`, `6`, (`66` for a background), `2` (the gain found), `3`, `4`, `dc`, `e1`, `6f`, `d4`, `de`, `e1`,
    `79`, `68` (`7f` for a background), `de`, `e1`, then poll as above and read each result `d9` names.
 
-Both start with `de` `de`; a background's gain search ends with `67` before its last `de`. At connect, after the boot:
+Both start with `de` `de`; a background's gain search ends with `67` before its last `de`, and a background with a fixed gain (no search) starts `de` `67` `de`. At connect, after the boot:
 `d3`, `df`, `6b` (`CHK501=0`), `e1`.
 
 Acquisition modes (two letters at acquisition +0x18; S/D = single/double sided, N/F/D = normal, fast return,
@@ -108,13 +117,20 @@ forward-backward; SN, DN, SF, SD, DD, DF): +0x14 = 4 (N), 1 (F), 3 (D). The gain
 that the forward-backward modes search single sided (SN). Correlation: acquisition +0x1c = NO, LO (around peak, low),
 HI (around peak, high), FUL (full interferogram).
 
-Geometry (laser L = 15799.71, resolution r, phase resolution p; default p = 128; seen for r 0.25 to 32, p 64 to 256):
-n = 0.9 L / r; phase points P = floor(1.8 L / p) (processing +0x50), phase FT size the power of two at or above P
-(+0x54). Single sided: points = floor(n) + P/2 rounded down to even, centre (processing +0x48) = −floor(P/2).
-Double sided: points = 2 floor(n), centre = −floor(n). FT size (+0x44): the power of two (at least 1024) at or above
-2 floor(n). Parameter SAS = (ABP + 1)/2 − (0.9 L / p single sided, n double sided), rounded down to an even number
-(7954 − 3554.9 → 4398 in the virtual machine; 8097 − 3554.55 → 4542 on Sally); the gain search keeps 2000 points,
-centre −2000, SAS (ABP + 1)/2 − 1001, XAS 2.
+Geometry (seen in the virtual machine with lasers 15799.71 and 15798, resolutions 0.25 to 32, phase resolutions 32 to
+256, single and double sided). The experiment's wanted high limit (HFW) picks the sampling: up to laser/2 one point per
+laser fringe (k = 1: processing +0x20/+0x30 = L/2, XAS 4); above laser/2 both zero crossings (k = 2: the laser itself,
+XAS 2). With L' = k L, resolution r, phase resolution p: n = 0.9 L' / r; phase points P = floor(1.8 L' / p) (processing
++0x50), phase FT size the power of two at or above P (+0x54). Single sided: points = floor(n) + P/2 rounded down to
+even, centre (processing +0x48) floor(P/2); double sided: points = 2 floor(n), centre floor(n). The centre is sent
+negative with phase correction ML (the default experiment) and positive with MLP (Sally's experiments); +0x4c stays
+`ML`. FT size (+0x44): the power of two (at least 1024) at or above 2 floor(n). Acquisition +0x38 = points, +0x10 =
+points / k. Let b = 0.9 L' / p single sided, n double sided (the points before the centre): SAS = (k (ABP + 1)/2 − b)
+rounded down to even, divided by k (7954 − 3554.9 → 4398; 8097 − 3554.55 → 4542; full laser 15908 − 7109.87 → 8798 →
+4399). Gain switch on (experiment GSG, window GSW points): window start w = (b − GSW/2) rounded down to even; if
+that is below 2 the window starts at 2 and keeps its end (444.3 − 500 → −56: 2, 942 wide). Acquisition +0x3c = w,
++0x40 = the width, SGP = w / k, SGW = width / k (seen: 6934/350 → 3467/175, 3254/600 at half laser). The gain search keeps 2000 points, centre −2000, SAS (ABP + 1)/2 − 1001, XAS 2, LPF 0, no gain switch, and the
+whole laser in the processing block.
 
 ## Link adapter (LibreIR)
 
@@ -163,8 +179,10 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
 
 ## On Sally (recording of the vendor software, 2026-12-09)
 
-A background and a sample (double sided forward-backward, 4 cm⁻¹, phase resolution 16, 8 scans, 4000–400 cm⁻¹,
-absorbance). What it added:
+A background and a sample (Sally's own experiment: double sided forward-backward, 4 cm⁻¹, phase resolution 32,
+8 scans, 4000–400 cm⁻¹, wanted high limit 8000, absorbance, fixed gain ×8, low pass 16 kHz, gain switch on with a
+350-point window, phase correction MLP). The same set-up file and experiment in the virtual machine give the same
+0x02/0x03/0x04 blocks byte for byte. What it added:
 
 - Results by bit (table above). Background: `cb` (interferogram, 28 436 points = forward and backward), then after `7b`
   `da` (single channel, 1868 points 3999.6–399.2 cm⁻¹). Sample: `cb`, `cd` (phase, 1024 points), `db` (single channel),
@@ -175,9 +193,7 @@ absorbance). What it added:
   The transform takes about 3 s after the last scan.
 - `e1` passes on the whole bench dialogue (`VSN` → `STA 00 ANS VSNI 66V/1.86`, `TST` → `TST0`, `RDY` → `RDY1`, `LSO0`,
   `SCL=2000`, `TBW`). LibreIR keeps those in the traffic log; only fault texts reach the operator.
-- With a wanted high limit above laser/2 (the experiment file's 15000) the PC sends the whole laser wavenumber (15798)
-  instead of half, and the acquisition block differs from the virtual-machine runs: +0x04 = 3 (7), +0x08/+0x0c = SGP/SGW
-  (3467, 175, also as named parameters), +0x38 = 2 × points, +0x3c/+0x40 = 2 × SGP/SGW, +0x44 = scans; FT size 16384,
-  processing +0x48 = +points; named parameter XAS = 2. LibreIR offers only the half-laser range (up to 7899 cm⁻¹), as
-  the virtual-machine runs.
+- The wanted high limit 8000 is above laser/2 (7899): the full laser (geometry above): 14 218 points, FT size 16384,
+  phase points 1777. The gain switch gives SGP/SGW 3467/175 and +0x44 = 8; the fixed gain ×8 gives GNS 3 and
+  acquisition +0x04 = 3. A background with a fixed gain starts `de 67 de`.
 - Not recorded: the start of the background's gain search (the recorder attached during it), Stop and Abort on the bench.

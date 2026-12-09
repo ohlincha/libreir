@@ -80,6 +80,12 @@ struct ScanSettings {
     int samplePosition = 0, backgroundPosition = 0;   // SNR: sample-changer positions (0 = the background position)
     int repeat = 1, repeatDelay = 0;              // REP (counts down n..1, one request each), DLR, s; samples only
     bool liveView = true;           // DDM=1 for samples: progress files during the run (the vendor software's default, 2026-12-08)
+    // Sally only (experiment-file names GSG, GSW, PHZ): the gain switch (a higher gain away from the centre burst, over a
+    // window of gainSwitchWidth points around it) and the phase correction ("ML" Mertz, the vendor default; "MLP" as in
+    // Sally's own experiments: the same Mertz, the centre counted the other way)
+    bool gainSwitch = false;
+    int gainSwitchWidth = 1000;
+    QString phaseCorrection = "ML";
 
     QJsonObject toJson() const;
     static ScanSettings fromJson(const QJsonObject& o, const ScanSettings& base);
