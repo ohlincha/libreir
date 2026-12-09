@@ -4,7 +4,7 @@
 // (tests, documentation). MODE: advanced (the Advanced settings dialog as file-advanced.png), admin[:tab] (the admin
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
-// collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
+// check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -115,6 +115,8 @@ int main(int argc, char** argv) {
                 while (QWidget* d = QApplication::activeModalWidget()) d->close();
             });
         }
+        if (mode == "check")   // check signal (three previews), shown in the main picture
+            QTimer::singleShot(ms - 5000, &w, [&w] { w.session()->handle({{"cmd", "check_signal"}, {"count", 3}}); });
         if (mode == "collapsed") QTimer::singleShot(300, &w, [&w] { w.setLeftPanelHidden(true); });
         if (mode == "vented") {   // the simulator's sample compartment vented, then Measure background
             QTimer::singleShot(ms - 4000, &w, [&w] { w.session()->handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}}); });

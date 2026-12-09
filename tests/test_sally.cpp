@@ -228,6 +228,22 @@ private slots:
         s.gainSample = 1;
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
         QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+        // check signal, two cycles (seen: de, then per cycle the blocks with the display block 7, ..., de da de)
+        board->clearTags();
+        int previews = 0;
+        QVERIFY2(b.checkSignal(s, [&](const Spectrum& c, double peak, int) {
+                     ++previews;
+                     QVERIFY(c.x.size() > 100);
+                     QVERIFY(peak > 0);
+                 }, stop, 2, &e), qPrintable(e));
+        QCOMPARE(previews, 2);
+        const QString cycle = "12 6 2 3 4 7 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da de";
+        QCOMPARE(board->tags().join(' '), "de " + cycle + " " + cycle);
+        const auto c = b.checkRound(s);
+        QCOMPARE(qFromLittleEndian<qint32>(c.acquisition.constData() + 0x24), -1);
+        QCOMPARE(qFromLittleEndian<qint32>(c.acquisition.constData() + 0x10), 2000);
+        QCOMPARE(qFromLittleEndian<qint32>(c.processing.constData() + 0x04), 2048);
+        QCOMPARE(c.display.toHex(), QByteArray("0000000000000000bf010000060100000000000000000000000000000000f03f000000000040af40000000000000f0bf"));
     }
 
     void acquisitionModes() {
