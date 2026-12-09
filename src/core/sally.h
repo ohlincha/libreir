@@ -107,13 +107,27 @@ enum Tag : quint32 {
     TagScanInfo = 0xc9,     // -> 1 word + 1 double
     TagStatusD4 = 0xd4,     // -> 5 words
     TagVersion = 0xd3,      // -> 1 word (kBoardVersion from the board program)
-    TagDataReady = 0xd9,    // -> 1 word: result-slot status and flags (0 = none; non-zero may still give n = 0)
-    TagData = 0xda,         // -> 1 word link (0: this one), 152-byte header, 1 word, 1 word n, n floats
+    TagDataReady = 0xd9,    // -> 1 word: which results wait, one bit each (ResultBit); 0 = none
+    TagData = 0xda,         // -> 1 word link (0: this one), 152-byte header, 1 word, 1 word n, n floats: the background's
+                            //    single channel (bit 0x01; after 0x7b)
+    TagInterferogram = 0xcb,   // same shape: the interferogram (bit 0x02)
+    TagSampleChannel = 0xdb,   // same shape: the sample's single channel (bit 0x04)
+    TagPhase = 0xcd,           // same shape: the phase spectrum (bit 0x10)
+    TagRatio = 0xcc,           // same shape: the sample against the stored background (bit 0x20)
+    TagScanCount = 0xca,    // -> 2 words: scans done, 0 (polled while 0xde reports scanning, 0x20)
+    TagKeepBackground = 0x7b,   // no data: a background run, once the board is idle -> the single channel (bit 0x01)
     TagBusy = 0xdc,         // -> 1 word (1: busy)
     TagCounters = 0xde,     // -> count C (= helpers + 1), then C words
     TagVsn = 0xdf,          // -> length + text
     TagMessages = 0xe1,     // -> count + messages
 };
+
+// 0xd9's bits and the result each one names (seen on Sally, 2026-12-09); the processing block's word at +0x04 asks for
+// them by the same bits (background 6: interferogram + single channel; sample 54: interferogram, phase, single channel,
+// ratio)
+enum ResultBit : quint32 { BitBackground = 0x01, BitInterferogram = 0x02, BitSample = 0x04, BitPhase = 0x10, BitRatio = 0x20 };
+quint32 resultTag(quint32 bit);    // 0 for a bit with no known result
+quint32 nextResultBit(quint32 ready);   // the bit to read first (the board's order), 0 if none is known
 
 struct Param {
     QByteArray name;   // up to 3 letters
@@ -154,8 +168,8 @@ public:
     bool benchCommand(const QString& text, QString* reply, QString* error);
     bool versionText(QString* text, QString* error);   // 0xdf
     bool messages(QStringList* out, QString* error);   // 0xe1: the bench's messages since the last call (e.g. "APT 14")
-    // 0xda: one result (single channel, cm-1 from header.firstX to header.lastX)
-    bool readData(DataHeader* h, QVector<float>* y, QString* error);
+    // one result (0xda, 0xcb, 0xdb, 0xcd or 0xcc; spectra in cm-1 from header.firstX to header.lastX)
+    bool readData(DataHeader* h, QVector<float>* y, QString* error, quint32 resultTag = TagData);
     int memoryMB() const { return m_memoryMB; }
 
 private:
@@ -196,6 +210,7 @@ private:
     enum State { Reset, Booting, Running };
     void process();
     bool need(int n) const { return m_in.size() - m_pos >= n; }
+    bool scanning() const { return m_runs > 0 && !m_scanned && m_polls < m_pollsPerRun && !m_aborted; }
     qint32 takeWord();
     QByteArray take(int n);
     void out(qint32 w);
@@ -212,6 +227,9 @@ private:
     QString m_firmwareName;
     int m_runs = 0;
     int m_pollsPerRun = 0, m_polls = 0;
+    quint32 m_waiting = 0;    // result bits still to be read
+    bool m_scanned = false;   // the run's scans are over
+    bool m_background = false;   // the run was started as a background (0x7f)
     bool m_aborted = false;
     bool m_started = false;
     int m_uploadCount = 0;

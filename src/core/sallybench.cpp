@@ -1,3 +1,4 @@
+#include <QRegularExpression>
 #include "core/sallybench.h"
 
 #include "core/sallylink.h"
@@ -164,10 +165,11 @@ SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolut
     g.phasePoints = int(std::floor(1.8 * laser / phaseResolution));
     g.points = twoSided ? 2 * base : 2 * int(std::floor((base + g.phasePoints / 2.0) / 2));
     g.centre = twoSided ? -base : -(g.phasePoints / 2);
-    // the start of acquisition: half the set-up file's peak position (ABP; 7954 for 15907) less the points before the centre (0.9 laser / phase resolution single sided,
-    // 0.9 laser / resolution double sided), rounded up to an even count
+    // the start of acquisition: half the set-up file's peak position (ABP; 7954 for 15907, 8097 for 16193) less the
+    // points before the centre (0.9 laser / phase resolution single sided, 0.9 laser / resolution double sided), rounded
+    // down to an even number (seen: 7954 - 3554.9 -> 4398 in the virtual machine, 8097 - 3554.55 -> 4542 on Sally)
     const double before = twoSided ? n : 0.9 * laser / phaseResolution;
-    g.start = startBase - 2 * int(std::ceil(before / 2));
+    g.start = 2 * int(std::floor((startBase - before) / 2));
     g.ftSize = 1024;
     while (g.ftSize < 2 * base) g.ftSize *= 2;
     g.phaseFt = 64;
@@ -285,8 +287,11 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     putI(r.acquisition, 0x54, 1);
     putI(r.acquisition, 0x60, 1);
     r.processing = QByteArray(404, '\0');
-    putS(r.processing, 0x00, "TR", 4);
-    putI(r.processing, 0x04, sample ? 32 : 6);   // seen: 32 sample, 6 background, 0 gain search
+    // the result type and the results asked for, as the vendor software sent them on Sally (2026-12-09): absorbance;
+    // a background asks for the interferogram and its single channel (6), a sample for the interferogram, phase, single
+    // channel and absorbance (54). The board reports each in 0xd9 by the same bit; LibreIR keeps the single channels.
+    putS(r.processing, 0x00, "AB", 4);
+    putI(r.processing, 0x04, sample ? BitInterferogram | BitPhase | BitSample | BitRatio : BitInterferogram | BitSample);
     putD(r.processing, 0x08, s.high);
     putD(r.processing, 0x10, s.low);
     putD(r.processing, 0x20, half);
@@ -343,7 +348,14 @@ bool SallyBench::waitNotBusy(QString* e) {
 bool SallyBench::readMessages(QString* e) {
     QStringList m;
     if (!m_drv.messages(&m, e)) return false;
+    // the board also passes on its dialogue with the bench (seen on Sally: "CHN=1", "STA 00 ANS TST0", "RDY"): kept in
+    // the traffic log only; anything else (fault texts, a non-zero STA) is a message for the operator
+    static const QRegularExpression dialogue(QStringLiteral("^(STA 00\\b.*|[A-Z]{3}(=\\S*)?)$"));
     for (const QString& t : m) {
+        if (dialogue.match(t.trimmed()).hasMatch()) {
+            if (m_log) m_log->note("Sally bench: " + t.trimmed());
+            continue;
+        }
         const QString a = adviceFor(t);
         const QString line = a.isEmpty() ? t.trimmed() : t.trimmed() + " (" + a + ")";
         if (m_log) m_log->note("Sally: " + line);
@@ -422,10 +434,14 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     QElapsedTimer clock;
     clock.start();
     const double est = s.estimateSeconds();
-    // the vendor software's polling (seen): dc, d9; a result waits: de, then da; else de, de, e1. d9 is a status word:
-    // non-zero with an empty da (n = 0) means not ready yet, and polling goes on. Stop: 0x69 once after
-    // the two de's, then the board finishes the scan and delivers. Abort: 0x8d after each de until the board is idle.
-    bool stopSent = false;
+    // the vendor software's polling, as on Sally (2026-12-09): dc, d9; d9 names the results that wait, one bit each
+    // (ResultBit): de, then the result's tag; else de (and 0xca, the scans done, while de reports scanning), de, e1.
+    // When the board is idle with nothing waiting: a background asks for its single channel with 0x7b; a sample is
+    // finished. Stop: 0x69 once after the two de's, then the board finishes the scan and delivers. Abort: 0x8d after
+    // each de until the board is idle.
+    const quint32 want = run.sample ? BitSample : BitBackground;
+    bool stopSent = false, keepSent = false, scansOver = false, have = false;
+    int idlePolls = 0, scansDone = -1;
     QElapsedTimer abortClock;
     DataHeader h;
     QVector<float> y;
@@ -433,17 +449,46 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
         qint32 busy = 0, ready = 0;
         if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
             return false;
-        if (ready != 0) {   // a result may wait (status word; the result can still be empty: then poll on)
-            if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e)) return false;
-            if (h.points > 0) break;
-            // stopped before the first scan finished: the board reports done with an empty result (seen in emulation)
-            if (stopSent) return fail(e, "stopped before the first scan was finished (nothing to keep)");
+        quint32 bit = nextResultBit(quint32(ready));
+        bool counted = false;
+        if (!bit && busy == 0) {
+            ++idlePolls;
+            if (have) break;   // every result read and the board idle
+            if (!run.sample && !keepSent && (scansOver || idlePolls >= 3)) {   // seen: de, 0x7b, d9, then the result
+                if (!readCounters(nullptr, e) || !m_drv.tag(TagKeepBackground, e) || !m_drv.tag(TagDataReady, e) ||
+                    !m_drv.readWord(&ready, e))
+                    return false;
+                keepSent = counted = true;
+                bit = nextResultBit(quint32(ready));
+            }
+        }
+        if (bit) {   // seen: de, the result's tag, de, e1
+            scansOver = true;
+            DataHeader rh;
+            QVector<float> ry;
+            if ((!counted && !readCounters(nullptr, e)) || !m_drv.readData(&rh, &ry, e, resultTag(bit))) return false;
+            if (m_log) m_log->note(QStringLiteral("Sally: result 0x%1 (%2 points)").arg(resultTag(bit), 0, 16).arg(rh.points));
+            if (bit == want && rh.points > 0) {
+                h = rh;
+                y = ry;
+                have = true;
+            }
+            // stopped before the first scan finished: the board reports the run over with an empty result (seen in emulation)
+            if (rh.points == 0 && stopSent && !have) return fail(e, "stopped before the first scan was finished (nothing to keep)");
+            if (!readCounters(nullptr, e) || !readMessages(e)) return false;
+            continue;
         }
         const bool aborting = run.abort && *run.abort;
         if (aborting && abortClock.isValid() && busy == 0) return fail(e, "aborted");
         for (int i = 0; i < 2; ++i) {
-            if (!readCounters(nullptr, e)) return false;
+            qint32 state = 0;
+            if (!readCounters(&state, e)) return false;
             if (aborting && !m_drv.tag(TagAbort, e)) return false;
+            if (!aborting && (state & 0x20)) {   // scanning: the scans done so far (seen)
+                qint32 done = 0, w2 = 0;
+                if (!m_drv.tag(TagScanCount, e) || !m_drv.readWord(&done, e) || !m_drv.readWord(&w2, e)) return false;
+                scansDone = done;
+            }
         }
         if (aborting && !abortClock.isValid()) abortClock.start();
         if (aborting && abortClock.elapsed() > 30000) return fail(e, "aborted (the bench did not confirm)");
@@ -453,8 +498,12 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
             if (m_log) m_log->note("Sally: stop requested (the current scan is finished and delivered)");
         }
         if (!readMessages(e)) return false;
-        if (progress) progress(int(std::min(0.99, clock.elapsed() / 1000.0 / std::max(1.0, est)) * s.scans), s.scans, st);
-        if (clock.elapsed() > 60000 + 3000 * est)
+        if (progress) {
+            const int done = scansDone >= 0 ? std::min(scansDone, s.scans)
+                                            : int(std::min(0.99, clock.elapsed() / 1000.0 / std::max(1.0, est)) * s.scans);
+            progress(done, s.scans, st);
+        }
+        if (clock.elapsed() > 120000 + 3000 * est)
             return fail(e, m_messages.isEmpty() ? QStringLiteral("no result from the bench (timed out)")
                                                 : "no result from the bench; it reported: " + m_messages.join("; "));
         QThread::msleep(m_link->isSimulated() ? 1 : 100);
@@ -511,8 +560,11 @@ bool SallyBench::checkSignal(const ScanSettings& s, const Preview& preview, cons
             qint32 busy = 0, ready = 0;
             if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
                 return false;
-            if (ready != 0) {   // a status word: the result may still be empty, then poll on
-                if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e) || !readCounters(nullptr, e)) return false;
+            if (ready != 0) {   // the result named by its bit (else 0xda); it may still be empty, then poll on
+                const quint32 bit = nextResultBit(quint32(ready));
+                if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e, bit ? resultTag(bit) : quint32(TagData)) ||
+                    !readCounters(nullptr, e))
+                    return false;
                 if (h.points > 0) break;
             }
             if (clock.elapsed() > 20000) return fail(e, "no check-signal result from the bench (timed out)");

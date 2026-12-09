@@ -235,19 +235,31 @@ private slots:
         Spectrum sc;
         Bench::Run run;
         run.sample = false;
+        // the bench dialogue the board passes on (seen on Sally) is not a message for the operator; a fault text is
+        board->addMessage("SCL=2000\r");
+        board->addMessage("STA 00  ");
+        board->addMessage("STA 00 ANS TST0 ");
+        board->addMessage("No pressure");
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
+        QCOMPARE(b.operatorMessages().size(), 1);
+        QVERIFY(b.operatorMessages().first().startsWith("No pressure ("));
         QCOMPARE(board->tags().join(' '),
-                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 67 de 12 6 66 2 3 4 dc e1 6f d4 de e1 79 7f de e1 dc d9 de da"));
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 67 de 12 6 66 2 3 4 dc e1 6f d4 de e1 79 7f de e1 "
+                         // as on Sally: the interferogram (d9 bit 2), then, idle, 0x7b and the single channel (bit 1)
+                         "dc d9 de cb de e1 dc d9 de 7b d9 da de e1 dc d9"));
         board->clearTags();
         run.sample = true;
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
         QCOMPARE(board->tags().join(' '),
-                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+                 QString("de de 12 6 2 3 4 dc e1 6f d4 e1 79 68 e1 dc de c9 de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 "
+                         // as on Sally: interferogram, phase, single channel, absorbance (d9 bits 2, 0x10, 4, 0x20)
+                         "dc d9 de cb de e1 dc d9 de cd de e1 dc d9 de db de e1 dc d9 de cc de e1 dc d9"));
         // a fixed gain: no search, the run straight away (recorded with gain x1, GNS 0)
         board->clearTags();
         s.gainSample = 1;
         QVERIFY2(b.measure(s, run, {}, stop, &file, &sc, &e), qPrintable(e));
-        QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de da"));
+        QCOMPARE(board->tags().join(' '), QString("de de 12 6 2 3 4 dc e1 6f d4 de e1 79 68 de e1 dc d9 de cb de e1 dc d9 de cd de e1 dc d9 de db de e1 "
+                         "dc d9 de cc de e1 dc d9"));
         // check signal, two cycles (seen: de, then per cycle the blocks with the display block 7, ..., de da de)
         board->clearTags();
         int previews = 0;
@@ -295,7 +307,9 @@ private slots:
         QVERIFY2(b.measure(s, run, progress, stop, &file, &sc, &e), qPrintable(e + " " + board->tags().join(' ').right(200)));
         QVERIFY(sc.meta["stopped"].toBool());
         QString t = board->tags().join(' ');
-        QVERIFY2(t.contains("dc d9 de de e1 dc d9 de de e1 dc d9 de de 69 e1 dc d9 de da"), qPrintable(t));
+        // while scanning (de's state 0x20) 0xca after each de, as on Sally; after Stop the results one by one
+        QVERIFY2(t.contains("dc d9 de ca de ca e1 dc d9 de ca de ca 69 e1 dc d9 de cb de e1 dc d9 de cd de e1 dc d9 de db de e1 "
+                            "dc d9 de cc de e1 dc d9"), qPrintable(t));
         QCOMPARE(t.count(" 69"), 1);
         // abort
         board->clearTags();
@@ -308,7 +322,7 @@ private slots:
         QVERIFY(!b.measure(s, run, progress2, stop, &file, &sc, &e));
         QCOMPARE(e, QString("aborted"));
         t = board->tags().join(' ');
-        QVERIFY2(t.endsWith("dc d9 de de e1 dc d9 de 8d de 8d e1 dc d9"), qPrintable(t));
+        QVERIFY2(t.endsWith("dc d9 de ca de ca e1 dc d9 de 8d de 8d e1 dc d9"), qPrintable(t));
         QVERIFY(!t.contains("da"));
     }
 
@@ -367,6 +381,8 @@ private slots:
             QCOMPARE(r.phasePoints, g.ph);
             QCOMPARE(r.phaseFt, g.ph > 256 ? 512 : g.ph > 128 ? 256 : 128);
         }
+        // on Sally (its own set-up file: ABP 16193, laser 15798; double sided, 4 cm-1): SAS 4542, rounded down to even
+        QCOMPARE(SallyBench::geometry(4, 16, true, 15798, 8097).start, 4542);
     }
 
     void correlation() {

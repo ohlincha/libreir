@@ -5,13 +5,25 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.5.3](https://github.com/ohlincha/libreir/releases/latest)** (9 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.4](https://github.com/ohlincha/libreir/releases/latest)** (9 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.5.4: Sally as it really answers
+
+Corrected from a recording of the original software measuring on Sally:
+
+- Sally's board reports each finished result separately (interferogram, phase, single channel, ratio). LibreIR
+  0.5.3 waited for the wrong one and would not have finished a measurement on Sally; it now reads them as they come and
+  asks for the background's single channel as the original software does.
+- Progress shows the scans actually done.
+- The bench's routine replies no longer appear as messages; only faults do.
+- Scan start rounded as on Sally (one point off before).
+- LibreIR itself is still untested on Sally.
 
 ## New in 0.5.3: Sally's set-up file
 

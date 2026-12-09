@@ -9,6 +9,7 @@ namespace ir {
 
 class SallyBench : public Bench {
 public:
+    QStringList operatorMessages() const { return m_messages; }   // the bench's messages during the last run
     SallyBench(std::unique_ptr<sally::Link> link, const sally::BoardFiles& files, TrafficLog* log);
     QString kind() const override { return QStringLiteral("sally"); }
     QString describe() const override { return m_link->describe(); }
