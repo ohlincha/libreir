@@ -25,7 +25,7 @@ public:
     QStringList resolutions() const override;
     ScanSettings defaults() const override;
     bool hasVacuum() const override { return false; }   // not from LibreIR yet
-    bool hasCheckSignal() const override { return false; }
+    bool hasCheckSignal() const override { return true; }
     QStringList unusedSettings() const override;
     QList<double> phaseResolutions() const override;
     bool simSampleIn() const override;
@@ -35,7 +35,9 @@ public:
     struct Round {
         QVector<sally::Param> params;
         QByteArray acquisition, processing;
+        QByteArray display;   // check signal only: sent with tag 0x07 after the processing block
     };
+    Round checkRound(const ScanSettings& s) const;   // one check-signal cycle
     Round gainRound(const ScanSettings& s, bool sample) const;   // the automatic gain's one-scan search
     Round runRound(const ScanSettings& s, bool sample, int gainCode) const;
     struct Geometry {

@@ -1534,7 +1534,8 @@ void MainWindow::showSpectra() {
     if (m_session.state()["shown"].toString() == "check") {
         const QJsonObject c = m_session.state()["check_signal"].toObject();
         m_readout->setText(QStringLiteral("single channel · peak amplitude %1 at point %2 · preview %3")
-                               .arg(c["peak_amplitude"].toDouble(), 0, 'f', 0).arg(c["peak_point"].toInt()).arg(c["previews"].toInt()));
+                               .arg(c["peak_amplitude"].toDouble(), 0, c["peak_amplitude"].toDouble() < 100 ? 'g' : 'f', c["peak_amplitude"].toDouble() < 100 ? 3 : 0)
+                               .arg(c["peak_point"].toInt()).arg(c["previews"].toInt()));
         return;
     }
     m_readout->setText(s.ordinate == kSingleChannel ? QStringLiteral("single channel") :

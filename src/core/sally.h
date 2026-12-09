@@ -84,6 +84,7 @@ enum Tag : quint32 {
     TagProcessing = 0x04,   // + 404 bytes
     TagFirmwareEnd = 0x05,  // + 1 word (boot only)
     TagRun = 0x06,          // + 1 word
+    TagDisplay = 0x07,      // + 48 bytes: the check signal's display (ints 0, 0, width 447, height 262; doubles at +0x18: 1, 4000, -1)
     TagUpload = 0x0b,       // + 1 word n, R 1 word, 152-byte parameter block, n floats
     TagMode = 0x12,         // + 1 word
     TagStartA = 0x68, TagReady = 0x6f, TagStartB = 0x79,   // no data; a sample run and the gain search start with 0x79, 0x68

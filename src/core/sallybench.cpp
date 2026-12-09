@@ -208,6 +208,22 @@ SallyBench::Round SallyBench::gainRound(const ScanSettings& s, bool sample) cons
     return r;
 }
 
+SallyBench::Round SallyBench::checkRound(const ScanSettings& s) const {
+    // as the vendor software sends it on Sally (seen): the gain search's blocks with continuous scanning (acquisition
+    // +0x24 = -1), the view at processing +0x04 (1024 interferogram, 2048 spectrum; LibreIR shows the spectrum) and
+    // the display block
+    Round r = gainRound(s, true);
+    putI(r.acquisition, 0x24, -1);
+    putI(r.processing, 0x04, 2048);
+    r.display = QByteArray(48, '\0');
+    putI(r.display, 0x08, 447);
+    putI(r.display, 0x0c, 262);
+    putD(r.display, 0x18, 1.0);
+    putD(r.display, 0x20, 4000.0);
+    putD(r.display, 0x28, -1.0);
+    return r;
+}
+
 SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int gainCode) const {
     Round r;
     const int chn = 1;   // front (the channel list is not offered yet)
@@ -342,6 +358,7 @@ bool SallyBench::round(const Round& r, bool gainSearch, bool sample, double* sig
     if (!m_drv.tag(TagParams, e) || !m_drv.word(qint32(p.size()), e) || !m_drv.block(p, e) || !m_drv.tag(TagAcquisition, e) ||
         !m_drv.block(r.acquisition, e) || !m_drv.tag(TagProcessing, e) || !m_drv.block(r.processing, e))
         return false;
+    if (!r.display.isEmpty() && (!m_drv.tag(TagDisplay, e) || !m_drv.block(r.display, e))) return false;
     if (!word1(TagBusy) || !word1(TagMessages) || !m_drv.tag(TagReady, e) || !m_drv.tag(TagStatusD4, e) ||
         !m_drv.readBlock(20, &st20, e))
         return false;
@@ -436,8 +453,45 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     return true;
 }
 
-bool SallyBench::checkSignal(const ScanSettings&, const Preview&, const std::atomic_bool&, int, QString* e) {
-    return fail(e, "Check signal is not available on Sally yet.");
+bool SallyBench::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
+                             QString* e) {
+    // the vendor software's cycle (seen, about every 0.3 s): the blocks and the display block, the run's start, then
+    // dc/d9 until a result waits, de, da, de; a cycle is finished before leaving
+    m_messages.clear();
+    if (!readCounters(nullptr, e)) return false;
+    const Round r = checkRound(s);
+    for (int n = 0; !stop && (count <= 0 || n < count); ++n) {
+        if (!round(r, false, true, nullptr, e)) return false;
+        QElapsedTimer clock;
+        clock.start();
+        for (;;) {
+            qint32 busy = 0, ready = 0;
+            if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
+                return false;
+            if (ready > 0) break;
+            if (clock.elapsed() > 20000) return fail(e, "no check-signal result from the bench (timed out)");
+            QThread::msleep(m_link->isSimulated() ? 1 : 50);
+        }
+        DataHeader h;
+        QVector<float> y;
+        if (!readCounters(nullptr, e) || !m_drv.readData(&h, &y, e) || !readCounters(nullptr, e)) return false;
+        if (h.points < 2 || y.size() != h.points) return fail(e, "the check-signal result is empty");
+        Spectrum sc;
+        sc.ordinate = kSingleChannel;
+        sc.title = "Check signal";
+        sc.x.resize(h.points);
+        sc.y.resize(h.points);
+        const double dx = (h.lastX - h.firstX) / (h.points - 1);
+        int at = 0;
+        for (int i = 0; i < h.points; ++i) {
+            sc.x[i] = h.firstX + dx * i;
+            sc.y[i] = y[i] * (h.scale != 0 ? h.scale : 1.0);
+            if (std::abs(sc.y[i]) > std::abs(sc.y[at])) at = i;
+        }
+        sc.meta["instrument"] = "Sally";
+        if (preview) preview(sc, std::abs(sc.y[at]), at);
+    }
+    return true;
 }
 
 bool SallyBench::vacuum(int, QString* e) { return fail(e, "Venting and evacuating Sally from LibreIR is not available yet."); }

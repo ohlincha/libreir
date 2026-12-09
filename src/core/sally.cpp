@@ -513,6 +513,10 @@ void BoardSimulator::process() {
             if (!need(404)) { done = false; break; }
             m_proc = take(404);
             break;
+        case TagDisplay:
+            if (!need(48)) { done = false; break; }
+            take(48);
+            break;
         case TagRun: case TagMode: case TagFirmwareEnd:
             if (!need(4)) { done = false; break; }
             takeWord();
@@ -583,6 +587,10 @@ void BoardSimulator::process() {
                 std::memcpy(&low, m_proc.constData() + 0x10, 8);
                 std::memcpy(&half, m_proc.constData() + 0x20, 8);
                 fft = qFromLittleEndian<qint32>(m_proc.constData() + 0x44);
+            }
+            if (high <= low) {   // a gain search or check signal: the whole range (shown from 400 to 7500)
+                low = 400;
+                high = 7500;
             }
             const double dx = half / (fft / 2.0);
             const int i0 = int(std::floor(low / dx)), i1 = int(std::ceil(high / dx));
