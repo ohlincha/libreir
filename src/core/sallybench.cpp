@@ -65,10 +65,13 @@ SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, Traf
         if (key == "GNS") m_toBench["GNS"] = m_toBench.value("SGN");
     }
     // acquisition modes: the vendor software's own list on Sally (not in the bench files); codes as seen in the blocks.
-    // Double sided, fast return is offered there too but not recorded yet.
     m_choices.insert("AQM", {{"SN", "Single sided"}, {"DN", "Double sided"}, {"SF", "Single sided, fast return"},
-                             {"SD", "Single sided, forward-backward"}, {"DD", "Double sided, forward-backward"}});
+                             {"SD", "Single sided, forward-backward"}, {"DD", "Double sided, forward-backward"},
+                             {"DF", "Double sided, fast return"}});
     for (const Choice& c : m_choices.value("AQM")) m_toBench["AQM"][c.code] = c.code;
+    // correlation: the vendor software's list on Sally; the bench's code goes into the acquisition block at +0x1c
+    m_choices.insert("CMA", {{"0", "No"}, {"1", "Around peak, low"}, {"2", "Around peak, high"}, {"3", "Full interferogram"}});
+    m_toBench["CMA"] = {{"0", "NO"}, {"1", "LO"}, {"2", "HI"}, {"3", "FUL"}};
 }
 
 // acquisition word at +0x14 of the acquisition block, by the mode's second letter (seen: N 4, F 1, D 3), and the mode the
@@ -93,7 +96,7 @@ ScanSettings SallyBench::defaults() const {
     s.gainSample = s.gainBackground = -1;
     s.beamsplitter = -1;
     s.acquisition = "SN";
-    s.phaseResolution = 32;
+    s.phaseResolution = 128;
     s.wantedHigh = 7899.85;
     s.wantedLow = 0;
     s.liveView = false;
@@ -102,9 +105,11 @@ ScanSettings SallyBench::defaults() const {
 
 QStringList SallyBench::unusedSettings() const {
     return {"beamsplitter", "filter", "preamp_sample", "preamp_background", "high_pass", "wait_ready", "trigger",
-            "correlation", "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
-            "phase_resolution"};
+            "wanted_high", "wanted_low", "delay_device", "delay_measure", "minutes",
+            };
 }
+
+QList<double> SallyBench::phaseResolutions() const { return {16, 32, 64, 128, 256}; }
 
 QStringList SallyBench::resolutions() const { return {"0.5", "1", "2", "4", "8", "16", "32"}; }
 
@@ -119,7 +124,10 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
     if (!inList("DTC", QString::number(s.detector))) return fail(why, "detector: one of the bench's");
     if (!inList("VEL", s.velocity)) return fail(why, "velocity: one of the bench's");
     if (!inList("LPF", s.lowPass)) return fail(why, "low-pass filter: one of the bench's");
-    if (!inList("AQM", s.acquisition)) return fail(why, "acquisition mode: SN, DN, SF, SD or DD");
+    if (!phaseResolutions().contains(s.phaseResolution) || s.phaseResolution < s.resolution)
+        return fail(why, "phase resolution: 16 to 256 cm-1, not finer than the resolution");
+    if (!inList("CMA", QString::number(s.correlation))) return fail(why, "correlation: 0 no, 1 around peak low, 2 around peak high, 3 full interferogram");
+    if (!inList("AQM", s.acquisition)) return fail(why, "acquisition mode: SN, DN, SF, SD, DD or DF");
     if (!inList("GNS", QString::number(s.gainSample)) || !inList("GNS", QString::number(s.gainBackground)))
         return fail(why, "gain: one of the bench's (-1 automatic)");
     if (s.repeat < 1 || s.repeat > 100) return fail(why, "repeat: 1 to 100");
@@ -127,11 +135,29 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
 }
 
 // ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
-int SallyBench::interferogramPoints(double resolution, double laser) {
-    // an even count: 0.9 laser / resolution sampling points plus 110, rounded to an even number
-    // (seen with laser 15799.71: 28550 at 0.5, 14330 at 1, 7220 at 2, 3664 at 4, 1888 at 8 cm-1)
-    return 2 * int(std::lround(0.45 * laser / resolution + 55));
+SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolution, bool twoSided, double laser) {
+    // as the vendor software works it out (seen with laser 15799.71, resolutions 0.25 to 32, phase resolutions 64 to 256,
+    // single and double sided): n = 0.9 laser / resolution sampling points; the phase interferogram has
+    // 1.8 laser / phase resolution points; a single-sided interferogram is n plus half the phase points, rounded down
+    // to an even count; a double-sided one 2n.
+    Geometry g;
+    const double n = 0.9 * laser / resolution;
+    const int base = int(std::floor(n));
+    g.phasePoints = int(std::floor(1.8 * laser / phaseResolution));
+    g.points = twoSided ? 2 * base : 2 * int(std::floor((base + g.phasePoints / 2.0) / 2));
+    g.centre = twoSided ? -base : -(g.phasePoints / 2);
+    // the start of acquisition: 7954 less the points before the centre (0.9 laser / phase resolution single sided,
+    // 0.9 laser / resolution double sided), rounded up to an even count
+    const double before = twoSided ? n : 0.9 * laser / phaseResolution;
+    g.start = 7954 - 2 * int(std::ceil(before / 2));
+    g.ftSize = 1024;
+    while (g.ftSize < 2 * base) g.ftSize *= 2;
+    g.phaseFt = 64;
+    while (g.phaseFt < g.phasePoints) g.phaseFt *= 2;
+    return g;
 }
+
+int SallyBench::interferogramPoints(double resolution, double laser) { return geometry(resolution, 128, false, laser).points; }
 
 // as the vendor software picks it: the peak of the one-scan search (a fraction of full scale, at the lowest gain);
 // the smallest step g with peak * 2^g / 0.9 >= 0.5, at most the top step (codes 0..n-1 of the list without
@@ -149,8 +175,7 @@ int SallyBench::autoGain(double peak, int listSize) {
 }
 
 int SallyBench::ftSize(int points) {
-    // twice the points after the 110 extra ones, up to a power of two (seen: 554 -> 1024, 998 -> 2048,
-    // 1888 -> 4096, 3664 -> 8192, 14330 -> 32768, 28550 -> 65536)
+    // of a single-sided interferogram at the default phase resolution (seen: 554 -> 1024 ... 28550 -> 65536)
     int n = 1024;
     while (n < 2 * (points - 110)) n *= 2;
     return n;
@@ -190,8 +215,8 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     const double half = laser / 2;
     const QString mode = m_choices.contains("AQM") && m_toBench["AQM"].contains(s.acquisition) ? s.acquisition : QStringLiteral("SN");
     const bool twoSided = mode.startsWith('D');
-    const int single = interferogramPoints(s.resolution, laser);
-    const int points = twoSided ? 2 * (single - 110) : single;   // seen: 3664 -> 7108 at 4 cm-1
+    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser);
+    const int points = geo.points;
     auto bench = [&](const char* list, const QString& ours, int dflt) {
         const QString c = code(list, ours);
         return c.isEmpty() ? dflt : c.toInt();
@@ -206,14 +231,14 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
                 {"SGP", 0},
                 {"SGW", 0},
                 {"XAS", 4},
-                {"SAS", twoSided ? 4398 : 7842}};   // seen: 7842 single sided, 4398 double sided
+                {"SAS", geo.start}};
     r.acquisition = QByteArray(108, '\0');
     putI(r.acquisition, 0x00, 3);
     putI(r.acquisition, 0x04, 7);
     putI(r.acquisition, 0x10, points);
     putI(r.acquisition, 0x14, modeWord(mode));
     putS(r.acquisition, 0x18, mode.toLatin1(), 4);
-    putS(r.acquisition, 0x1c, "NO", 4);
+    putS(r.acquisition, 0x1c, code("CMA", QString::number(s.correlation)).toLatin1(), 4);   // seen: NO, LO, HI, FUL
     putI(r.acquisition, 0x20, s.scans);
     putI(r.acquisition, 0x24, 1);
     putI(r.acquisition, 0x28, 60);
@@ -232,11 +257,11 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     putD(r.processing, 0x30, half);
     putD(r.processing, 0x38, half / 15798.0);
     putS(r.processing, 0x40, "B3", 4);
-    putI(r.processing, 0x44, ftSize(single));                    // the same for single and double sided (seen)
-    putI(r.processing, 0x48, twoSided ? -points / 2 : -111);    // seen: -111 single sided, -3554 double sided at 4 cm-1
+    putI(r.processing, 0x44, geo.ftSize);
+    putI(r.processing, 0x48, geo.centre);
     putS(r.processing, 0x4c, "ML", 4);
-    putI(r.processing, 0x50, 222);
-    putI(r.processing, 0x54, 256);
+    putI(r.processing, 0x50, geo.phasePoints);
+    putI(r.processing, 0x54, geo.phaseFt);
     putI(r.processing, 0x5c, 1);
     putS(r.processing, 0x60, "NO", 4);
     putS(r.processing, 0x84, "sample", 32);

@@ -88,13 +88,17 @@ calibrated one (`[CALIB] 1=15799.71`): the PC sends laser/2 for the channel in b
 Both start with `de` `de`; a background's gain search ends with `67` before its last `de`. At connect, after the boot:
 `d3`, `df`, `6b` (`CHK501=0`), `e1`.
 
-Interferogram points (seen at 0.5, 1, 2, 4, 8, 16 and 32 cm⁻¹): 2 × round(0.45 × laser / resolution + 55);
-FT size: the power of two at or above 2 × (points − 110).
-
 Acquisition modes (two letters at acquisition +0x18; S/D = single/double sided, N/F/D = normal, fast return,
-forward-backward): +0x14 = 4 (N), 1 (F), 3 (D). Double sided: points 2 × (single-sided points − 110), parameter SAS 4398
-instead of 7842, processing +0x48 = −points/2 instead of −111; FT size unchanged. The gain search uses the same mode,
-except that the forward-backward modes search single sided (SN).
+forward-backward; SN, DN, SF, SD, DD, DF): +0x14 = 4 (N), 1 (F), 3 (D). The gain search uses the same mode, except
+that the forward-backward modes search single sided (SN). Correlation: acquisition +0x1c = NO, LO (around peak, low),
+HI (around peak, high), FUL (full interferogram).
+
+Geometry (laser L = 15799.71, resolution r, phase resolution p; default p = 128; seen for r 0.25 to 32, p 64 to 256):
+n = 0.9 L / r; phase points P = floor(1.8 L / p) (processing +0x50), phase FT size the power of two at or above P
+(+0x54). Single sided: points = floor(n) + P/2 rounded down to even, centre (processing +0x48) = −floor(P/2).
+Double sided: points = 2 floor(n), centre = −floor(n). FT size (+0x44): the power of two (at least 1024) at or above
+2 floor(n). Parameter SAS = 7954 − (0.9 L / p single sided, n double sided) rounded up to an even number; the gain
+search keeps 2000 points, centre −2000, SAS 6953, XAS 2.
 
 ## Link adapter (LibreIR)
 
