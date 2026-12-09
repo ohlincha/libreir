@@ -547,7 +547,18 @@ void BoardSimulator::process() {
         }
         case TagStartA: case TagStartB: case TagReady: case TagPrepare: case TagReset: case 0xaaaaaaaau:
         case TagStartBackground: case TagBackgroundRun: case TagBackgroundGain:
-            if (t == TagStartA || t == TagStartBackground) ++m_runs;
+            if (t == TagStartA || t == TagStartBackground) {
+                ++m_runs;
+                m_polls = 0;
+                m_aborted = false;
+            }
+            break;
+        case TagStop:   // the current scan finishes, the result waits
+            m_polls = m_pollsPerRun;
+            break;
+        case TagAbort:   // the run is abandoned: no result, not busy
+            m_aborted = true;
+            m_runs = 0;
             break;
         case TagScanInfo: {
             out(0);
@@ -558,8 +569,13 @@ void BoardSimulator::process() {
         }
         case TagStatusD4: outBytes(QByteArray(20, '\0')); break;
         case TagVersion: out(0x100); break;
-        case TagDataReady: out(m_runs > 0 ? 1 : 0); break;
-        case TagBusy: out(0); break;
+        case TagDataReady: {
+            const bool ready = m_runs > 0 && m_polls >= m_pollsPerRun;
+            if (m_runs > 0 && !ready) ++m_polls;
+            out(ready ? 1 : 0);
+            break;
+        }
+        case TagBusy: out(m_runs > 0 && m_polls < m_pollsPerRun && !m_aborted ? 1 : 0); break;
         case TagCounters:   // as the board program answers: 1 + helpers, then one word per processor
             out(4); out(0); out(0); out(0); out(0); break;
         case TagMessages:

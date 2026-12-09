@@ -43,6 +43,9 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0x66 | — (before a background's blocks) | — |
 | 0x67 | — (after a background's gain search) | — |
 | 0x7f | — (a background run starts with 0x79, 0x7f; a sample run and the gain search with 0x79, 0x68) | — |
+| 0x07 | 48 bytes: the check signal's display (words 0, 0, 447, 262; doubles at +0x18: 1, 4000, −1) | — |
+| 0x69 | — (Stop: once, while polling; the board finishes the scan and delivers) | — |
+| 0x8d | — (Abort: after each 0xde while polling, until the board is idle) | — |
 | 0xc9 | — | one word, one double |
 | 0xd3 | — | one word |
 | 0xd4 | — | 20 bytes |
@@ -52,6 +55,12 @@ virtual machine against a stand-in link library that logs every call (2026-12-08
 | 0xde | — | a count C, then max(C, 1) words (C = 4 seen; the first word is a counter) |
 | 0xdf | — | length, text |
 | 0xe1 | — | a count, then the messages |
+
+Polling while a run is under way (seen): `dc`, `d9`; when a result waits `de`, `da`; else `de`, `de`, `e1` and again.
+
+Check signal (seen, about every 0.3 s): `de` once, then per cycle `12 6 2 3 4 7 dc e1 6f d4 de e1 79 68 de e1`, poll
+`dc`/`d9`, `de`, `da`, `de`. The blocks are the gain search's with acquisition +0x24 = −1 and processing +0x04 = 1024
+(interferogram view) or 2048 (spectrum view); the view does not change the display block.
 
 Block 0x04 +0x00 is the result type (`TR`), +0x04 the kind of run (32 sample, 6 background, 0 gain search), +0x38 the
 laser/2 over 15798.0.

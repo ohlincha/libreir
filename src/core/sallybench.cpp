@@ -400,6 +400,10 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
     QElapsedTimer clock;
     clock.start();
     const double est = s.estimateSeconds();
+    // the vendor software's polling (seen): dc, d9; a result waits: de, then da; else de, de, e1. Stop: 0x69 once after
+    // the two de's, then the board finishes the scan and delivers. Abort: 0x8d after each de until the board is idle.
+    bool stopSent = false;
+    QElapsedTimer abortClock;
     for (;;) {
         qint32 busy = 0, ready = 0;
         if (!m_drv.tag(TagBusy, e) || !m_drv.readWord(&busy, e) || !m_drv.tag(TagDataReady, e) || !m_drv.readWord(&ready, e))
@@ -408,13 +412,25 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
             if (!readCounters(nullptr, e)) return false;
             break;
         }
-        if (run.abort && *run.abort) return fail(e, "aborted");
-        if (stop) return fail(e, "stopped (Sally keeps no partial result yet)");
+        const bool aborting = run.abort && *run.abort;
+        if (aborting && abortClock.isValid() && busy == 0) return fail(e, "aborted");
+        for (int i = 0; i < 2; ++i) {
+            if (!readCounters(nullptr, e)) return false;
+            if (aborting && !m_drv.tag(TagAbort, e)) return false;
+        }
+        if (aborting && !abortClock.isValid()) abortClock.start();
+        if (aborting && abortClock.elapsed() > 30000) return fail(e, "aborted (the bench did not confirm)");
+        if (stop && !stopSent && !aborting) {
+            if (!m_drv.tag(TagStop, e)) return false;
+            stopSent = true;
+            if (m_log) m_log->note("Sally: stop requested (the current scan is finished and delivered)");
+        }
+        if (!readMessages(e)) return false;
         if (progress) progress(int(std::min(0.99, clock.elapsed() / 1000.0 / std::max(1.0, est)) * s.scans), s.scans, st);
         if (clock.elapsed() > 60000 + 3000 * est)
             return fail(e, m_messages.isEmpty() ? QStringLiteral("no result from the bench (timed out)")
                                                 : "no result from the bench; it reported: " + m_messages.join("; "));
-        QThread::msleep(m_link->isSimulated() ? 1 : 200);
+        QThread::msleep(m_link->isSimulated() ? 1 : 100);
     }
     DataHeader h;
     QVector<float> y;
@@ -430,6 +446,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
         out.y[i] = y[i] * (h.scale != 0 ? h.scale : 1.0);
     }
     out.meta["scans"] = s.scans;
+    if (stopSent) out.meta["stopped"] = true;   // fewer scans than asked for (the board does not report how many)
     out.meta["resolution"] = s.resolution;
     out.meta["instrument"] = "Sally";
     *sc = out;

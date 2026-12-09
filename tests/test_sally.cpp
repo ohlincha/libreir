@@ -246,6 +246,52 @@ private slots:
         QCOMPARE(c.display.toHex(), QByteArray("0000000000000000bf010000060100000000000000000000000000000000f03f000000000040af40000000000000f0bf"));
     }
 
+    void stopAndAbort() {
+        // polling as recorded with a slow run: dc d9 de de e1 ...; Stop: one 0x69 after the two de's, then the result;
+        // Abort: 0x8d after each de until the board is idle, no result
+        auto sim = std::make_unique<BoardSimulator>();
+        BoardSimulator* board = sim.get();
+        BoardFiles f;
+        f.options = kOptions;
+        f.boot = QByteArray(200, '\x37');
+        f.firmware.insert("fw", "1\r\nUIB2.09\r\nfw\r\n:00000001FF\r\n");
+        SallyBench b(std::move(sim), f, nullptr);
+        QJsonObject id;
+        QString e;
+        QVERIFY2(b.connectBench(&id, &e), qPrintable(e));
+        board->clearTags();
+        ScanSettings s = b.defaults();
+        s.gainSample = 1;   // no gain search
+        board->setPollsPerRun(1000);
+        std::atomic_bool stop{false}, abort{false};
+        Bench::Run run;
+        run.sample = true;
+        int polls = 0;
+        auto progress = [&](int, int, const BenchStatus&) {
+            if (++polls == 3) stop = true;
+        };
+        QByteArray file;
+        Spectrum sc;
+        QVERIFY2(b.measure(s, run, progress, stop, &file, &sc, &e), qPrintable(e + " " + board->tags().join(' ').right(200)));
+        QVERIFY(sc.meta["stopped"].toBool());
+        QString t = board->tags().join(' ');
+        QVERIFY2(t.contains("dc d9 de de e1 dc d9 de de e1 dc d9 de de 69 e1 dc d9 de da"), qPrintable(t));
+        QCOMPARE(t.count(" 69"), 1);
+        // abort
+        board->clearTags();
+        stop = false;
+        polls = 0;
+        run.abort = &abort;
+        auto progress2 = [&](int, int, const BenchStatus&) {
+            if (++polls == 2) abort = true;
+        };
+        QVERIFY(!b.measure(s, run, progress2, stop, &file, &sc, &e));
+        QCOMPARE(e, QString("aborted"));
+        t = board->tags().join(' ');
+        QVERIFY2(t.endsWith("dc d9 de de e1 dc d9 de 8d de 8d e1 dc d9"), qPrintable(t));
+        QVERIFY(!t.contains("da"));
+    }
+
     void acquisitionModes() {
         // as recorded at 4 cm-1: (mode, run points, +0x14, SAS, processing +0x48, gain search mode)
         BoardFiles f;
