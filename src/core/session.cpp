@@ -160,6 +160,7 @@ QJsonObject Session::commandHelp() {
                   "not retried"},
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
+        {"microscope", "set=ir|vis|refl|trans | read=panel|light: the bench's IR microscope (Selene; a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
@@ -218,12 +219,14 @@ QJsonObject Session::state() const {
                                  m_settings.backgroundKey();
     }
     o["background"] = bg;
+    if (m_driver && m_driver->hasMicroscope()) o["microscope"] = m_scope;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", phaseList(m_driver.get())},
                                     {"choices", harry::choicesToJson(m_choices)},
                                     {"vacuum", !m_driver || m_driver->hasVacuum()},
                                     {"check_signal", !m_driver || m_driver->hasCheckSignal()},
+                                    {"microscope", m_driver && m_driver->hasMicroscope()},
                                     {"unused", QJsonArray::fromStringList(m_driver ? m_driver->unusedSettings() : QStringList())},
                                     {"defaults", (m_driver ? m_driver->defaults() : ScanSettings()).toJson()}};
     if (!m_method.isEmpty())
@@ -261,6 +264,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "abort") return cmdAbort(r);
     if (cmd == "check_signal") return cmdCheckSignal(r);
     if (cmd == "vacuum") return cmdVacuum(r);
+    if (cmd == "microscope") return cmdMicroscope(r);
     if (cmd == "spectrum") return ok({{"spectrum", shown().toJson(r["points"].toBool(true))}});
     if (cmd == "open") return cmdOpen(r);
     if (cmd == "save") return cmdSave(r);
@@ -427,6 +431,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         }
         m_driver = std::move(drv);
         m_identity = id;
+        m_scope = {};
         m_status = st;
         m_statusTime = nowEpoch();
         m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
@@ -665,6 +670,29 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
     });
     emit event({{"kind", "vacuum"}, {"part", part}, {"action", action}});
     return ok({{"job", "vacuum"}, {"started", true}, {"code", code}});
+}
+
+// Selene's microscope: IR / visible and reflection / transmission, as the buttons on its base; the panel read gives the
+// state the buttons set (8 bits; their meaning is not known yet: shown as read)
+QJsonObject Session::cmdMicroscope(const QJsonObject& r) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
+    if (m_busy) return err("busy with " + m_job);
+    if (!isConnected()) return err("not connected");
+    if (!m_driver->hasMicroscope()) return err("no microscope on this bench");
+    const QString set = r["set"].toString(), read = r["read"].toString();
+    const QString what = !set.isEmpty() ? set : read;
+    if (!QStringList{"ir", "vis", "refl", "trans"}.contains(set) && !QStringList{"panel", "light"}.contains(read))
+        return err("set=ir|vis|refl|trans or read=panel|light");
+    startJob("microscope", [this, what, set](QString* e) {
+        QString answer;
+        if (!m_driver->microscope(what, &answer, e)) return false;
+        QMutexLocker l(&m_mutex);
+        if (set == "ir" || set == "vis") m_scope["view"] = set;
+        if (set == "refl" || set == "trans") m_scope["mode"] = set;
+        m_scope[what == "light" ? "light" : what == "panel" ? "panel" : "answer"] = answer;
+        return true;
+    });
+    return ok({{"job", "microscope"}, {"started", true}, {"what", what}});
 }
 
 QJsonObject Session::cmdAbort(const QJsonObject& r) {
