@@ -5,13 +5,22 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.5.0](https://github.com/ohlincha/libreir/releases/latest)** (8 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.1](https://github.com/ohlincha/libreir/releases/latest)** (9 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.5.1: more of Sally (simulator)
+
+- Sally's settings as on the original software: all six acquisition modes (single/double sided, normal, fast return,
+  forward-backward), the four correlation modes and the phase resolution (16 to 256 cm⁻¹, default 128), with the
+  interferogram sizes worked out the same way (checked against 13 recorded runs from 0.25 to 32 cm⁻¹).
+- **Check signal** on Sally, as the original software does it (a fast single-scan preview, repeated).
+- **Stop** on Sally ends the run after the current scan and keeps the result; **Abort** abandons it.
+- Untested on Sally itself (the link adapter is not built yet).
 
 ## New in 0.5.0: Sally (simulator)
 
@@ -24,8 +33,8 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
   finds the link speed and which cable pin does what by itself at each connect, and has a loopback self-test; the
   adapter itself is not built or tried on Sally yet. Until then, **Sally (simulator)** runs every measurement the way LibreIR will run it on Sally: the same commands in
   the same order as the original software (worked out from it; see `protocols/sally.md`), with a simulated board and
-  a polystyrene test film. Settings Sally does not have are not shown; vacuum and Check signal are not offered for
-  Sally yet.
+  a polystyrene test film. Settings Sally does not have are not shown; vacuum is not offered for Sally (the original
+  software has no vacuum control for it either).
 - **Untested on Sally.** Harry is unchanged (the program now drives either bench through one interface).
 
 ## New in 0.4.8

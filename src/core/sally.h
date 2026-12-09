@@ -87,6 +87,8 @@ enum Tag : quint32 {
     TagDisplay = 0x07,      // + 48 bytes: the check signal's display (ints 0, 0, width 447, height 262; doubles at +0x18: 1, 4000, -1)
     TagUpload = 0x0b,       // + 1 word n, R 1 word, 152-byte parameter block, n floats
     TagMode = 0x12,         // + 1 word
+    TagStop = 0x69,         // no data: finish the current scan and deliver (the operator's Stop; seen once, while polling)
+    TagAbort = 0x8d,        // no data: abandon the run (the operator's Abort; seen after each 0xde while polling)
     TagStartA = 0x68, TagReady = 0x6f, TagStartB = 0x79,   // no data; a sample run and the gain search start with 0x79, 0x68
     TagStartBackground = 0x7f,  // a background run: 0x79, 0x7f
     TagBackgroundRun = 0x66,    // before a background's blocks
@@ -170,6 +172,7 @@ public:
     void setMemoryMB(int mb) { m_memMB = mb; }
     void setSample(bool in) { m_sample = in; }   // a polystyrene film in the beam
     void setPeak(double p) { m_peak = p; }        // the gain search's answer (fraction of full scale)
+    void setPollsPerRun(int n) { m_pollsPerRun = n; }   // 0xd9 polls before a run's result waits (0: at once)
     bool sampleIn() const { return m_sample; }
     QStringList benchCommands() const { return m_benchCommands; }   // texts received with 0x6b
     QVector<Param> lastParams() const { return m_params; }
@@ -200,6 +203,8 @@ private:
     QByteArray m_acq, m_proc;
     QString m_firmwareName;
     int m_runs = 0;
+    int m_pollsPerRun = 0, m_polls = 0;
+    bool m_aborted = false;
     bool m_started = false;
     int m_uploadCount = 0;
     bool m_sample = false;
