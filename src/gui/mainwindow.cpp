@@ -155,6 +155,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     m_stack->addWidget(m_login);
     m_stack->addWidget(m_main);
     setCentralWidget(m_stack);
+    showPage(m_login);
     m_recorder = new UsageRecorder(&m_session, this);
     m_session.setRequireUser(true);
     connect(m_login, &LoginPage::signIn, this, &MainWindow::signIn);
@@ -288,6 +289,7 @@ QWidget* MainWindow::buildHeader() {
     m_pillName->setObjectName("pillName");
     m_pillModel = new QLabel;
     m_pillModel->setObjectName("pillModel");
+    m_pillModel->setMinimumWidth(30);   // a long job name is cut, never widens the window (1536x864 at 125 %)
     pl->addWidget(m_dot);
     pl->addWidget(m_pillName);
     pl->addWidget(m_pillModel);
@@ -304,6 +306,7 @@ QWidget* MainWindow::buildHeader() {
     auto* vl = new QHBoxLayout(vac);
     vl->setContentsMargins(6, 2, 6, 2);
     m_vacLabel = label("", "info");
+    m_vacLabel->setMinimumWidth(60);   // cut when the header is full; the panel has the vacuum in full
     vl->addWidget(m_vacLabel);
     connect(vac, &ClickFrame::clicked, this, [this] {
         QMenu m(this);
@@ -353,6 +356,7 @@ QWidget* MainWindow::buildCentre() {
     m_title = label("No measurement yet", "title");
     m_readout = new QLabel;
     m_readout->setProperty("role", "mono");
+    m_readout->setMinimumWidth(40);   // a long readout is cut, never widens the window past the screen
     m_readout->setTextFormat(Qt::RichText);
     head->addWidget(m_title);
     head->addStretch(1);
@@ -701,9 +705,8 @@ QWidget* MainWindow::buildPanel() {
     m_changer = new QWidget;
     {
         auto* cv = new QVBoxLayout(m_changer);
-        cv->setContentsMargins(0, 4, 0, 0);
+        cv->setContentsMargins(0, 0, 0, 0);   // no heading of its own: the panel fits at 1536x864, 125 %
         cv->setSpacing(6);
-        cv->addWidget(section("Sample changer"));
         auto* cf = new QFormLayout;
         cf->setHorizontalSpacing(10);
         cf->setVerticalSpacing(6);
@@ -711,8 +714,8 @@ QWidget* MainWindow::buildPanel() {
         m_rpo = new QComboBox;
         m_spo->setToolTip("The changer position measured as the sample.");
         m_rpo->setToolTip("The changer position measured as the background.");
-        cf->addRow(label("Sample", "muted"), m_spo);
-        cf->addRow(label("Background", "muted"), m_rpo);
+        cf->addRow(label("Sample at", "muted"), m_spo);
+        cf->addRow(label("Background at", "muted"), m_rpo);
         cv->addLayout(cf);
         connect(m_spo, QOverload<int>::of(&QComboBox::activated), this,
                 [this] { run({{"cmd", "set"}, {"sample_position", m_spo->currentData().toString().toInt()}}); });
@@ -1222,9 +1225,38 @@ void MainWindow::seleneTestDialog() {
     d.exec();
 }
 
-void MainWindow::healthDialog() {
-    HealthDialog d(&m_session, this);
-    d.exec();
+// The window's minimum is the page shown, not the largest of both: the hidden page (sized before it was ever laid out)
+// held the window taller than the screen at 1536x864, 125 %
+void MainWindow::showPage(QWidget* page) {
+    const QSize before = size();
+    for (int i = 0; i < m_stack->count(); ++i) {
+        QWidget* p = m_stack->widget(i);
+        p->setSizePolicy(p == page ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                         p == page ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
+    m_stack->setCurrentWidget(page);
+    m_stack->updateGeometry();
+    if (!isVisible()) return;
+    // a page laid out while hidden keeps a stale minimum until it is shown, and the window grows by it: once the shown
+    // page has its own minimum, keep the window's size unless that needs more
+    QTimer::singleShot(0, this, [this, before] {
+        if (isMaximized() || isFullScreen()) return;
+        for (QLayout* l : m_stack->currentWidget()->findChildren<QLayout*>()) l->invalidate();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        layout()->invalidate();
+        layout()->activate();   // the window's own minimum follows (it is what holds the window)
+        resize(before.expandedTo(minimumSizeHint()));
+    });
+}
+
+void MainWindow::healthDialog() {   // not modal: Stop and the rest of the window stay at hand while it is open
+    if (!m_healthDlg) {
+        m_healthDlg = new HealthDialog(&m_session, this);
+        m_healthDlg->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_healthDlg->show();
+    m_healthDlg->raise();
+    m_healthDlg->activateWindow();
 }
 
 void MainWindow::showNetworkHelp() {
@@ -1608,7 +1640,7 @@ void MainWindow::advancedDialog() {
         for (QLabel* l : rangeSecs) l->setVisible(!unused.contains("wanted_high"));
     }
     for (auto it = w.begin(); it != w.end(); ++it) {
-        it.value()->setFixedWidth(optic.contains(it.key()) ? 285 : sig.contains(it.key()) ? 135 : 270);
+        it.value()->setFixedWidth(optic.contains(it.key()) ? 250 : sig.contains(it.key()) ? 135 : 270);   // fits 1536x864 at 125 %
         if (auto* c = qobject_cast<QComboBox*>(it.value())) c->view()->setMinimumWidth(320);
     }
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
@@ -1745,7 +1777,9 @@ void MainWindow::refresh() {
     }
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)
-                                : bench["state"].toString() == "IDL" ? QStringLiteral("ready") : bench["state"].toString().toLower();
+                         : bench["state"].toString() == "IDL"
+                             ? (st["health"].toObject()["level"].toString() == "red" ? QStringLiteral("idle") : QStringLiteral("ready"))
+                             : bench["state"].toString().toLower();
     m_pillModel->setText(connected && !simulated && !id["serial"].toString().isEmpty() ? "SN " + id["serial"].toString() + " · " + what : what);
     m_pillModel->setVisible(!what.isEmpty());
     const bool connecting = busy && job == "connect";
@@ -1776,8 +1810,8 @@ void MainWindow::refresh() {
     for (QWidget* w : QList<QWidget*>{m_vacSection, m_vacSample, m_ventS, m_evacS}) w->setVisible(hasVac);
     m_check->setVisible(caps["check_signal"].toBool(true));
     m_unit->setEnabled(!caps["unused"].toArray().contains(QJsonValue("minutes")));   // Sally counts scans only
-    m_vacLabel->setText("Sample compartment: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
-                        " · bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
+    m_vacLabel->setText("Sample: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
+                        " · Bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
     m_vacSample->setText(connected ? vac(bench["vacuum_sample"].toString(), bench["pressure_sample_hpa"]) : QStringLiteral("—"));
     m_vacBench->setText(connected ? vac(bench["vacuum_bench"].toString(), bench["pressure_bench_hpa"]) : QStringLiteral("—"));
     for (QPushButton* b : {m_ventS, m_evacS, m_ventB, m_evacB}) b->setEnabled(connected && !busy);
@@ -1822,10 +1856,11 @@ void MainWindow::refresh() {
         }
     }
     {   // the sample changer
-        const bool has = !caps["unused"].toArray().contains(QJsonValue("sample_position"));
+        // only a connected bench with a changer (not connected, the capabilities are empty: no changer either)
+        const QJsonArray pos = caps["choices"].toObject()["SNR"].toArray();
+        const bool has = connected && !pos.isEmpty() && !caps["unused"].toArray().contains(QJsonValue("sample_position"));
         m_changer->setVisible(has);
         if (has) {
-            const QJsonArray pos = caps["choices"].toObject()["SNR"].toArray();
             if (!m_spo->hasFocus()) fillChoices(m_spo, pos, QString::number(s["sample_position"].toInt()));
             if (!m_rpo->hasFocus()) fillChoices(m_rpo, pos, QString::number(s["background_position"].toInt()));
         }
@@ -2008,7 +2043,7 @@ void MainWindow::showSpectra() {
     m_title->setText(s.title);
     if (m_session.state()["shown"].toString() == "check") {
         const QJsonObject c = m_session.state()["check_signal"].toObject();
-        m_readout->setText(QStringLiteral("single channel · peak amplitude %1 at point %2 · preview %3")
+        m_readout->setText(QStringLiteral("single channel · peak %1 at point %2 · preview %3")
                                .arg(c["peak_amplitude"].toDouble(), 0, c["peak_amplitude"].toDouble() < 100 ? 'g' : 'f', c["peak_amplitude"].toDouble() < 100 ? 3 : 0)
                                .arg(c["peak_point"].toInt()).arg(c["previews"].toInt()));
         return;
@@ -2054,7 +2089,7 @@ void MainWindow::signIn(const User& user, bool admin) {
     QString e;
     if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) QMessageBox::warning(this, "Usage log", e);
     m_lastInput = QDateTime::currentDateTime();
-    m_stack->setCurrentWidget(m_main);
+    showPage(m_main);
     message({});
     updateForUser();
     refreshMethods();
@@ -2103,7 +2138,7 @@ void MainWindow::signOut(const QString& how) {
     m_showBaseline = false;
     m_tabs->setCurrentIndex(0);
     message({});
-    m_stack->setCurrentWidget(m_login);
+    showPage(m_login);
     m_login->reload(m_session.dataRoot(), instrumentName());
     updateForUser();
     refresh();

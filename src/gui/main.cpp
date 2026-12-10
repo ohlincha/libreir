@@ -11,6 +11,7 @@
 #include "gui/theme.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QHelpEvent>
 #include <QTextDocument>
 #include <QToolTip>
@@ -144,9 +145,11 @@ int main(int argc, char** argv) {
             const QString fault = mode.section(':', 1, 1);
             if (!fault.isEmpty())
                 QTimer::singleShot(ms - 3000, &w, [&w, fault] { w.session()->handle({{"cmd", "sim"}, {"fault", fault}}); });
-            QTimer::singleShot(ms - 600, &w, [grabTop] {
-                grabTop("-health");
-                while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            QTimer::singleShot(ms - 600, &w, [&w, p] {   // the dialog is not modal
+                if (auto* d = w.findChild<QDialog*>("healthDialog")) {
+                    d->grab().save(QString(p[0]).replace(".png", "-health.png"));
+                    d->close();
+                }
             });
             QTimer::singleShot(ms - 1500, &w, [&w] {
                 for (QAction* a : w.findChildren<QAction*>())

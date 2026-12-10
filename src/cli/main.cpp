@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
         ApiClient c(server);
         QJsonObject resp;
         QString e;
-        if (kJobs.contains(cmd) && !args.contains("wait")) req["wait"] = true;
+        if (!args.contains("wait")) req["wait"] = true;   // the server waits only for what starts a job
         if (!c.request(req, &resp, &e, 600000)) return fail(e + " (is LibreIR running? or: LibreIRCLI serve)");
         print(resp);
         return resp["ok"].toBool() ? 0 : 1;
@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "check_signal" && !req.contains("count")) req["count"] = 3;   // in this process: not endless
     QJsonObject r = s.handle(req);
-    if (r["ok"].toBool() && kJobs.contains(cmd)) {
+    if (r["ok"].toBool() && (kJobs.contains(cmd) || r["started"].toBool())) {   // any job (health check, sim fault ...)
         s.waitIdle(600000);
         const QJsonObject st = s.state();
         r = {{"ok", st["last_ok"].toBool()}, {"job", cmd}, {"state", st}};

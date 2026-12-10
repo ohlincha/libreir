@@ -316,19 +316,23 @@ QJsonObject Session::handle(const QJsonObject& r) {
         return ok({{"health", state()["health"]}});
     }
     if (cmd == "sim") {
+        // the worker replaces the driver while connecting: nothing here touches it then; the whole request is checked
+        // before any of it is applied
+        if (m_busy && m_job == "connect") return err("busy with connect");
         if (!m_driver || !m_driver->isSimulated()) return err("not connected to the simulator");
-        if (r.contains("sample")) m_driver->setSimSample(r["sample"].toBool());
+        const QString f = r["fault"].toString();
         if (r.contains("fault")) {
-            const QString f = r["fault"].toString();
             if (!QStringList{"none", "warning", "error"}.contains(f)) return err("fault=none|warning|error");
             if (m_busy) return err("busy with " + m_job);
-            m_simFault = f;
-            startJob("health", [this, f](QString* e) {   // on the worker, which also runs the simulator
-                m_driver->setSimFault(f);
-                return m_driver->checkHealth(e);
-            });
         }
-        return ok({{"sample", m_driver->simSampleIn()}, {"fault", m_simFault}});
+        if (r.contains("sample")) m_driver->setSimSample(r["sample"].toBool());   // the film may go in or out during a run
+        if (!r.contains("fault")) return ok({{"sample", m_driver->simSampleIn()}, {"fault", m_simFault}});
+        m_simFault = f;
+        startJob("health", [this, f](QString* e) {   // on the worker, which also runs the simulator
+            m_driver->setSimFault(f);
+            return m_driver->checkHealth(e);
+        });
+        return ok({{"job", "health"}, {"started", true}, {"sample", m_driver->simSampleIn()}, {"fault", m_simFault}});
     }
     if (cmd == "log") {
         QJsonArray a;

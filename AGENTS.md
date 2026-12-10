@@ -57,9 +57,9 @@ LibreIRCLI convert run.0 run.jdx
 | `open` / `save` | `path` | spectrometer, JCAMP-DX or CSV / CSV or JCAMP-DX |
 | `operator`, `sample` | `name` | `operator`: files go to `<data>/<operator>/<date>/`; refused while the program has a signed-in user |
 | `health` | [`check` (true)] | the bench's health (also `state.health`): `level` grey/green/yellow/red, `parts` (source, laser, interferometer, ...: state, values, advice); `check` reads it from the bench again (a job) |
-| `sim` | `sample` (true/false), `fault` (none, warning, error) | the simulator's test film in or out; a simulated warning or fault |
+| `sim` | `sample` (true/false), `fault` (none, warning, error) | the simulator's test film in or out; a simulated warning or fault (a job: the health is read again) |
 | `log` | [`since`] | every request and answer |
 | `wait` | | until the job is done |
 
-With `--remote`, job commands wait until they finish (`check_signal` without `count` runs until a `stop`; in a
+With `--remote`, job commands (also `health` with `check` and `sim` with `fault`) wait until they finish (`check_signal` without `count` runs until a `stop`; in a
 one-shot `LibreIRCLI check_signal` it makes 3 previews).
