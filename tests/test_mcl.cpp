@@ -77,7 +77,7 @@ private slots:
     }
 
     void moveOnSimulator() {
-        Stage st{simulatorPort(20), Config()};
+        Stage st{simulatorPort(0.05), Config()};
         QString e;
         QVERIFY2(st.open(&e), qPrintable(e));
         double x = -1, y = -1;
@@ -124,7 +124,7 @@ private slots:
     void session() {
         QTemporaryDir d;
         Session s(d.path());
-        s.setSimTimeScale(20);
+        s.setSimTimeScale(0.05);
         QVERIFY(!s.handle({{"cmd", "stage"}, {"x", 10}})["ok"].toBool());
         QJsonObject r = s.handle({{"cmd", "stage"}, {"connect", "sim"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));

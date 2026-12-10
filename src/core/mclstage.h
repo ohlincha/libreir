@@ -59,7 +59,7 @@ public:
 };
 
 std::unique_ptr<Port> serialPort(const QString& name);
-std::unique_ptr<Port> simulatorPort(double timeScale = 1);   // a stage that moves at its set speed
+std::unique_ptr<Port> simulatorPort(double timeScale = 1);   // a stage that moves at its set speed (time scale 0.05: 20x faster)
 
 class Stage {
 public:

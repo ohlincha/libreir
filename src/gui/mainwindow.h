@@ -96,6 +96,17 @@ private:
     QWidget* m_scopeBox = nullptr;
     QComboBox* m_beamBox = nullptr;
     QPushButton *m_scopeIr = nullptr, *m_scopeVis = nullptr, *m_scopeRefl = nullptr, *m_scopeTrans = nullptr;
+    // its stage: position, joystick, arrow moves by a step, go to X/Y (µm)
+    QWidget* m_stageBox = nullptr;
+    QLabel *m_stagePos = nullptr, *m_stageNone = nullptr;
+    QPushButton *m_joyBtn = nullptr, *m_goBtn = nullptr;
+    QList<QPushButton*> m_jog;
+    QComboBox* m_stepBox = nullptr;
+    QDoubleSpinBox *m_goX = nullptr, *m_goY = nullptr;
+    QTimer* m_stageTimer = nullptr;
+    bool m_stageTried = false;   // once per bench connection, once someone is signed in
+    void connectStage();
+    void pollStage();
     class QAction* m_hideLeft = nullptr;
     QMenu* m_userMenu = nullptr;
     // users
