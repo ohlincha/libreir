@@ -10,7 +10,9 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   private spectrometer files when they are on this machine (`LIBREIR_SPEC_FILES`), and skips otherwise.
 - Never send a request the vendor software was not seen to send (`harry::checkRequest`: Harry's capture and the vendor software 6.5/7.0 against
   the emulator); BRK=1 (Abort; its answer crashed the vendor software on Harry) only as the operator's explicit Abort; nothing
-  without the operator's action. Untested on the real bench: say so in README.md and one "Tested with" line in About. Request golden tests: `tests/test_requests.cpp`
+  without the operator's action. The one exception: the administrator's command line (0.7.2, Diagnostics → Command;
+  Session `direct`, admin only, every command in the session log) sends `cmd.htm?WRK=8&UNI=<NAME>%3d<value>` as typed
+  (`harry::directRequest`, `HarryDriver::directCommand`), as the vendor software's own direct-command entry does. Untested on the real bench: say so in README.md and one "Tested with" line in About. Request golden tests: `tests/test_requests.cpp`
   (parameter strings only).
 - Raw captures and recorded spectrometer files stay private (niobium `~/LibreTap-from-laptop/`); never publish them or the vendor's documents.
 - `LibreIRCLI emulate --http PORT [--pages DIR]` serves the simulator as a real HTTP bench (for running the vendor software in a VM

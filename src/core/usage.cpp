@@ -320,6 +320,7 @@ void UsageRecorder::onEvent(const QJsonObject& e) {
         const QString n = e["action"].toString() == "vent" ? QStringLiteral("bench vented") : QStringLiteral("bench evacuated");
         if (!m_row.notes.contains(n)) m_row.notes << n;
     }
+    else if (k == "direct_command" && !m_row.notes.contains("direct commands")) m_row.notes << "direct commands";
     if (k != "vacuum_state") m_row.end = QDateTime::currentDateTime();   // polling is not activity
     if (k != "vacuum_state" || e["sample"].toString().contains("vent") || e["bench"].toString().contains("vent"))
         usage::upsert(m_root, m_row);

@@ -57,6 +57,38 @@ private slots:
         QVERIFY(!s.handle({{"cmd", "operator"}, {"name", "Someone"}})["ok"].toBool());
     }
 
+    void directCommandNeedsAdmin() {   // 0.7.2: the administrator's command line
+        QCOMPARE(harry::directRequest("msr56=4"), QStringLiteral("/cmd.htm?WRK=8&UNI=MSR56%3d4"));
+        QCOMPARE(harry::directRequest(" MSR56 = 4 "), QStringLiteral("/cmd.htm?WRK=8&UNI=MSR56%3d4"));
+        QCOMPARE(harry::directRequest("ITC"), QStringLiteral("/cmd.htm?WRK=8&UNI=ITC"));
+        for (const char* bad : {"", "=4", "MSR56=4&BRK=1", "a b", "MSR56=4=5", "../x", "X"})
+            QVERIFY2(harry::directRequest(bad).isEmpty(), bad);
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QVERIFY(connectSim(s));
+        s.setRequireUser(true);
+        s.setUser("Anna Berg", "anna-berg", false);
+        QJsonObject r = s.handle({{"cmd", "direct"}, {"command", "MSR56=4"}});
+        QVERIFY(!r["ok"].toBool());
+        QVERIFY(r["error"].toString().contains("administrator"));
+        QVERIFY(!s.state().contains("direct"));
+        bool sent = false;
+        for (const auto& en : s.log()->since(0, 100000)) sent |= en.kind == "out" && en.text.contains("UNI=MSR");
+        QVERIFY(!sent);
+        s.setUser("Admin", "admin", true);
+        QVERIFY(!s.handle({{"cmd", "direct"}, {"command", "MSR56=4&BRK=1"}})["ok"].toBool());
+        r = s.handle({{"cmd", "direct"}, {"command", "MSR56=4"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.waitIdle(20000));
+        const QJsonArray d = s.state()["direct"].toArray();
+        QCOMPARE(d.size(), 1);
+        QCOMPARE(d[0].toObject()["command"].toString(), QStringLiteral("MSR56=4"));
+        QVERIFY(d[0].toObject().contains("answer"));
+        for (const auto& en : s.log()->since(0, 100000)) sent |= en.kind == "out" && en.text.contains("UNI=MSR56%3d4");
+        QVERIFY(sent);
+        QVERIFY(s.state()["capabilities"].toObject()["direct_command"].toBool());
+    }
+
     void defaultsAtSignInAndOut() {   // 0.4.5: every session starts from the defaults, admin-level ones included
         QTemporaryDir dir;
         Session s(dir.path());

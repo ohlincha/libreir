@@ -5,7 +5,10 @@
 #include <QDialog>
 #include <QJsonObject>
 
+class QFrame;
 class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 namespace ir { class Session; }
@@ -20,10 +23,19 @@ public:
     void refresh();
     void showError(const QString& e);   // empty: hide
 
+private slots:
+    void send();
+
 private:
     ir::Session* m_session;
     QJsonObject m_shown;
     QLabel *m_dot = nullptr, *m_summary = nullptr, *m_checked = nullptr, *m_empty = nullptr, *m_error = nullptr;
     QTabWidget* m_tabs = nullptr;
     QPushButton* m_check = nullptr;
+    // the administrator's command line (HTTP benches): one command, the bench's answer below, this connection's log
+    QFrame* m_cmdBox = nullptr;
+    QLineEdit* m_cmdEdit = nullptr;
+    QPushButton* m_send = nullptr;
+    QPlainTextEdit* m_cmdLog = nullptr;
+    int m_logShown = -1;
 };

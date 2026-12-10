@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.7.1](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, fixes from code review): installers for Windows, macOS and Linux.
+**Latest release: [0.7.2](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, command line for the administrator in Diagnostics): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -14,6 +14,14 @@ bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send 
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
+
+## New in 0.7.2: command line for the administrator
+
+In administrator mode, Diagnostics has a *Command* box: type one bench command (a name with an optional value, e.g.
+`MSR56=4`), press Enter, and the bench's answer appears below with this connection's earlier commands. The command is
+sent as typed and not checked, so it is for administrators only: users do not see the box, and Session refuses it for
+them (also from the CLI and API). Every command and its answer is written to the session log. Harry and Selene;
+Sally's bench takes no text commands. Untested on the real bench (simulator only).
 
 ## New in 0.7.0: status dot and Diagnostics
 

@@ -37,6 +37,13 @@ public:
         if (error) *error = QStringLiteral("no microscope on this bench");
         return false;
     }
+    // the administrator's command line: one bench command, its answer as text (benches that take text commands)
+    virtual bool hasDirectCommand() const { return false; }
+    virtual bool directCommand(const QString& command, QString* answer, QString* error) {
+        Q_UNUSED(command); Q_UNUSED(answer);
+        if (error) *error = QStringLiteral("this bench takes no direct commands");
+        return false;
+    }
     virtual Choices choices() const = 0;                       // what to offer, per list
     virtual bool validate(const ScanSettings& s, QString* why) const = 0;
     virtual QStringList resolutions() const = 0;
@@ -79,6 +86,10 @@ public:
     bool hasMicroscope() const override { return m_model == BenchModel::Selene; }
     bool microscope(const QString& what, QString* answer, QString* error) override {
         return m_driver->microscope(what, answer, error);
+    }
+    bool hasDirectCommand() const override { return true; }
+    bool directCommand(const QString& command, QString* answer, QString* error) override {
+        return m_driver->directCommand(command, answer, error);
     }
     Choices choices() const override { return harry::offeredChoices(m_driver->choices(), m_model); }
     bool validate(const ScanSettings& s, QString* why) const override { return harry::validate(s, why, m_model); }
