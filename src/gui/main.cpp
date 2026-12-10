@@ -10,6 +10,7 @@
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
 
+#include <algorithm>
 #include <QApplication>
 #include <QDialog>
 #include <QHelpEvent>
@@ -70,7 +71,7 @@ int main(int argc, char** argv) {
     if (!cl.positionalArguments().isEmpty())
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
     if (cl.isSet(demo)) w.setDemoPending();   // the simulator; a background and a sample once someone signs in
-    if (qEnvironmentVariableIsSet("LIBREIR_SHOT_USER"))   // screenshots: sign in as this user (folder name, or admin)
+    if (cl.isSet(demo) && qEnvironmentVariableIsSet("LIBREIR_SHOT_USER"))   // screenshots (demo only): sign in as this user (folder name, or admin)
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER")); });
 
     const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
@@ -144,7 +145,10 @@ int main(int argc, char** argv) {
         if (mode.startsWith("health")) {   // the status dot in a colour, then the Diagnostics dialog
             const QString fault = mode.section(':', 1, 1);
             if (fault == "command")   // admin: one direct command, its answer in the dialog's command log
-                QTimer::singleShot(ms - 1200, &w, [&w] { w.session()->handle({{"cmd", "direct"}, {"command", "MSR56=4"}}); });
+                QTimer::singleShot(std::max(0, ms - 1200), &w, [&w] {
+                    if (w.session()->state()["simulated"].toBool())   // never to a real bench
+                        w.session()->handle({{"cmd", "direct"}, {"command", "MSR56=4"}});
+                });
             else if (!fault.isEmpty())
                 QTimer::singleShot(ms - 3000, &w, [&w, fault] { w.session()->handle({{"cmd", "sim"}, {"fault", fault}}); });
             QTimer::singleShot(ms - 600, &w, [&w, p] {   // the dialog is not modal

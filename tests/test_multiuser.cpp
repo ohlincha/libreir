@@ -61,7 +61,9 @@ private slots:
         QCOMPARE(harry::directRequest("msr56=4"), QStringLiteral("/cmd.htm?WRK=8&UNI=MSR56%3d4"));
         QCOMPARE(harry::directRequest(" MSR56 = 4 "), QStringLiteral("/cmd.htm?WRK=8&UNI=MSR56%3d4"));
         QCOMPARE(harry::directRequest("ITC"), QStringLiteral("/cmd.htm?WRK=8&UNI=ITC"));
-        for (const char* bad : {"", "=4", "MSR56=4&BRK=1", "a b", "MSR56=4=5", "../x", "X"})
+        QCOMPARE(harry::directRequest("VAL=1e+5"), QStringLiteral("/cmd.htm?WRK=8&UNI=VAL%3d1e%2b5"));   // + is not a space
+        QCOMPARE(harry::directCommandText("msr56 = 4"), QStringLiteral("MSR56=4"));
+        for (const char* bad : {"", "=4", "MSR56=4&BRK=1", "a b", "MSR56=4=5", "../x", "X", "MSR56\n=4", "MSR56=4 5"})
             QVERIFY2(harry::directRequest(bad).isEmpty(), bad);
         QTemporaryDir dir;
         Session s(dir.path());
@@ -87,6 +89,20 @@ private slots:
         for (const auto& en : s.log()->since(0, 100000)) sent |= en.kind == "out" && en.text.contains("UNI=MSR56%3d4");
         QVERIFY(sent);
         QVERIFY(s.state()["capabilities"].toObject()["direct_command"].toBool());
+        // past 50 the list keeps the last 50 and the count still grows (the window shows new answers)
+        for (int i = 0; i < 51; ++i) {
+            QVERIFY(s.handle({{"cmd", "direct"}, {"command", "ITC=1"}})["ok"].toBool());
+            QVERIFY(s.waitIdle(20000));
+        }
+        QCOMPARE(s.state()["direct"].toArray().size(), 50);
+        QCOMPARE(s.state()["direct_count"].toInt(), 52);
+        // administrator mode off: the history goes, commands are refused; nobody signed in: refused
+        QVERIFY(s.handle({{"cmd", "admin"}, {"off", true}})["ok"].toBool());
+        QVERIFY(!s.handle({{"cmd", "direct"}, {"command", "ITC=1"}})["ok"].toBool());
+        s.setUser("Admin", "admin", true);
+        QCOMPARE(s.state()["direct"].toArray().size(), 0);
+        s.clearUser();
+        QVERIFY(s.handle({{"cmd", "direct"}, {"command", "ITC=1"}})["error"].toString().contains("signed in"));
     }
 
     void defaultsAtSignInAndOut() {   // 0.4.5: every session starts from the defaults, admin-level ones included

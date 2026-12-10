@@ -146,6 +146,9 @@ QString describe(const QJsonObject& e) {
     if (k == "sign_in")
         return "Signed in: " + e["user"].toString() + (e["group"].toString().isEmpty() ? QString() : " (" + e["group"].toString() + ")") +
                (e["admin"].toBool() ? " as administrator" : QString());
+    if (k == "direct_command")
+        return "Bench command " + e["command"].toString() + ": " +
+               (e.contains("error") ? "failed, " + e["error"].toString() : e["answer"].toString().simplified().left(200));
     if (k == "sign_out") return e["how"].toString().left(1).toUpper() + e["how"].toString().mid(1) + "; vacuum: " + e["vacuum"].toString();
     if (k == "connect") return e["simulated"].toBool() ? QStringLiteral("Connected to the simulator") : "Connected to " + e["host"].toString();
     if (k == "disconnect") return "Disconnected";

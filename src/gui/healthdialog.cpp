@@ -103,6 +103,7 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
         m_cmdEdit->setToolTip("One command straight to the bench. It is not checked: it acts on the bench as typed. "
                               "Every command is logged.");
         m_send = new QPushButton("Send");
+        m_send->setAutoDefault(false);   // Enter in the line sends once (returnPressed), not again through the button
         connect(m_cmdEdit, &QLineEdit::returnPressed, this, &HealthDialog::send);
         connect(m_send, &QPushButton::clicked, this, &HealthDialog::send);
         row->addWidget(m_cmdEdit, 1);
@@ -122,6 +123,7 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     });
     auto* buttons = new QHBoxLayout;
     m_check = new QPushButton("Check again");
+    m_check->setAutoDefault(false);
     m_check->setToolTip("Read the bench's diagnostics again.");
     connect(m_check, &QPushButton::clicked, this, [this] {
         const QJsonObject r = m_session->handle({{"cmd", "health"}, {"check", true}});
@@ -131,6 +133,7 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
         if (job == "health") showError(ok ? QString() : e);
     });
     auto* close = new QPushButton("Close");
+    close->setAutoDefault(false);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     buttons->addWidget(m_check);
     buttons->addStretch(1);
@@ -143,7 +146,7 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
 
 void HealthDialog::send() {
     const QString c = m_cmdEdit->text().trimmed();
-    if (c.isEmpty()) return;
+    if (c.isEmpty() || !m_send->isEnabled()) return;
     const QJsonObject r = m_session->handle({{"cmd", "direct"}, {"command", c}});
     if (!r["ok"].toBool()) {
         m_cmdLog->appendPlainText("> " + c + "\n" + r["error"].toString());
@@ -170,15 +173,21 @@ void HealthDialog::refresh() {
     const QDateTime when = QDateTime::fromString(h["checked"].toString(), Qt::ISODate);
     m_checked->setText(connected && when.isValid() ? "Checked " + when.toString("HH:mm:ss") : QString());
     const bool direct = connected && st.contains("direct") && st["capabilities"].toObject()["direct_command"].toBool();
-    if (direct != m_cmdBox->isVisible()) {
+    if (direct == m_cmdBox->isHidden()) {
         m_cmdBox->setVisible(direct);
         if (direct) resize(width(), std::max(height(), 560));   // the parts' tabs keep their room
     }
+    if (!direct) {   // administrator mode ended, signed out or disconnected: nothing typed or answered stays
+        m_cmdEdit->clear();
+        m_cmdLog->clear();
+        m_logShown = -1;
+    }
+    m_cmdEdit->setEnabled(direct && !busy);
     m_send->setEnabled(direct && !busy);
     m_send->setText(busy && st["job"].toString() == "direct" ? QStringLiteral("Sending…") : QStringLiteral("Send"));
     const QJsonArray log = st["direct"].toArray();
-    if (log.size() != m_logShown) {   // this connection's commands, newest last
-        m_logShown = log.size();
+    if (direct && st["direct_count"].toInt() != m_logShown) {   // this connection's commands, newest last
+        m_logShown = st["direct_count"].toInt();
         QStringList lines;
         for (const QJsonValue& v : log) {
             const QJsonObject e = v.toObject();
