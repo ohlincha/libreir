@@ -796,7 +796,7 @@ static bool interferogram(const SpecFile& f, QVector<float>* ifg, int* scansSoFa
 }
 
 static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, bool preview, Spectrum* sc, SpecFile* f,
-                                int* scansSoFar, QString* error) {
+                                int* scansSoFar, QString* error, const FtOptions& ft = {}) {
     if (!parseSpecFile(file, f, error)) return false;
     QVector<float> ifg;
     if (!interferogram(*f, &ifg, scansSoFar, error)) return false;
@@ -810,7 +810,18 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
     p.sweeps = !preview && (aqm.startsWith("DD") || aqm.startsWith("SD")) ? 2 : 1;
     p.low = s.low;
     p.high = s.high;
+    p.zeroFill = ft.zeroFill;
+    p.apodization = ft.apodization;
     return singleChannel(ifg, p, sc, error);
+}
+
+bool harry::singleChannelFromFile(const QByteArray& file, double low, double high, const FtOptions& ft, Spectrum* sc,
+                                  QString* error) {
+    ScanSettings s;
+    s.low = low;
+    s.high = high;
+    SpecFile f;
+    return fileToSingleChannel(file, s, false, sc, &f, nullptr, error, ft);
 }
 
 bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,

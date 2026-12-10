@@ -22,38 +22,57 @@ static bool bad(QString* e, const QString& m) {
     return false;
 }
 
+// a whole number: a JSON number without a fraction, or a string that is one
+static bool wholeNumber(const QJsonValue& v, int* out) {
+    double d = NAN;
+    if (v.isDouble()) d = v.toDouble();
+    else if (v.isString()) {
+        bool okNum = false;
+        d = v.toString().trimmed().toDouble(&okNum);
+        if (!okNum) return false;
+    } else return false;
+    if (!std::isfinite(d) || d != std::floor(d) || std::abs(d) > 1e6) return false;
+    *out = int(d);
+    return true;
+}
+static bool boolean(const QJsonValue& v, bool* out) {
+    if (v.isBool()) *out = v.toBool();
+    else if (v.isString() && (v.toString() == "true" || v.toString() == "false")) *out = v.toString() == "true";
+    else return false;
+    return true;
+}
+
 bool Processing::fromJson(const QJsonObject& o, Processing* out, QString* error) {
     Processing p = *out;
     if (o.contains("smooth")) {
         const QJsonValue v = o["smooth"];
-        if (v.isBool()) p.smooth = v.toBool() ? std::max(p.smooth, 9) : 0;
-        else if (v.isString() && (v.toString() == "off" || v.toString() == "none")) p.smooth = 0;
-        else {
-            bool okNum = true;
-            const int n = v.isDouble() ? v.toInt() : v.toString().toInt(&okNum);
-            if (!okNum || (n != 0 && (n < 5 || n > 51 || n % 2 == 0)))
-                return bad(error, "smooth: an odd number of points from 5 to 51, or 0 (off)");
-            p.smooth = n;
-        }
+        int n = 0;
+        bool b = false;
+        if (v.isString() && (v.toString() == "off" || v.toString() == "none")) n = 0;
+        else if (boolean(v, &b)) n = b ? std::max(p.smooth, 9) : 0;
+        else if (!wholeNumber(v, &n) || (n != 0 && (n < 5 || n > 51 || n % 2 == 0)))
+            return bad(error, "smooth: an odd number of points from 5 to 51, or 0 (off)");
+        p.smooth = n;
     }
     if (o.contains("order")) {
-        const int n = o["order"].isDouble() ? o["order"].toInt() : o["order"].toString().toInt();
-        if (n != 2 && n != 3) return bad(error, "order: 2 or 3");
+        int n = 0;
+        if (!wholeNumber(o["order"], &n) || n < 2 || n > 4) return bad(error, "order: 2, 3 or 4");
         p.order = n;
     }
     if (o.contains("normalise") || o.contains("normalize")) {
-        QString n = (o.contains("normalise") ? o["normalise"] : o["normalize"]).toString();
+        const QJsonValue v = o.contains("normalise") ? o["normalise"] : o["normalize"];
+        QString n = v.toString();
         if (n == "min-max" || n == "min_max") n = "minmax";
         static const QStringList modes{"none", "area", "max", "minmax", "region", "offset"};
-        if (!modes.contains(n)) return bad(error, "normalise: none, area, max, minmax, region or offset");
+        if (!v.isString() || !modes.contains(n)) return bad(error, "normalise: none, area, max, minmax, region or offset");
         p.normalise = n;
     }
     if (o.contains("region")) {
         QVector<double> v;
         const QJsonValue r = o["region"];
         if (r.isArray())
-            for (const QJsonValue& x : r.toArray()) v << x.toDouble(NAN);
-        else
+            for (const QJsonValue& x : r.toArray()) v << (x.isDouble() ? x.toDouble() : NAN);
+        else if (r.isString())
             for (const QString& s : r.toString().split(',', Qt::SkipEmptyParts)) {
                 bool okNum = false;
                 v << s.trimmed().toDouble(&okNum);
@@ -65,14 +84,16 @@ bool Processing::fromJson(const QJsonObject& o, Processing* out, QString* error)
         p.regionHi = std::max(v[0], v[1]);
     }
     if (o.contains("derivative")) {
-        const int n = o["derivative"].isDouble() ? o["derivative"].toInt() : o["derivative"].toString().toInt();
-        if (n < 0 || n > 2) return bad(error, "derivative: 0, 1 or 2");
+        int n = 0;
+        if (!wholeNumber(o["derivative"], &n) || n < 0 || n > 2) return bad(error, "derivative: 0, 1 or 2");
         p.derivative = n;
     }
-    if (o.contains("peaks")) p.peaks = o["peaks"].isBool() ? o["peaks"].toBool() : o["peaks"].toString() == "true";
+    if (o.contains("peaks") && !boolean(o["peaks"], &p.peaks)) return bad(error, "peaks: true or false");
     if (o.contains("snr")) {
-        const double s = o["snr"].isDouble() ? o["snr"].toDouble() : o["snr"].toString().toDouble();
-        if (!(s >= 1 && s <= 1000)) return bad(error, "snr: from 1 to 1000");
+        const QJsonValue v = o["snr"];
+        bool okNum = v.isDouble();
+        const double s = v.isDouble() ? v.toDouble() : v.toString().trimmed().toDouble(&okNum);
+        if (!okNum || !(s >= 1 && s <= 1000)) return bad(error, "snr: from 1 to 1000");
         p.snr = s;
     }
     if (p.needsRegion() && p.regionHi <= p.regionLo) return bad(error, "normalise " + p.normalise + " needs region=lo,hi (cm-1)");
@@ -81,21 +102,6 @@ bool Processing::fromJson(const QJsonObject& o, Processing* out, QString* error)
 }
 
 static QString num(double x) { return QString::number(x, 'f', x == std::round(x) ? 0 : 1); }
-
-QString Processing::describe() const {
-    QStringList s;
-    if (smooth > 0) s << QStringLiteral("smoothing Savitzky-Golay %1 points, order %2").arg(smooth).arg(order);
-    if (normalise == "area") s << "normalised to total area 1";
-    else if (normalise == "max") s << "normalised to maximum 1";
-    else if (normalise == "minmax") s << "normalised from 0 to 1 (min-max)";
-    else if (normalise == "region") s << QStringLiteral("normalised to area 1 from %1 to %2 cm-1").arg(num(regionLo), num(regionHi));
-    else if (normalise == "offset") s << QStringLiteral("offset: mean from %1 to %2 cm-1 set to 0").arg(num(regionLo), num(regionHi));
-    if (derivative > 0)
-        s << QStringLiteral("%1 derivative (Savitzky-Golay %2 points, order %3)")
-                 .arg(derivative == 1 ? "1st" : "2nd").arg(smooth > 0 ? smooth : 9).arg(std::max(order, 2));
-    if (peaks) s << QStringLiteral("peaks at S/N %1").arg(num(snr));
-    return s.join("; ");
-}
 
 QString Processing::chip() const {
     QStringList s;
@@ -118,7 +124,7 @@ namespace sig {
 namespace {
 
 // Least-squares polynomial fit operator on the points t (scaled to about ±1): the (order+1) x n matrix P with
-// coefficients c = P y of the polynomial sum c_m t^m. Normal equations, Gauss-Jordan with pivoting (order <= 3).
+// coefficients c = P y of the polynomial sum c_m t^m. Normal equations, Gauss-Jordan with pivoting (order <= 4).
 QVector<QVector<double>> fitOperator(const QVector<double>& t, int order) {
     const int m = order + 1, n = int(t.size());
     QVector<QVector<double>> a(m, QVector<double>(m + n, 0.0));   // [VᵀV | Vᵀ]
@@ -168,12 +174,8 @@ double median(QVector<double> v) {
 
 }  // namespace
 
-QVector<double> savgol(const QVector<double>& y, int window, int order, int deriv) {
-    const int n = int(y.size());
-    QVector<double> out(n, 0.0);
-    if (window % 2 == 0) ++window;
-    if (window > n) window = n % 2 ? n : n - 1;
-    if (order >= window || deriv > order || n < 3) return deriv ? out : y;
+QVector<double> savgolCoefficients(int window, int order, int deriv) {
+    if (window % 2 == 0 || order >= window || deriv > order) return {};
     const int h = window / 2;
     const double scale = std::max(1, h);   // t in [-1, 1]
     QVector<double> tc(window);
@@ -183,6 +185,18 @@ QVector<double> savgol(const QVector<double>& y, int window, int order, int deri
     double fact = 1;
     for (int k = 2; k <= deriv; ++k) fact *= k;
     for (int j = 0; j < window; ++j) coeff[j] = fact * pc[deriv][j] / std::pow(scale, deriv);
+    return coeff;
+}
+
+QVector<double> savgol(const QVector<double>& y, int window, int order, int deriv) {
+    const int n = int(y.size());
+    QVector<double> out(n, 0.0);
+    if (window % 2 == 0) ++window;
+    if (window > n) window = n % 2 ? n : n - 1;
+    if (order >= window || deriv > order || n < 3) return deriv ? out : y;
+    const int h = window / 2;
+    const double scale = std::max(1, h);
+    const QVector<double> coeff = savgolCoefficients(window, order, deriv);
     for (int i = h; i < n - h; ++i) {
         double s = 0;
         for (int j = 0; j < window; ++j) s += coeff[j] * y[i + j - h];
@@ -212,21 +226,23 @@ QVector<double> savgol(const QVector<double>& y, int window, int order, int deri
 
 double noiseLevel(const QVector<double>& y) {
     QVector<double> d;
-    for (int i = 0; i + 1 < y.size(); ++i) d << y[i + 1] - y[i];
+    for (int i = 0; i + 1 < y.size(); ++i)
+        if (std::isfinite(y[i]) && std::isfinite(y[i + 1])) d << y[i + 1] - y[i];
     const double md = median(d);
     for (double& v : d) v = std::abs(v - md);
     const double s = 1.4826 * median(d) / std::sqrt(2.0);
     return s > 0 && std::isfinite(s) ? s : 1e-12;
 }
 
-QVector<Peak> pickPeaks(const QVector<double>& x, const QVector<double>& y0, double snr, bool minima) {
+QVector<Peak> pickPeaks(const QVector<double>& x, const QVector<double>& y0, double snr, bool minima, double sigma,
+                        bool presmooth) {
     const int n = int(y0.size());
     if (n < 7 || x.size() != n) return {};
     QVector<double> y = y0;
     if (minima)
         for (double& v : y) v = -v;
-    const double sigma = noiseLevel(y);
-    const QVector<double> ys = savgol(y, 7, 3);
+    if (!(sigma > 0)) sigma = noiseLevel(y);
+    const QVector<double> ys = presmooth ? savgol(y, 7, 3) : y;
     // local maxima (the middle of flat tops), as scipy.signal.find_peaks
     QVector<int> mids;
     for (int i = 1; i < n - 1;) {
@@ -240,20 +256,46 @@ QVector<Peak> pickPeaks(const QVector<double>& x, const QVector<double>& y0, dou
         }
         ++i;
     }
+    // prominence: the height above the higher of the lowest points on each side before higher ground. The nearest
+    // strictly higher point on each side (monotonic stacks) and range minima (a sparse table): O(n log n).
+    QVector<int> prevHigher(n, -1), nextHigher(n, n);
+    {
+        QVector<int> st;
+        for (int i = 0; i < n; ++i) {
+            while (!st.isEmpty() && ys[st.last()] <= ys[i]) st.removeLast();
+            prevHigher[i] = st.isEmpty() ? -1 : st.last();
+            st << i;
+        }
+        st.clear();
+        for (int i = n - 1; i >= 0; --i) {
+            while (!st.isEmpty() && ys[st.last()] <= ys[i]) st.removeLast();
+            nextHigher[i] = st.isEmpty() ? n : st.last();
+            st << i;
+        }
+    }
+    QVector<QVector<double>> table{ys};
+    for (int k = 1; (1 << k) <= n; ++k) {
+        const QVector<double>& prev = table.last();
+        QVector<double> cur(n - (1 << k) + 1);
+        for (int i = 0; i < cur.size(); ++i) cur[i] = std::min(prev[i], prev[i + (1 << (k - 1))]);
+        table << cur;
+    }
+    auto rangeMin = [&](int a, int b) {   // inclusive
+        int k = 0;
+        while ((2 << k) <= b - a + 1) ++k;
+        return std::min(table[k][a], table[k][b - (1 << k) + 1]);
+    };
     QVector<Peak> out;
-    for (int pk : mids) {   // prominence: the height above the higher of the two lowest points before higher ground
-        const double yp = ys[pk];
-        double left = yp, right = yp;
-        for (int i = pk; i >= 0 && ys[i] <= yp; --i) left = std::min(left, ys[i]);
-        for (int i = pk; i < n && ys[i] <= yp; ++i) right = std::min(right, ys[i]);
-        const double prom = yp - std::max(left, right);
+    for (int pk : mids) {
+        const double left = rangeMin(prevHigher[pk] + 1, pk), right = rangeMin(pk, nextHigher[pk] - 1);
+        const double prom = ys[pk] - std::max(left, right);
         if (!(prom >= snr * sigma)) continue;
         Peak p;
         double off = 0;   // sub-point position from a parabola through the three points
         const double den = ys[pk - 1] - 2 * ys[pk] + ys[pk + 1];
         if (den != 0) off = std::clamp(0.5 * (ys[pk - 1] - ys[pk + 1]) / den, -0.5, 0.5);
         p.x = x[pk] + off * (x[pk + 1] - x[pk - 1]) / 2;
-        p.y = minima ? -ys[pk] : ys[pk];
+        p.y = y0[pk];   // the curve's own value (not the detection copy's)
         p.snr = prom / sigma;
         out << p;
     }
@@ -265,19 +307,6 @@ QVector<Peak> pickPeaks(const QVector<double>& x, const QVector<double>& y0, dou
 
 // ------------------------------------------------------------------------------------------- the chain
 
-static double area(const QVector<double>& x, const QVector<double>& y, double lo, double hi) {
-    double s = 0;
-    for (int i = 0; i + 1 < x.size(); ++i) {
-        const double a = std::min(x[i], x[i + 1]), b = std::max(x[i], x[i + 1]);
-        const double ca = std::max(a, lo), cb = std::min(b, hi);
-        if (cb <= ca) continue;
-        // the part of the trapezoid within [lo, hi] (linear interpolation)
-        auto at = [&](double xv) { return y[i] + (y[i + 1] - y[i]) * (xv - x[i]) / (x[i + 1] - x[i]); };
-        s += (at(ca) + at(cb)) / 2 * (cb - ca);
-    }
-    return s;
-}
-
 static QString baselineText(const QJsonObject& b) {
     const QString m = b["method"].toString();
     if (m != "points") return "baseline " + m;
@@ -286,134 +315,253 @@ static QString baselineText(const QJsonObject& b) {
     return "baseline through " + p.join(", ") + " cm-1";
 }
 
-QByteArray peaksCsv(const QVector<Peak>& peaks, const QString& yLabel) {
-    QByteArray b = "wavenumber_cm-1," + yLabel.toUtf8() + ",snr\n";
+QByteArray peaksCsv(const QVector<Peak>& peaks, const QString& yLabel, const QString& title) {
+    QByteArray b = (title.isEmpty() ? QByteArray() : QByteArray("spectrum,")) + "wavenumber_cm-1," + yLabel.toUtf8() + ",snr\n";
+    QString t = title;
+    t.replace(',', ' ');
     for (const Peak& p : peaks)
-        b += QByteArray::number(p.x, 'f', 1) + "," + QByteArray::number(p.y, 'g', 6) + "," + QByteArray::number(p.snr, 'f', 1) + "\n";
+        b += (title.isEmpty() ? QByteArray() : t.toUtf8() + ",") + QByteArray::number(p.x, 'f', 1) + "," +
+             QByteArray::number(p.y, 'g', 6) + "," + QByteArray::number(p.snr, 'f', 1) + "\n";
     return b;
 }
 
-Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut) {
+namespace {
+
+struct Segment {
+    int from, to;   // [from, to)
+    int size() const { return to - from; }
+};
+
+// runs of measured points (finite x and y)
+QVector<Segment> segments(const QVector<bool>& missing) {
+    QVector<Segment> out;
+    const int n = int(missing.size());
+    for (int i = 0; i < n;) {
+        if (missing[i]) { ++i; continue; }
+        int j = i;
+        while (j < n && !missing[j]) ++j;
+        out << Segment{i, j};
+        i = j;
+    }
+    return out;
+}
+
+// ∫ y dν̃ over [lo, hi] by trapezoids between neighbouring measured points; *covered: the measured width inside
+double area(const QVector<double>& x, const QVector<double>& y, const QVector<bool>& missing, double lo, double hi,
+            double* covered = nullptr) {
+    double s = 0, w = 0;
+    for (int i = 0; i + 1 < x.size(); ++i) {
+        if (missing[i] || missing[i + 1]) continue;
+        const double a = std::min(x[i], x[i + 1]), b = std::max(x[i], x[i + 1]);
+        const double ca = std::max(a, lo), cb = std::min(b, hi);
+        if (cb <= ca) continue;
+        auto at = [&](double xv) { return y[i] + (y[i + 1] - y[i]) * (xv - x[i]) / (x[i + 1] - x[i]); };
+        s += (at(ca) + at(cb)) / 2 * (cb - ca);
+        w += cb - ca;
+    }
+    if (covered) *covered = w;
+    return s;
+}
+
+}  // namespace
+
+Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut, bool* picked) {
     if (peaksOut) peaksOut->clear();
+    if (picked) *picked = false;
     if (s.ordinate != kAbs && s.ordinate != kPercentT) return s;
     Spectrum o = s;
     QStringList steps;
     if (s.meta["baseline"].isObject()) steps << baselineText(s.meta["baseline"].toObject());
-    if (!p.isActive() || s.size() < 7) {
+    const int n = s.size();
+    if (!p.isActive() || n < 2) {
         if (!steps.isEmpty()) o.meta["processing"] = steps.join("; ");
         return o;
     }
     const bool absorb = s.ordinate == kAbs;
-    const int n = s.size();
-    // missing values (log of a non-positive ratio): bridged for the arithmetic, left out of the result
-    QVector<double> y = s.y;
-    QVector<bool> missing(n, false);
+    QVector<bool> missing(n);
+    for (int i = 0; i < n; ++i) missing[i] = !std::isfinite(s.y[i]) || !std::isfinite(s.x[i]);
+    const QVector<Segment> segs = segments(missing);
+    int longest = 0;
+    for (const Segment& g : segs) longest = std::max(longest, g.size());
+    // evenly spaced, strictly monotonic wavenumbers (a derivative needs them)
+    double dx = NAN;
+    bool even = n > 1;
     {
-        int last = -1;
-        for (int i = 0; i < n; ++i) {
-            if (std::isfinite(y[i])) {
-                if (last >= 0 && last < i - 1)
-                    for (int k = last + 1; k < i; ++k) y[k] = y[last] + (y[i] - y[last]) * (k - last) / double(i - last);
-                else if (last < 0)
-                    for (int k = 0; k < i; ++k) y[k] = y[i];
-                last = i;
-            } else missing[i] = true;
+        const double d0 = (s.x.last() - s.x.first()) / (n - 1);
+        for (int i = 0; i + 1 < n && even; ++i) {
+            const double d = s.x[i + 1] - s.x[i];
+            even = std::isfinite(d) && d != 0 && std::abs(d - d0) <= 1e-3 * std::abs(d0);
         }
-        if (last < 0) return s;
-        for (int k = last + 1; k < n; ++k) y[k] = y[last];
+        if (even && std::isfinite(d0) && d0 != 0) dx = d0;
+        else even = false;
     }
-    QVector<double> v = p.smooth > 0 ? sig::savgol(y, p.smooth, p.order) : y;
-    if (p.smooth > 0) steps << QStringLiteral("smoothing Savitzky-Golay %1 points, order %2").arg(p.smooth).arg(p.order);
-    // normalisation y' = a y + b (absorbance only)
+    auto bySegment = [&](const QVector<double>& in, int w, int ord, int deriv, bool* shortParts) {
+        QVector<double> out = in;
+        for (const Segment& g : segs) {
+            if (g.size() < w) {   // too short for the window: as measured (smoothing), or no value (derivative)
+                if (shortParts) *shortParts = true;
+                if (deriv)
+                    for (int i = g.from; i < g.to; ++i) out[i] = NAN;
+                continue;
+            }
+            const QVector<double> part = sig::savgol(in.mid(g.from, g.size()), w, ord, deriv);
+            for (int i = 0; i < g.size(); ++i) out[g.from + i] = part[i];
+        }
+        return out;
+    };
+    auto norm2 = [](const QVector<double>& c) {
+        double q = 0;
+        for (double v : c) q += v * v;
+        return std::sqrt(q);
+    };
+    const double sigma0 = sig::noiseLevel(s.y);   // the noise of the data as measured (finite neighbours only)
+    double gain = 1;                              // how the steps below scale that noise
+    // 1. smoothing
+    QVector<double> v = s.y;
+    const bool deriv = absorb && p.derivative > 0;
+    bool smoothed = false;
+    QString smoothStep;
+    if (p.smooth > 0) {
+        if (longest < p.smooth) smoothStep = QStringLiteral("smoothing skipped (fewer than %1 points)").arg(p.smooth);
+        else {
+            bool shortParts = false;
+            v = bySegment(s.y, p.smooth, p.order, 0, &shortParts);
+            smoothed = true;
+            gain = norm2(sig::savgolCoefficients(p.smooth, p.order, 0));
+            smoothStep = QStringLiteral("smoothing Savitzky-Golay %1 points, order %2").arg(p.smooth).arg(p.order) +
+                         (shortParts ? " (parts between missing values shorter than that as measured)" : "");
+        }
+        if (!deriv) steps << smoothStep;   // with a derivative, the smoothing is its own window (below)
+    }
+    // 2. normalisation y' = a y + b (absorbance only), from measured points only
     double a = 1, b = 0;
-    QString normLabel;
+    QString normLabel, normColumn;
     bool arbitrary = false;
     if (absorb && p.normalise != "none") {
         double lo = INFINITY, hi = -INFINITY;
-        for (double t : v) { lo = std::min(lo, t); hi = std::max(hi, t); }
-        bool done = true;
+        for (int i = 0; i < n; ++i)
+            if (!missing[i] && std::isfinite(v[i])) { lo = std::min(lo, v[i]); hi = std::max(hi, v[i]); }
+        QString why;
+        auto regionPoints = [&](int* measured, int* all) {
+            *measured = *all = 0;
+            for (int i = 0; i < n; ++i)
+                if (std::isfinite(s.x[i]) && s.x[i] >= p.regionLo && s.x[i] <= p.regionHi) {
+                    ++*all;
+                    if (!missing[i]) ++*measured;
+                }
+        };
+        const QString region = QStringLiteral("%1 to %2 cm-1").arg(num(p.regionLo), num(p.regionHi));
         if (p.normalise == "area") {
-            const double ar = area(s.x, v, -INFINITY, INFINITY);
-            done = ar > 0;
-            if (done) a = 1 / ar;
+            const double ar = area(s.x, v, missing, -INFINITY, INFINITY);
+            if (ar > 0) a = 1 / ar; else why = "no positive area";
             normLabel = "area-normalised";
         } else if (p.normalise == "max") {
-            done = hi > 0;
-            if (done) a = 1 / hi;
+            if (hi > 0) a = 1 / hi; else why = "no positive maximum";
             normLabel = "max-normalised";
         } else if (p.normalise == "minmax") {
-            done = hi > lo;
-            if (done) { a = 1 / (hi - lo); b = -lo / (hi - lo); }
+            const double range = hi - lo;
+            if (range > 1e-9 * std::max({std::abs(hi), std::abs(lo), 1e-300}) && std::isfinite(range)) {
+                a = 1 / range;
+                b = -lo / range;
+            } else why = "no range (flat)";
             normLabel = "min-max normalised";
-        } else if (p.normalise == "region") {
-            const double ar = area(s.x, v, p.regionLo, p.regionHi);
-            done = ar > 0;
-            if (done) a = 1 / ar;
-            normLabel = "region-normalised";
-        } else if (p.normalise == "offset") {
-            double sum = 0;
-            int cnt = 0;
-            for (int i = 0; i < n; ++i)
-                if (s.x[i] >= p.regionLo && s.x[i] <= p.regionHi) { sum += v[i]; ++cnt; }
-            done = cnt > 0;
-            if (done) b = -sum / cnt;
-            normLabel = "offset";
+        } else if (p.normalise == "region" || p.normalise == "offset") {
+            int measured = 0, all = 0;
+            regionPoints(&measured, &all);
+            if (measured < 3 || measured < 0.8 * all) why = "too few measured points from " + region;
+            else if (p.normalise == "region") {
+                const double ar = area(s.x, v, missing, p.regionLo, p.regionHi);
+                if (ar > 0) a = 1 / ar; else why = "no positive area from " + region;
+            } else if (deriv) {
+                why = "no effect on a derivative";
+            } else {
+                double sum = 0;
+                int cnt = 0;
+                for (int i = 0; i < n; ++i)
+                    if (!missing[i] && s.x[i] >= p.regionLo && s.x[i] <= p.regionHi) { sum += v[i]; ++cnt; }
+                b = -sum / cnt;
+            }
+            normLabel = p.normalise == "region" ? "region-normalised" : "offset";
         }
-        if (done) {
-            for (double& t : v) t = a * t + b;
-            steps << Processing{0, 2, p.normalise, p.regionLo, p.regionHi, 0, false, 10}.describe();
+        if (why.isEmpty() && (!std::isfinite(a) || !std::isfinite(b))) why = "out of range";
+        if (why.isEmpty()) {
+            for (int i = 0; i < n; ++i) v[i] = a * v[i] + b;
+            if (p.normalise == "area") steps << "normalised to total area 1";
+            else if (p.normalise == "max") steps << "normalised to maximum 1";
+            else if (p.normalise == "minmax") steps << "normalised from 0 to 1 (min-max)";
+            else if (p.normalise == "region") steps << "normalised to area 1 from " + region;
+            else steps << "offset: mean from " + region + " set to 0";
             arbitrary = p.normalise != "offset";
+            normColumn = p.normalise == "offset" ? "_offset" : "_" + p.normalise + "_normalised";
         } else {
+            steps << "normalisation " + p.normalise + " not applied: " + why;
             a = 1;
             b = 0;
-            steps << "normalisation " + p.normalise + " not possible (no positive area or range)";
             normLabel.clear();
         }
     }
     QString label = s.ordinate;
-    QString column = s.ordinate == kAbs ? "absorbance" : "transmittance_percent";
-    if (absorb && p.derivative > 0) {
-        const int w = p.smooth > 0 ? p.smooth : 9, ord = std::max(p.order, 2);
-        const double dx = (s.x.last() - s.x.first()) / (n - 1);   // per cm-1, increasing wavenumber
-        // one Savitzky-Golay step from the unsmoothed data (smoothing included), scaled as normalised
-        v = sig::savgol(y, w, ord, p.derivative);
-        for (double& t : v) t = a * t / std::pow(dx, p.derivative);
-        steps << QStringLiteral("%1 derivative (Savitzky-Golay %2 points, order %3)")
-                     .arg(p.derivative == 1 ? "1st" : "2nd").arg(w).arg(ord);
-        label = p.derivative == 1 ? QStringLiteral("dA/dν̃") : QStringLiteral("d²A/dν̃²");
-        column = p.derivative == 1 ? "d_absorbance_per_cm-1" : "d2_absorbance_per_cm-2";
-        arbitrary = true;
-    } else if (p.smooth > 0 && normLabel.isEmpty()) {
-        label += " · smoothed";
+    QString column = absorb ? "absorbance" : "transmittance_percent";
+    bool derived = false;
+    // 3. derivative: one Savitzky-Golay step from the data (smoothing included), scaled as normalised
+    if (deriv) {
+        const int w = p.smooth > 0 ? p.smooth : 9, ord = std::max(p.order, p.derivative);
+        if (!even) steps << QStringLiteral("%1 derivative not applied: wavenumbers not evenly spaced").arg(p.derivative == 1 ? "1st" : "2nd");
+        else if (longest < w) steps << QStringLiteral("%1 derivative not applied: fewer than %2 points").arg(p.derivative == 1 ? "1st" : "2nd").arg(w);
+        else {
+            bool shortParts = false;
+            v = bySegment(s.y, w, ord, p.derivative, &shortParts);
+            const double scale = a / std::pow(dx, p.derivative);
+            for (double& t : v) t *= scale;
+            gain = norm2(sig::savgolCoefficients(w, ord, p.derivative)) / std::pow(std::abs(dx), p.derivative);
+            steps << QStringLiteral("%1 derivative, Savitzky-Golay %2 points, order %3%4")
+                         .arg(p.derivative == 1 ? "1st" : "2nd").arg(w).arg(ord)
+                         .arg((p.smooth > 0 ? QStringLiteral(" (the smoothing, in one step)") : QString()) +
+                              (shortParts ? QStringLiteral("; none in parts shorter than that") : QString()));
+            label = p.derivative == 1 ? QStringLiteral("dA/dν̃") : QStringLiteral("d²A/dν̃²");
+            column = p.derivative == 1 ? "d_absorbance_per_cm-1" : "d2_absorbance_per_cm-2";
+            arbitrary = true;
+            derived = true;
+        }
+        if (!derived && p.smooth > 0) steps << smoothStep;   // the derivative was not taken: the smoothing stands alone
     }
+    if (!derived && smoothed && normLabel.isEmpty()) label += " · smoothed";
     if (!normLabel.isEmpty()) {
         label += " · " + normLabel;
-        column += "_" + p.normalise + "_normalised";
-        if (p.normalise == "offset") column = column.replace("_offset_normalised", "_offset");
+        column += normColumn;
     }
     if (!absorb && (p.normalise != "none" || p.derivative > 0)) steps << "normalisation and derivatives: absorbance only";
     for (int i = 0; i < n; ++i)
         if (missing[i]) v[i] = NAN;
     o.y = v;
+    // 4. peaks, part by part, with the noise carried through the steps above
     if (p.peaks) {
-        QVector<Peak> pk;
-        if (!(absorb && p.derivative == 1)) {
-            QVector<double> t = v;   // missing values bridged for the picking
-            for (int i = 0; i < n; ++i)
-                if (missing[i]) t[i] = i > 0 ? t[i - 1] : 0;
-            pk = sig::pickPeaks(s.x, t, p.snr, !absorb || p.derivative == 2);
+        if (derived && p.derivative == 1) {
+            o.meta["peaks"] = "not picked on a 1st derivative";
+            steps << "peaks: not picked on a 1st derivative";
+        } else {
+            const double sigma = std::abs(a) * sigma0 * gain;
+            const bool minima = !absorb || (derived && p.derivative == 2);
+            QVector<Peak> pk;
+            for (const Segment& g : segs) {
+                if (g.size() < 7) continue;
+                pk += sig::pickPeaks(s.x.mid(g.from, g.size()), v.mid(g.from, g.size()), p.snr, minima, sigma,
+                                     !(smoothed || derived));
+            }
+            std::sort(pk.begin(), pk.end(), [](const Peak& l, const Peak& r) { return l.x > r.x; });
             QStringList xs;
             for (const Peak& k : pk) xs << QString::number(k.x, 'f', 1);
             o.meta["peaks"] = xs.isEmpty() ? QStringLiteral("none") : xs.join(", ") + " cm-1";
-        } else {
-            o.meta["peaks"] = "not picked on a 1st derivative";
+            steps << QStringLiteral("peaks at S/N %1").arg(num(p.snr));
+            if (peaksOut) *peaksOut = pk;
+            if (picked) *picked = true;
         }
-        steps << QStringLiteral("peaks at S/N %1").arg(num(p.snr));
-        if (peaksOut) *peaksOut = pk;
     }
     o.meta["processing"] = steps.join("; ");
-    if (label != s.ordinate) o.meta["y_label"] = label;
-    if (label != s.ordinate) o.meta["y_column"] = column;
+    if (label != s.ordinate) {
+        o.meta["y_label"] = label;
+        o.meta["y_column"] = column;
+    }
     if (arbitrary) o.meta["y_units"] = "ARBITRARY UNITS";
     return o;
 }

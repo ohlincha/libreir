@@ -131,6 +131,9 @@ QColor PlotWidget::wavelengthColor(double nm) {
 
 void PlotWidget::setSpectra(const Spectrum& main, const Spectrum& prev) {
     if (main.title != m_main.title && m_overlay.isEmpty()) m_zoomX = m_zoomY = false;   // a new measurement: show all
+    // another scale (A / %T, normalised, a derivative): the y zoom no longer means anything
+    if (main.ordinate != m_main.ordinate || main.meta.value("y_label") != m_main.meta.value("y_label")) m_zoomY = false;
+    if (main.isEmpty()) m_peaks.clear();
     m_main = main;
     m_prev = prev;
     rescale();
@@ -161,7 +164,12 @@ void PlotWidget::rescale() {
         m_fx1 = std::max({x1, a, b});
     }
     if (std::isfinite(y0)) {
-        if (y1 - y0 < 1e-6) { y0 -= 0.05; y1 += 0.05; }
+        // flat: a little room around it (relative, so the tiny values of a normalised derivative keep their shape)
+        if (y1 - y0 <= 1e-12 * std::max(std::abs(y0), std::abs(y1))) {
+            const double pad = std::max(std::max(std::abs(y0), std::abs(y1)) * 0.05, 1e-300);
+            y0 -= pad;
+            y1 += pad;
+        }
         const double pad = (y1 - y0) * 0.08;
         m_fy0 = m_main.ordinate == kAbs && y0 >= 0 && y0 < (y1 - y0) * 0.2 ? std::min(0.0, y0) : y0 - pad;
         m_fy1 = y1 + pad;
@@ -207,7 +215,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     p.setPen(th.faint);
     p.setFont(Theme::ui(12));
     const QString yl = m_main.meta.contains("y_label") ? m_main.meta["y_label"].toString()   // processed
-                       : m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
+                       : m_main.ordinate == kProcessed ? "processed" : m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
     if (QFontMetrics(p.font()).horizontalAdvance(yl) > r.left() - 10)   // a longer label from the left edge
         p.drawText(QRectF(6, 4, r.width(), 20), Qt::AlignLeft | Qt::AlignVCenter, yl);
     else
@@ -258,13 +266,15 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.drawEllipse(QPointF(X(a.x()), Y(a.y())), 5, 5);
         p.setBrush(Qt::NoBrush);
     }
-    {   // peaks: a tick and the wavenumber, rotated; a label is left out where it would overlap a stronger one's
+    if (!m_main.isEmpty()) {   // peaks: a tick and the wavenumber, rotated; a label is left out where it would overlap a stronger one's
         QVector<QPair<double, double>> taken;   // label extents along x (px)
         const QFont pf = Theme::mono(10);
         const QFontMetrics fm(pf);
+        p.save();
+        p.setClipRect(r);
         p.setFont(pf);
-        for (const PeakMark& k : m_peaks) {
-            if (k.x < m_x0 || k.x > m_x1 || !std::isfinite(k.y)) continue;
+        for (const PeakMark& k : m_peaks) {   // only those inside the view (zoomed: the rest are off it)
+            if (k.x < m_x0 || k.x > m_x1 || !std::isfinite(k.y) || k.y < m_y0 || k.y > m_y1) continue;
             const double px = X(k.x), py = Y(k.y), dir = k.below ? 1 : -1;
             p.setPen(QPen(k.colour, 1.4));
             p.drawLine(QPointF(px, py + dir * 4), QPointF(px, py + dir * 12));
@@ -283,6 +293,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
             p.drawText(QPointF(0, 0), t);
             p.restore();
         }
+        p.restore();
         p.setFont(mono);
     }
     for (int i = 0; i < m_markers.size(); ++i) {   // picked wavelengths
@@ -440,7 +451,7 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
         if ((m_x1 - m_x0) * f < 5.0) return;
         setX(xm - (xm - m_x0) * f, xm + (m_x1 - xm) * f);
     } else {   // y axis: stretched about y = 0, which stays where it is
-        if ((m_y1 - m_y0) * f < 1e-4) return;
+        if ((m_y1 - m_y0) * f < (m_fy1 - m_fy0) * 1e-4) return;   // relative to the whole range
         m_y0 *= f;
         m_y1 *= f;
         m_zoomY = true;

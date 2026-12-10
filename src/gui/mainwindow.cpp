@@ -1588,6 +1588,26 @@ void MainWindow::advancedDialog() {
     mine->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
     mine->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
     mine->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
+    // the spectrum's calculation from the interferogram (on this computer; the last background and sample, and an
+    // opened spectrometer file, are computed again when these change)
+    auto* calc = form();
+    QLabel* calcSec = section("Calculation");
+    calc->addRow(calcSec);
+    auto* zff = new QComboBox;
+    for (int z : {1, 2, 4, 8}) zff->addItem(z == 2 ? QStringLiteral("2 (default)") : QString::number(z), QString::number(z));
+    const QJsonObject calcNow = st["calculation"].toObject();
+    zff->setCurrentIndex(std::max(0, zff->findData(QString::number(calcNow["zero_filling"].toInt(2)))));
+    zff->setToolTip("Zero filling factor: more points between the same resolution elements (a smoother curve, not more resolution)");
+    w["zero_filling"] = zff;
+    calc->addRow("Zero filling", zff);
+    auto* apod = new QComboBox;
+    for (const QString& a : FtOptions::apodizations())
+        apod->addItem(FtOptions::apodizationName(a) + (a == "bh3" ? " (default)" : QString()), a);
+    apod->setCurrentIndex(std::max(0, apod->findData(calcNow["apodization"].toString("bh3"))));
+    apod->setToolTip("Apodization: boxcar gives the narrowest bands with side lobes; Blackman-Harris the cleanest band "
+                     "shapes, a little broader");
+    w["apodization"] = apod;
+    calc->addRow("Apodization", apod);
     if (admin) {
         auto* optics = form();
         optics->addRow("Source", combo("source", "SRC", "The IR source"));
@@ -1626,7 +1646,12 @@ void MainWindow::advancedDialog() {
         w["phase_resolution"] = phr;
         acq->addRow("Phase resolution", phr);
         acq->addRow("Delay after device change", spin("delay_device", 0, 600, 0, " s", "Wait after a source, detector or other device change"));
-        grid->addWidget(adminGroup("Optics", optics), 0, 0, Qt::AlignTop);
+        auto* col0 = new QVBoxLayout;   // the calculation under the optics (the dialog stays low enough for 1536x864)
+        col0->setSpacing(14);
+        col0->addWidget(adminGroup("Optics", optics));
+        col0->addLayout(calc);
+        col0->addStretch(1);
+        grid->addLayout(col0, 0, 0);
         grid->addWidget(adminGroup("Signal", signal), 0, 1, Qt::AlignTop);
         auto* col = new QVBoxLayout;
         col->setSpacing(14);
@@ -1635,7 +1660,11 @@ void MainWindow::advancedDialog() {
         col->addStretch(1);
         grid->addLayout(col, 0, 2);
     } else {
-        grid->addLayout(mine, 0, 0, Qt::AlignTop);
+        auto* col = new QVBoxLayout;
+        col->setSpacing(14);
+        col->addLayout(mine);
+        col->addLayout(calc);
+        grid->addLayout(col, 0, 0, Qt::AlignTop);
     }
     v->addLayout(grid);
     // fits 1536x864 at 125 %: wide fields where the names are long (detector, acquisition mode), the lists show them whole
@@ -1653,6 +1682,14 @@ void MainWindow::advancedDialog() {
         }
         for (QLabel* l : benchSecs) l->setVisible(!unused.contains("wait_ready") || !unused.contains("trigger"));
         for (QLabel* l : rangeSecs) l->setVisible(!unused.contains("wanted_high"));
+        if (st["instrument"].toString() == "sally") {   // Sally's spectra come from its own calculation
+            calcSec->hide();
+            for (QWidget* x : {w["zero_filling"], w["apodization"]}) {
+                x->hide();
+                for (QLabel* l : d.findChildren<QLabel*>())
+                    if (l->buddy() == x) l->hide();
+            }
+        }
     }
     for (auto it = w.begin(); it != w.end(); ++it) {
         it.value()->setFixedWidth(optic.contains(it.key()) ? 250 : sig.contains(it.key()) ? 135 : 270);   // fits 1536x864 at 125 %
@@ -1670,11 +1707,13 @@ void MainWindow::advancedDialog() {
                 c->setCurrentIndex(std::max(0, c->findData(x.isString() ? x.toString() : QString::number(x.toDouble()))));
             else if (auto* sp = qobject_cast<QDoubleSpinBox*>(it.value())) sp->setValue(x.toDouble());
         }
+        zff->setCurrentIndex(zff->findData("2"));
+        apod->setCurrentIndex(apod->findData("bh3"));
     });
     v->addWidget(bb);
     if (d.exec() != QDialog::Accepted) return;
     QJsonObject r{{"cmd", "set"}};
-    static const QSet<QString> text = {"velocity", "low_pass", "acquisition"};
+    static const QSet<QString> text = {"velocity", "low_pass", "acquisition", "apodization"};
     for (auto it = w.begin(); it != w.end(); ++it) {
         if (auto* c = qobject_cast<QComboBox*>(it.value())) {
             const QString code = c->currentData().toString();
@@ -1964,9 +2003,15 @@ void MainWindow::refresh() {
         Processing p;
         QString e;
         Processing::fromJson(pc, &p, &e);
-        QString ct = p.chip();   // the peaks with their number: "smooth 9 · 12 peaks"
-        if (p.peaks && pc.contains("peak_list") && !(st["ordinate"].toString() == "A" && p.derivative == 1))
-            ct.replace(QRegularExpression("peaks$"), QStringLiteral("%1 peaks").arg(pc["peak_list"].toArray().size()));
+        QString ct = p.chip();   // the peaks with their number, on what this tab shows: "smooth · 12 peaks"
+        int npk = -1;            // -1: none picked (a 1st derivative, a single channel ...)
+        if (p.peaks && m_tabs->currentIndex() == 2) {
+            QVector<QVector<Peak>> cpk;
+            const QVector<Spectrum> c = m_session.compared(&cpk);
+            for (int i = 0; i < c.size(); ++i)
+                if (c[i].meta.contains("peaks") && !c[i].meta["peaks"].toString().startsWith("not")) npk = std::max(npk, 0) + int(cpk[i].size());
+        } else if (p.peaks && pc.contains("peak_list")) npk = int(pc["peak_list"].toArray().size());
+        if (npk >= 0) ct.replace(QRegularExpression("peaks$"), QStringLiteral("%1 peaks").arg(npk));
         m_procBtn->setText("Processing: " + ct);
         m_procBtn->setProperty("active", p.isActive());
         repolish(m_procBtn);
@@ -1989,7 +2034,6 @@ void MainWindow::refresh() {
             m_peaksShow->setChecked(p.peaks);
         }
         m_peaksSnr->setText(QStringLiteral("Threshold: S/N %1…").arg(p.snr));
-        const int npk = int(pc["peak_list"].toArray().size());
         m_peaksCopy->setEnabled(p.peaks && npk > 0);
         m_peaksSave->setEnabled(p.peaks && npk > 0);
         m_procNone->setEnabled(p.isActive());
@@ -2072,7 +2116,14 @@ void MainWindow::showSpectra() {
         m_plot->setSpectra(c.isEmpty() ? Spectrum() : c.first(), {});
         if (c.isEmpty()) m_plot->setPlaceholder("Nothing to compare yet. Add the result, or open files.");
         m_title->setText(QStringLiteral("Compare · %1 spectr%2").arg(c.size()).arg(c.size() == 1 ? "um" : "a"));
-        m_readout->setText(c.isEmpty() ? QString() : c.first().ordinate + (m_session.compareOffset() ? " · offset" : ""));
+        bool mixed = false;   // a step could not be applied to every spectrum: their scales differ
+        for (const Spectrum& x : c) mixed = mixed || x.meta.value("y_label") != c.first().meta.value("y_label") || x.ordinate != c.first().ordinate;
+        m_readout->setText(c.isEmpty() ? QString() : c.first().ordinate + (m_session.compareOffset() ? " · offset" : "") +
+                                                         (mixed ? QStringLiteral(" · <span style='color:%1'>scales differ</span>").arg(th.warn.name()) : QString()));
+        if (mixed)
+            m_readout->setToolTip("The processing could not be applied to every spectrum in the same way (see the "
+                                  "processing line of each in the saved CSV).");
+        else m_readout->setToolTip({});
         return;
     }
     m_plot->setMainColour({});
@@ -2091,14 +2142,14 @@ void MainWindow::showSpectra() {
     }
     const Baseline bl = m_session.baseline();
     const bool raw = m_showBaseline && bl.method != "none";
-    const Spectrum s = raw ? m_session.shownRaw() : m_session.shown();
+    QVector<Peak> pk;   // the curve and its peaks from one snapshot
+    const Spectrum s = raw ? m_session.shownRaw() : m_session.shownProcessed(&pk);
     const Processing pr = m_session.processing();
     // the strongest band only for absorbance on its own scale (the peaks show the bands when they are on)
     m_plot->setShowLambdaMax(raw || (!pr.peaks && pr.derivative == 0 && (pr.normalise == "none" || pr.normalise == "offset")));
     m_plot->setSpectra(s, {});
     if (!raw && pr.peaks) {
-        const bool below = s.ordinate == kPercentT || pr.derivative == 2;
-        QVector<Peak> pk = m_session.shownPeaks();
+        const bool below = s.ordinate == kPercentT || s.meta.value("y_label").toString().startsWith("d²");
         std::sort(pk.begin(), pk.end(), [](const Peak& a, const Peak& b) { return a.snr > b.snr; });
         QVector<PlotWidget::PeakMark> marks;
         for (const Peak& k : pk) marks << PlotWidget::PeakMark{k.x, k.y, th.second, below};
@@ -2450,8 +2501,11 @@ void MainWindow::buildProcessingMenu() {
     m_smoothMenu = m->addMenu("Smooth");
     m_smoothMenu->setToolTipsVisible(true);
     group(m_smoothMenu, &m_smoothActs, {{"Off", 0}, {"5 points (light)", 5}, {"9 points", 9}, {"15 points", 15}, {"25 points (strong)", 25}});
+    m_smoothActs.first()->actionGroup()->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);   // other sizes (API)
     m_smoothMenu->addSection("Polynomial order");
-    group(m_smoothMenu, &m_orderActs, {{"Order 2", 2}, {"Order 3 (keeps narrow bands)", 3}});
+    // orders 2 and 3 smooth alike (a symmetric window), so 2 and 4 are offered
+    group(m_smoothMenu, &m_orderActs, {{"Order 2", 2}, {"Order 4 (keeps narrow bands)", 4}});
+    m_orderActs.first()->actionGroup()->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
     for (QAction* a : m_smoothActs) connect(a, &QAction::triggered, this, [send, a] { send({{"smooth", a->data().toInt()}}); });
     for (QAction* a : m_orderActs) connect(a, &QAction::triggered, this, [send, a] { send({{"order", a->data().toInt()}}); });
     m_smoothMenu->setToolTip("Savitzky-Golay smoothing over this many points");
@@ -2489,27 +2543,41 @@ void MainWindow::buildProcessingMenu() {
     });
     m_peaksMenu->addSeparator();
     m_peaksCopy = m_peaksMenu->addAction("Copy peak list");
-    connect(m_peaksCopy, &QAction::triggered, this, [this] {
-        const Spectrum s = m_session.shown();
-        QString t = "cm-1\t" + s.meta.value("y_label").toString(s.ordinate) + "\tS/N\n";
-        for (const Peak& k : m_session.shownPeaks())
-            t += QStringLiteral("%1\t%2\t%3\n").arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5).arg(k.snr, 0, 'f', 1);
+    connect(m_peaksCopy, &QAction::triggered, this, [this] {   // of what this tab shows (Compare: every spectrum)
+        QString t;
+        if (m_tabs->currentIndex() == 2) {
+            QVector<QVector<Peak>> cpk;
+            const QVector<Spectrum> c = m_session.compared(&cpk);
+            t = "spectrum\tcm-1\tvalue\tS/N\n";
+            for (int i = 0; i < c.size(); ++i)
+                for (const Peak& k : cpk[i])
+                    t += QStringLiteral("%1\t%2\t%3\t%4\n").arg(c[i].title).arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5).arg(k.snr, 0, 'f', 1);
+        } else {
+            QVector<Peak> pk;
+            const Spectrum s = m_session.shownProcessed(&pk);
+            t = "cm-1\t" + s.meta.value("y_label").toString(s.ordinate) + "\tS/N\n";
+            for (const Peak& k : pk)
+                t += QStringLiteral("%1\t%2\t%3\n").arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5).arg(k.snr, 0, 'f', 1);
+        }
         QGuiApplication::clipboard()->setText(t);
         message("Peak list copied.");
     });
     m_peaksSave = m_peaksMenu->addAction("Save peak list…");
     connect(m_peaksSave, &QAction::triggered, this, [this, send] {
+        const bool cmp = m_tabs->currentIndex() == 2;
         const Spectrum s = m_session.shown();
         const QString f = QFileDialog::getSaveFileName(this, "Save the peak list",
-                                                       m_session.folder() + "/" + (s.title.isEmpty() ? "spectrum" : s.title) + "_peaks.csv",
+                                                       m_session.folder() + "/" + (cmp ? QStringLiteral("comparison") : s.title.isEmpty() ? QStringLiteral("spectrum") : s.title) +
+                                                           "_peaks.csv",
                                                        "CSV (*.csv)");
-        if (!f.isEmpty()) send({{"save_peaks", f}});
+        if (!f.isEmpty()) send({{"save_peaks", f}, {"source", cmp ? "compare" : "result"}});
     });
     m->addSeparator();
     m_procNone = m->addAction("None (all off)");
     connect(m_procNone, &QAction::triggered, this, [send] { send({{"clear", true}}); });
     connect(m_procBtn, &QPushButton::clicked, this, [this, m] {
         if (m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
+        refresh();   // the peak count of this tab
         m->exec(m_procBtn->mapToGlobal(QPoint(0, m_procBtn->height())));
     });
 }

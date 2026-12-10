@@ -23,6 +23,86 @@ private slots:
         }
     }
 
+    // zero filling and apodization (LibreIR's own FT): a single line at 1600 cm-1
+    static QVector<float> line(int len, double nu) {
+        const double lwn = 15799.797586, dx = 1 / (2 * lwn);   // cm per point (half a laser fringe)
+        const int z = len / 2;
+        QVector<float> ifg(len);
+        for (int i = 0; i < len; ++i)
+            ifg[i] = float(std::exp(-std::pow((i - z) / (20.0 * len), 2)) * std::cos(2 * M_PI * nu * (i - z) * dx));
+        return ifg;
+    }
+    static void peak(const Spectrum& s, double* x, double* fwhm) {
+        int m = 0;
+        for (int i = 0; i < s.size(); ++i)
+            if (s.y[i] > s.y[m]) m = i;
+        const double half = s.y[m] / 2;
+        auto cross = [&](int dir) {
+            int i = m;
+            while (i + dir >= 0 && i + dir < s.size() && s.y[i + dir] > half) i += dir;
+            const int j = i + dir;
+            return s.x[i] + (s.x[j] - s.x[i]) * (s.y[i] - half) / (s.y[i] - s.y[j]);
+        };
+        double off = 0;   // parabola through the top
+        const double den = s.y[m - 1] - 2 * s.y[m] + s.y[m + 1];
+        if (den != 0) off = 0.5 * (s.y[m - 1] - s.y[m + 1]) / den;
+        *x = s.x[m] + off * (s.x[m + 1] - s.x[m - 1]) / 2;
+        *fwhm = std::abs(cross(1) - cross(-1));
+    }
+    void zeroFillingAndApodization() {
+        const QVector<float> ifg = line(4000, 1601.3);
+        FtParams p;
+        p.sweeps = 1;
+        Spectrum s2, s4, s1, s8, box, bh4, hg, tri;
+        QString e;
+        QVERIFY(singleChannel(ifg, p, &s2, &e));
+        p.zeroFill = 4;
+        QVERIFY(singleChannel(ifg, p, &s4, &e));
+        p.zeroFill = 8;
+        QVERIFY(singleChannel(ifg, p, &s8, &e));
+        p.zeroFill = 1;
+        QVERIFY(singleChannel(ifg, p, &s1, &e));
+        QVERIFY2(std::abs(s4.size() - 2.0 * s2.size()) <= 2, qPrintable(QString("%1 %2").arg(s4.size()).arg(s2.size())));
+        QVERIFY(std::abs(s8.size() - 2.0 * s4.size()) <= 2 && std::abs(2.0 * s1.size() - s2.size()) <= 2);
+        QCOMPARE(s4.meta["zero_filling"].toInt(), 4);
+        double x2, x4, x8, w2, w4, w8;
+        peak(s2, &x2, &w2);
+        peak(s4, &x4, &w4);
+        peak(s8, &x8, &w8);
+        QVERIFY2(std::abs(x4 - 1601.3) < 0.3 && std::abs(x8 - 1601.3) < 0.3 && std::abs(x2 - 1601.3) < 0.6,
+                 qPrintable(QString("%1 %2 %3").arg(x2).arg(x4).arg(x8)));
+        QVERIFY(std::abs(w4 - w8) < 0.1 * w8);   // the line shape does not change, only its sampling
+        p.zeroFill = 4;   // apodization: boxcar narrowest, then triangular / Happ-Genzel, Blackman-Harris widest
+        p.apodization = "boxcar";
+        QVERIFY(singleChannel(ifg, p, &box, &e));
+        p.apodization = "bh4";
+        QVERIFY(singleChannel(ifg, p, &bh4, &e));
+        p.apodization = "happ-genzel";
+        QVERIFY(singleChannel(ifg, p, &hg, &e));
+        p.apodization = "triangular";
+        QVERIFY(singleChannel(ifg, p, &tri, &e));
+        double xb, wb, x4b, w4b, xh, wh, xt, wt;
+        peak(box, &xb, &wb);
+        peak(bh4, &x4b, &w4b);
+        peak(hg, &xh, &wh);
+        peak(tri, &xt, &wt);
+        // FWHM in units of 1/L (L the optical path difference of the sweep): boxcar 1.21, Happ-Genzel 1.82,
+        // triangular 1.77, Blackman-Harris 3-term 2.27, 4-term 2.72
+        const double invL = 2 * 15799.797586 / 4000;
+        QVERIFY2(std::abs(wb / invL - 1.21) < 0.1, qPrintable(QString::number(wb / invL)));
+        QVERIFY2(std::abs(wh / invL - 1.82) < 0.12, qPrintable(QString::number(wh / invL)));
+        QVERIFY2(std::abs(wt / invL - 1.77) < 0.12, qPrintable(QString::number(wt / invL)));
+        QVERIFY2(std::abs(w4 / invL - 2.27) < 0.15, qPrintable(QString::number(w4 / invL)));
+        QVERIFY2(w4b > w4, qPrintable(QString("%1 %2").arg(w4b).arg(w4)));
+        for (double x : {xb, x4b, xh, xt}) QVERIFY(std::abs(x - 1601.3) < 0.3);
+        QCOMPARE(box.meta["apodization"].toString(), QString("boxcar (none)"));
+        p.apodization = "cosine";
+        QVERIFY(!singleChannel(ifg, p, &box, &e));
+        p.apodization = "bh3";
+        p.zeroFill = 3;
+        QVERIFY(!singleChannel(ifg, p, &box, &e));
+    }
+
     void specFileWriteRead() {
         SpecFile f;
         SpecBlock p;

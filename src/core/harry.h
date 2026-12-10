@@ -14,6 +14,7 @@
 //   vacuum:   cmd.htm?WRK=8&UNI=VAC%3d<n>: 1 evacuate bench, 2 vent bench, 4 evacuate sample room, 5 vent it
 //
 // Every request goes through harry::checkRequest (forms the vendor software was seen to send) right before it is sent.
+#include "core/ft.h"
 #include "core/specfile.h"
 #include "core/spectrum.h"
 
@@ -121,6 +122,9 @@ QString checkSignalRequest(const ScanSettings& s);
 // a WRK=1 or WRK=3 request back into settings (for the allowlist); false if it is not one of the vendor software's forms
 bool parseMeasureRequest(const QString& pathAndQuery, ScanSettings* s, bool* sample, int* repLeft, bool* preview);
 bool validate(const ScanSettings& s, QString* why, M m = M::Harry);   // every value within the lists / ranges below
+// The single channel of a measurement file again, with other zero filling / apodization (LibreIR's own FT; nothing is
+// sent): over [low, high] cm-1, as the driver computes it after a measurement.
+bool singleChannelFromFile(const QByteArray& file, double low, double high, const FtOptions& ft, Spectrum* sc, QString* error);
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
 QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK

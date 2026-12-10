@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.8.0](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, spectral processing: smoothing, normalisation, derivatives and peak picking): installers for Windows, macOS and Linux.
+**Latest release: [0.8.1](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, zero filling and apodization; fixes to processing from two code reviews): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -15,6 +15,20 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
 
+## New in 0.8.1: zero filling and apodization
+
+LibreIR computes the spectrum from the interferogram itself, so *Advanced settings → Calculation* now offers the zero
+filling factor (1, 2, 4, 8; default 2) and the apodization (Blackman-Harris 3-term, the default, Blackman-Harris
+4-term, Happ-Genzel, triangular, boxcar). Nothing is sent to the bench: when they change, the last background and
+sample and an opened spectrometer file are computed again from their interferograms, without measuring again. The
+defaults give exactly the same numbers as before. Saved files record both. Harry and Selene (Sally's spectra come
+from its own calculation). Tested on the simulator and synthetic interferograms only.
+
+Also fixes to the processing from two code reviews: derivatives only on evenly spaced wavenumbers; missing values
+no longer make bands; the noise for peak picking is carried through the smoothing (smoothing no longer turns noise
+into peaks); orders 2 and 4 for smoothing (2 and 3 give the same smoothing); processed files open again as processed
+data; Compare shows when the spectra's scales differ and copies or saves their peaks.
+
 ## New in 0.8.0: processing
 
 ![Smoothed spectrum with the peaks picked and labelled](docs/processing.png)
@@ -23,7 +37,7 @@ The *Processing* chip above the plot holds four steps, applied after the baselin
 to the Result and to every spectrum in Compare, so spectra can be compared right after measuring. The raw data are
 never changed.
 
-- **Smooth:** Savitzky-Golay over 5, 9, 15 or 25 points, polynomial order 2 or 3.
+- **Smooth:** Savitzky-Golay over 5, 9, 15 or 25 points, polynomial order 2 or 4.
 - **Normalise** (absorbance): total area = 1; maximum = 1; minimum 0, maximum 1; area between two wavenumbers = 1
   (e.g. a reference band); or an offset that sets the mean between two wavenumbers (a region without bands) to 0.
 - **Derivative** (absorbance): 1st or 2nd, as a Savitzky-Golay derivative over the smoothing window (9 points when
