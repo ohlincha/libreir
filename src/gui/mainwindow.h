@@ -57,6 +57,7 @@ private:
     QWidget* buildCentre();
     void buildMenus();
     void showNetworkHelp();
+    void seleneTestDialog();
     QJsonObject run(QJsonObject request, bool showError = true);
     void message(const QString& text, bool error = false);
     void refresh();

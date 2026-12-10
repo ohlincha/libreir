@@ -3,6 +3,7 @@
 // simulator, a made-up sample that moves with the simulated stage. A crosshair marks the middle of the view.
 // The live camera runs only while the view is shown.
 #include <QImage>
+#include <QJsonArray>
 #include <QList>
 #include <QPair>
 #include <QWidget>
@@ -20,6 +21,8 @@ public:
     // the cameras present: (id, description); "sim" is the simulated one
     static QList<QPair<QString, QString>> cameras();
     static bool liveSupported();
+    // the Selene test: each camera's formats and one picture (after 2 s, for the exposure), saved as PNG in dir
+    static QJsonArray probeAll(const QString& dir);
     void setSource(const QString& id);   // "" none, "sim", or a camera id
     QString source() const { return m_source; }
     void setStagePosition(double xUm, double yUm);   // the simulated picture follows it

@@ -1,5 +1,10 @@
 #include "gui/cameraview.h"
 
+#include <QBuffer>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QJsonObject>
 #include <QPainter>
 #include <QTimer>
 #include <cmath>
@@ -36,6 +41,62 @@ QList<QPair<QString, QString>> CameraView::cameras() {
 #ifdef LIBREIR_HAVE_MULTIMEDIA
     for (const QCameraDevice& d : QMediaDevices::videoInputs())
         out << qMakePair(QString::fromLatin1(d.id().toHex()), d.description());
+#endif
+    return out;
+}
+
+QJsonArray CameraView::probeAll(const QString& dir) {
+    QJsonArray out;
+#ifdef LIBREIR_HAVE_MULTIMEDIA
+    int n = 0;
+    for (const QCameraDevice& d : QMediaDevices::videoInputs()) {
+        QJsonObject o{{"name", d.description()}, {"id", QString::fromLatin1(d.id().toHex())}, {"default", d.isDefault()}};
+        QJsonArray fmts;
+        for (const QCameraFormat& f : d.videoFormats())
+            fmts.append(QStringLiteral("%1x%2 %3-%4 fps format %5")
+                            .arg(f.resolution().width()).arg(f.resolution().height())
+                            .arg(f.minFrameRate()).arg(f.maxFrameRate()).arg(int(f.pixelFormat())));
+        o["formats"] = fmts;
+        QCamera cam(d);
+        QMediaCaptureSession cap;
+        QVideoSink sink;
+        cap.setCamera(&cam);
+        cap.setVideoSink(&sink);
+        QImage img;
+        int frames = 0;
+        QString err;
+        QElapsedTimer since;
+        since.start();
+        QObject::connect(&sink, &QVideoSink::videoFrameChanged, [&](const QVideoFrame& f) {
+            ++frames;
+            if (since.elapsed() < 2000 || !img.isNull()) return;   // the first frame after 2 s (exposure settled)
+            QVideoFrame c(f);
+            if (!c.isValid()) return;
+            const QImage i = c.toImage();
+            if (!i.isNull()) img = i.copy();
+        });
+        QObject::connect(&cam, &QCamera::errorOccurred, [&](QCamera::Error, const QString& e) { err = e; });
+        cam.start();
+        QEventLoop l;
+        QTimer::singleShot(4000, &l, &QEventLoop::quit);
+        l.exec();
+        cam.stop();
+        o["frames_in_4s"] = frames;
+        if (!err.isEmpty()) o["error"] = err;
+        if (!img.isNull()) {
+            o["size"] = QStringLiteral("%1x%2").arg(img.width()).arg(img.height());
+            const QString png = QDir(dir).filePath(QStringLiteral("camera-%1.png").arg(++n));
+            img.save(png);
+            o["png"] = png;
+            QBuffer b;
+            b.open(QIODevice::WriteOnly);
+            img.scaledToWidth(std::min(img.width(), 800), Qt::SmoothTransformation).save(&b, "JPEG", 85);
+            o["picture"] = QString::fromLatin1(b.data().toBase64());
+        }
+        out.append(o);
+    }
+#else
+    Q_UNUSED(dir);
 #endif
     return out;
 }

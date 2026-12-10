@@ -37,6 +37,8 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   0.6.1: stage `src/core/mclstage.h` (serial, allowlist `mcl::checkCommand`, simulator; Session `stage`; `protocols/mcl-stage.md`),
   camera `src/gui/cameraview.h` (Qt Multimedia, optional at build; simulated picture follows the stage); Camera tab;
   stage port + camera chosen in Connect (settings `selene/stage`, `selene/camera`). Screenshot mode `camera`.
+  0.6.2: Selene test (`src/core/selenetest.h`, Help → Selene test…, `LibreIRCLI selene-test`; temporary, for Janice's
+  unattended run; report JSON with traffic log + camera pictures; screenshot mode `selenetest`).
   Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
