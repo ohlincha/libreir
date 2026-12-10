@@ -6,12 +6,17 @@
 //     largest absolute value.
 //   - Each sweep: Blackman-Harris 3-term apodization over the whole sweep, zero-filled to 2^n >= 2 * sweep length
 //     (ZFF=2: 16384 for 14730-point sweeps), rotated so ZPD is the first point, FFT.
+//     These two are the defaults; the operator may choose others (FtOptions, LibreIR's own calculation: nothing is
+//     sent to the bench): zero filling 1, 2, 4, 8 (1: half of 2's points; a sweep longer than the transform is
+//     wrapped around, which samples the same spectrum more coarsely), apodization Blackman-Harris 3-term (bh3),
+//     4-term (bh4), Happ-Genzel, triangular, boxcar (none), each over the whole sweep.
 //   - Phase: the magnitude spectrum (as the vendor software's power-spectrum mode). Mertz matched equally on 6 files but
 //     flipped sign on a 180-degree phase jump in one; the magnitude cannot.
 //   - The sweeps averaged; sample spacing half a laser fringe, so point k is at k * 2 * LWN / N cm-1.
 //   - The interferogram times its CSF, and the sum of the sweeps times 0.0625 (empirical): the vendor software's single-channel units.
 #include "core/spectrum.h"
 
+#include <QStringList>
 #include <QVector>
 #include <complex>
 
@@ -22,10 +27,22 @@ void fft(QVector<cplx>& a);   // in place, size a power of two
 
 QVector<double> blackmanHarris3(int n);
 
+struct FtOptions {
+    int zeroFill = 2;                               // 1, 2, 4, 8
+    QString apodization = QStringLiteral("bh3");   // bh3, bh4, happ-genzel, triangular, boxcar
+    bool isDefault() const { return zeroFill == 2 && apodization == "bh3"; }
+    bool operator==(const FtOptions& o) const { return zeroFill == o.zeroFill && apodization == o.apodization; }
+    bool operator!=(const FtOptions& o) const { return !(*this == o); }
+    static const QStringList& apodizations();
+    static QString apodizationName(const QString& code);   // "Blackman-Harris 3-term" ...
+};
+QVector<double> apodization(int n, const QString& code);   // over n points (empty for an unknown code)
+
 struct FtParams {
     double laserWavenumber = 15799.797586;   // LWN (cm-1)
     int sweeps = 2;                          // AQM=DD: 2 (forward + backward); single-sided acquisition: 1
-    int zeroFill = 2;                        // ZFF
+    int zeroFill = 2;                        // ZFF (1, 2, 4, 8)
+    QString apodization = QStringLiteral("bh3");
     int phasePoints = 1024;                  // around ZPD (the vendor software's PHR 32 cm-1 on Harry)
     double low = 400, high = 4000;           // output range, cm-1
     double csf = 1.0;                        // the interferogram block's scale factor (CSF: 0.2 at 10 scans, 0.1 at 20)

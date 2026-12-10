@@ -48,8 +48,11 @@ public:
     Baseline baseline() const;
     Processing processing() const;
     QVector<Peak> shownPeaks() const;   // the peaks picked on shown() (Processing::peaks), by decreasing wavenumber
+    // shown() and its peaks from one snapshot (picked: whether peaks were searched for on it)
+    Spectrum shownProcessed(QVector<Peak>* peaks = nullptr, bool* picked = nullptr) const;
     // Compare: spectra side by side, each in the chosen ordinate (A or %T) with the baseline and processing applied, offset if asked
-    QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr) const;
+    // with: other processing settings than the current ones
+    QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr, const Processing* with = nullptr) const;
     bool compareOffset() const { return m_cmpOffset; }
     Spectrum background() const;
     Spectrum sampleChannel() const;
@@ -108,6 +111,8 @@ private:
     QJsonObject cmdSave(const QJsonObject& r);
     QJsonObject cmdBaseline(const QJsonObject& r);
     QJsonObject cmdProcess(const QJsonObject& r);
+    static QJsonArray peaksJson(const QVector<Peak>& peaks);
+    Spectrum shownRawLocked() const;   // with m_mutex held
     QJsonObject cmdCompare(const QJsonObject& r);
     QJsonObject cmdAdmin(const QJsonObject& r);
     QJsonObject cmdMethod(const QJsonObject& r, const QString& cmd);
@@ -154,6 +159,13 @@ private:
     QVector<Spectrum> m_cmp;   // as opened or measured (raw)
     bool m_cmpOffset = false;
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
+    // LibreIR's own FT (zero filling, apodization; never sent to the bench) and the measurement files it is applied to
+    // again when they change: the last background and sample (Harry, Selene), and the spectrometer file opened
+    FtOptions m_ft;
+    QByteArray m_bgFile, m_sampleFile;
+    double m_bgLow = 400, m_bgHigh = 4000, m_sampleLow = 400, m_sampleHigh = 4000;
+    QString m_filePath;
+    bool applyFt(const FtOptions& ft, QString* error);   // recompute what was measured or opened (m_mutex not held)
     QString m_userSlug, m_vacSeen;
     bool m_admin = false, m_requireUser = false;
     QJsonObject m_method;   // the method loaded last: name, path, settings

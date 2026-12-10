@@ -54,6 +54,7 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
 static QString yName(const QString& o) {
     if (o == kAbs) return "absorbance";
     if (o == kPercentT) return "transmittance_percent";
+    if (o == kProcessed) return "processed";
     return "single_channel";
 }
 
@@ -78,12 +79,13 @@ QByteArray toJcamp(const Spectrum& s) {
     b += "##JCAMP-DX=4.24\n##DATA TYPE=INFRARED SPECTRUM\n##ORIGIN=LibreIR " LIBREIR_VERSION "\n##OWNER=\n";
     if (s.time.isValid()) b += "##LONGDATE=" + s.time.toString("yyyy/MM/dd HH:mm:ss").toUtf8() + "\n";
     b += "##XUNITS=1/CM\n##YUNITS=";
-    b += s.meta.contains("y_units") ? s.meta["y_units"].toString().toUtf8()
+    b += s.meta.contains("y_units") || s.ordinate == kProcessed ? QByteArray("ARBITRARY UNITS")
          : s.ordinate == kAbs ? QByteArray("ABSORBANCE") : s.ordinate == kPercentT ? QByteArray("TRANSMITTANCE") : QByteArray("ARBITRARY UNITS");
     b += "\n";
     // the processing of what was shown (baseline, smoothing ...), and the peaks picked on it
     if (s.meta.contains("processing")) b += "##$PROCESSING=" + s.meta["processing"].toString().toUtf8() + "\n";
     if (s.meta.contains("peaks")) b += "##$PEAKS=" + s.meta["peaks"].toString().toUtf8() + "\n";
+    if (s.meta.contains("y_label")) b += "##$Y LABEL=" + s.meta["y_label"].toString().toUtf8() + "\n";
     b += "##XFACTOR=1\n##YFACTOR=1\n";
     if (!s.isEmpty()) {
         b += "##FIRSTX=" + QByteArray::number(s.x.first(), 'f', 4) + "\n##LASTX=" + QByteArray::number(s.x.last(), 'f', 4) + "\n";
@@ -112,12 +114,21 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
     QTextStream ts(&f);
     while (!ts.atEnd()) {
         const QString l = ts.readLine().trimmed();
-        if (l.isEmpty() || l.startsWith('#')) continue;
+        if (l.startsWith('#')) {   // LibreIR's header: what was done to the data (processed files read back as such)
+            static const QStringList keep{"processing", "y_label", "peaks"};
+            const QString k = l.mid(1).section(':', 0, 0).trimmed();
+            if (keep.contains(k)) s.meta[k] = l.section(':', 1).trimmed();
+            continue;
+        }
+        if (l.isEmpty()) continue;
         const QStringList c = l.split(QRegularExpression("[,;\\t ]+"));
         bool a = false, b = false;
         const double x = c.value(0).toDouble(&a), y = c.value(1).toDouble(&b);
         if (!a) {   // the header names the ordinate
-            if (l.contains("absorb")) s.ordinate = kAbs;
+            const QString col = c.value(1);
+            if (col.contains("normalised") || col.startsWith("d_") || col.startsWith("d2_") || col == "processed")
+                s.ordinate = kProcessed;   // normalised or a derivative: not absorbance any more
+            else if (l.contains("absorb")) s.ordinate = kAbs;
             else if (l.contains("transm")) s.ordinate = kPercentT;
             else if (l.contains("single")) s.ordinate = kSingleChannel;
             continue;
@@ -130,7 +141,7 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
-bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error) {
+bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
     SpecFile f;
     if (!readSpecFile(path, &f, error)) return false;
     Spectrum s;
@@ -163,6 +174,10 @@ bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error) {
                                    " (other data blocks are not read yet)");
         }
         FtParams p;
+        if (ft) {
+            p.zeroFill = ft->zeroFill;
+            p.apodization = ft->apodization;
+        }
         const double lwn = f.param("LWN").toDouble();
         if (lwn > 0) p.laserWavenumber = lwn;
         p.sweeps = f.param("AQM").toString().startsWith("DD") ? 2 : 1;
@@ -277,7 +292,9 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
         if (raw.startsWith("##")) {
             const int eq = raw.indexOf('=');
             const QString key = jLabel(QString::fromLatin1(raw.mid(2, eq < 0 ? -1 : eq - 2)));
-            const QString val = eq < 0 ? QString() : QString::fromLatin1(raw.mid(eq + 1)).trimmed();
+            const QString val = eq < 0 ? QString()
+                                : key.startsWith('$') ? QString::fromUtf8(raw.mid(eq + 1)).trimmed()   // LibreIR's own (UTF-8)
+                                                      : QString::fromLatin1(raw.mid(eq + 1)).trimmed();
             mode.clear();
             if (key == "END") {
                 if (!ys.isEmpty() || !xs.isEmpty()) { ++blocksDone; break; }   // the first block with data
@@ -329,7 +346,11 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
         double mx = 0;
         for (double y : s.y) if (std::isfinite(y)) mx = std::max(mx, y);
         if (mx <= 2) for (double& y : s.y) y *= 100;   // a fraction, shown as %
-    } else s.ordinate = kSingleChannel;
+    } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;
+    // LibreIR's processing record: a normalised or derivative spectrum (arbitrary units) stays what it is
+    if (lab.contains("$PROCESSING")) s.meta["processing"] = lab.value("$PROCESSING");
+    if (lab.contains("$PEAKS")) s.meta["peaks"] = lab.value("$PEAKS");
+    if (lab.contains("$YLABEL")) s.meta["y_label"] = lab.value("$YLABEL");
     s.title = lab.value("TITLE");
     s.meta["source"] = "JCAMP-DX";
     if (lab.contains("ORIGIN")) s.meta["origin"] = lab.value("ORIGIN");
@@ -345,12 +366,12 @@ bool readJcamp(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
-bool readSpectrumFile(const QString& path, Spectrum* out, QString* error) {
+bool readSpectrumFile(const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     const QByteArray head = f.read(4);
     f.close();
-    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readSpecFileSpectrum(path, out, error);
+    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readSpecFileSpectrum(path, out, error, ft);
     if (head.startsWith("##")) return readJcamp(path, out, error);
     return readCsv(path, out, error);
 }

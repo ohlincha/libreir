@@ -50,6 +50,9 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   0.8.0: processing (`src/core/processing.h`: Savitzky-Golay smooth → normalise → derivative, peaks; after the
   baseline, Result and Compare; Session `process`, `state.processing.peak_list`; chip "Processing: …" on the title row
   (no room on the tab row at 1536x864); screenshot mode `processing[:deriv|compare|T|menu]`; `tests/test_processing.cpp`).
+  0.8.1: review fixes (`notes/review-2026-12-10.md` "0.8.0 review"; ordinate `processed`, per-segment processing,
+  propagated noise); FT options `FtOptions` (ft.h: ZFF 1/2/4/8, apodization; defaults byte-identical) in Session
+  (`set zero_filling/apodization`, `state.calculation`, `applyFt` recomputes from kept `.0` bytes; never sent).
   Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,

@@ -2,7 +2,9 @@
 #include "core/processing.h"
 #include "core/session.h"
 
+#include <QElapsedTimer>
 #include <QFile>
+#include <QJsonDocument>
 #include <QJsonArray>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -175,6 +177,153 @@ private slots:
         QVERIFY(Processing::fromJson(p.toJson(), &r, &e));
         QCOMPARE(r.chip(), p.chip());
     }
+    // ---- the 0.8.0 reviews
+    void unevenAxisNoDerivative() {   // a derivative needs evenly spaced wavenumbers: refused with the reason
+        Spectrum s = bands({{1600, 0.5, 15}});
+        for (int i = 900; i < s.size(); ++i) s.x[i] = s.x[899] - 4.0 * (i - 899);
+        Processing p;
+        p.derivative = 1;
+        const Spectrum d = process(s, p);
+        QCOMPARE(d.y, s.y);
+        QVERIFY(d.meta["processing"].toString().contains("not evenly spaced"));
+        Spectrum dup = bands({{1600, 0.5, 15}});
+        dup.x.last() = dup.x[dup.size() - 2];   // a repeated wavenumber
+        QCOMPARE(process(dup, p).y, dup.y);
+    }
+    void flatMinMaxNotStretched() {
+        Spectrum s = bands({});
+        for (double& y : s.y) y = 1.0;
+        Processing p;
+        p.smooth = 9;
+        p.normalise = "minmax";
+        const Spectrum c = process(s, p);
+        for (double y : c.y) QVERIFY(std::abs(y - 1.0) < 1e-12);
+        QVERIFY(c.meta["processing"].toString().contains("not applied: no range"));
+    }
+    void gapsMakeNoBands() {   // missing values: no peaks in or at a gap, normalisation from measured points only
+        Spectrum t = bands({});
+        t.ordinate = kPercentT;
+        for (double& y : t.y) y = 80;
+        for (int i = 0; i < 10; ++i) t.y[i] = NAN;
+        for (int i = 500; i < 520; ++i) t.y[i] = NAN;
+        Processing p;
+        p.peaks = true;
+        p.smooth = 9;
+        QVector<Peak> pk;
+        bool picked = false;
+        const Spectrum c = process(t, p, &pk, &picked);
+        QVERIFY(picked);
+        QCOMPARE(pk.size(), 0);
+        QVERIFY(std::isnan(c.y[5]) && std::isnan(c.y[510]) && std::abs(c.y[100] - 80) < 1e-9);
+        Spectrum a = bands({{1600, 0.5, 15}});
+        for (int i = 0; i < a.size(); ++i)
+            if (a.x[i] >= 1004 && a.x[i] <= 1012) a.y[i] = NAN;
+        Processing r;
+        r.normalise = "region";
+        r.regionLo = 1005;
+        r.regionHi = 1010;
+        const Spectrum rc = process(a, r);
+        QVERIFY(rc.meta["processing"].toString().contains("too few measured points"));
+        QCOMPARE(valueAt(rc, 1600), valueAt(a, 1600));
+    }
+    void smoothedNoiseIsNotPeaks() {   // the noise is carried through the filter: smoothing does not invent bands
+        const Spectrum s = bands({}, 0.01);
+        for (int w : {0, 9, 15, 25, 51}) {
+            Processing p;
+            p.smooth = w;
+            p.peaks = true;
+            QVector<Peak> pk;
+            process(s, p, &pk);
+            QVERIFY2(pk.size() <= 1, qPrintable(QString("window %1: %2 peaks").arg(w).arg(pk.size())));
+        }
+        Processing d;   // nor a 2nd derivative
+        d.derivative = 2;
+        d.peaks = true;
+        QVector<Peak> pk;
+        process(s, d, &pk);
+        QVERIFY2(pk.size() <= 1, qPrintable(QString::number(pk.size())));
+    }
+    void peakHeightsAreTheCurves() {
+        Spectrum s = bands({{1600, 0.5, 3}}, 0.0005);
+        Processing p;
+        p.peaks = true;
+        QVector<Peak> pk;
+        const Spectrum c = process(s, p, &pk);
+        QCOMPARE(pk.size(), 1);
+        double top = -1;
+        for (double y : c.y) top = std::max(top, y);
+        QVERIFY2(std::abs(pk[0].y - top) < 0.002, qPrintable(QString("%1 %2").arg(pk[0].y).arg(top)));
+    }
+    void prominenceIsFast() {   // 100 000 points with equal, widely spaced peaks
+        QVector<double> x, y;
+        for (int i = 0; i < 100000; ++i) {
+            x << 100000 - i;
+            y << ((i % 1000) == 500 ? 1.0 : 0.0);
+        }
+        QElapsedTimer t;
+        t.start();
+        const QVector<Peak> pk = sig::pickPeaks(x, y, 5, false, 0.01, false);
+        QCOMPARE(pk.size(), 100);
+        QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+    }
+    void orders() {   // 2 and 3 smooth alike (symmetric window); 4 differs
+        QCOMPARE(sig::savgolCoefficients(9, 2), sig::savgolCoefficients(9, 3));
+        QVERIFY(sig::savgolCoefficients(9, 4) != sig::savgolCoefficients(9, 2));
+        Processing p;
+        QString e;
+        QVERIFY(Processing::fromJson({{"order", 4}}, &p, &e));
+        QVERIFY(!Processing::fromJson({{"order", 5}}, &p, &e));
+    }
+    void shortSpectra() {
+        Spectrum s;
+        s.ordinate = kAbs;
+        for (int i = 0; i < 6; ++i) { s.x << 1000 - i; s.y << 0.1 * (i + 1); }
+        Processing p;
+        p.normalise = "max";
+        QVERIFY(std::abs(process(s, p).y.last() - 1) < 1e-12);
+        s.x << 994;
+        s.y << 0.7;
+        p.smooth = 25;
+        const Spectrum c = process(s, p);
+        QVERIFY(c.meta["processing"].toString().contains("smoothing skipped (fewer than 25 points)"));
+    }
+    void strictSettings() {
+        Processing p;
+        p.smooth = 9;
+        p.derivative = 1;
+        p.peaks = true;
+        QString e;
+        for (const QJsonObject& bad : {QJsonObject{{"derivative", 1.5}}, QJsonObject{{"smooth", 5.5}}, QJsonObject{{"peaks", "treu"}},
+                                       QJsonObject{{"peaks", 1}}, QJsonObject{{"derivative", "2nd"}}, QJsonObject{{"smooth", 1e20}},
+                                       QJsonObject{{"normalise", 3}}, QJsonObject{{"snr", "lots"}}})
+            QVERIFY2(!Processing::fromJson(bad, &p, &e), qPrintable(QJsonDocument(bad).toJson()));
+        QCOMPARE(p.smooth, 9);
+        QCOMPARE(p.derivative, 1);
+        QVERIFY(p.peaks);
+    }
+    void processedFilesStayProcessed() {   // a derivative saved and opened again is not absorbance
+        QTemporaryDir dir;
+        Processing p;
+        p.derivative = 1;
+        const Spectrum d = process(bands({{1600, 0.5, 15}}), p);
+        for (const char* ext : {"/d.csv", "/d.jdx"}) {
+            QString e;
+            QVERIFY(saveSpectrumFile(d, dir.path() + ext, &e));
+            Spectrum r;
+            QVERIFY2(readSpectrumFile(dir.path() + ext, &r, &e), qPrintable(e));
+            QCOMPARE(r.ordinate, kProcessed);
+            QCOMPARE(r.meta["y_label"].toString(), QString("dA/dν̃"));
+            QVERIFY(r.meta["processing"].toString().contains("1st derivative"));
+            QCOMPARE(process(r, p).y, r.y);   // never processed again
+        }
+        Processing sm;   // smoothing alone: still absorbance
+        sm.smooth = 9;
+        QString e;
+        QVERIFY(saveSpectrumFile(process(bands({{1600, 0.5, 15}}), sm), dir.path() + "/s.jdx", &e));
+        Spectrum r;
+        QVERIFY(readSpectrumFile(dir.path() + "/s.jdx", &r, &e));
+        QCOMPARE(r.ordinate, kAbs);
+    }
     void session() {   // through the simulator: the result, compare and saved files carry the processing
         QTemporaryDir dir;
         Session s(dir.path());
@@ -217,6 +366,12 @@ private slots:
         QVERIFY(jin.open(QIODevice::ReadOnly));
         const QByteArray jt = jin.readAll();
         QVERIFY(jt.contains("##$PROCESSING=smoothing") && jt.contains("##YUNITS=ARBITRARY UNITS"));
+        // a failed peak save changes nothing
+        r = s.handle({{"cmd", "process"}, {"clear", true}, {"save_peaks", dir.path() + "/x.csv"}});
+        QVERIFY(!r["ok"].toBool());
+        QCOMPARE(s.processing().smooth, 9);
+        QVERIFY(!s.handle({{"cmd", "process"}, {"derivative", 1.5}})["ok"].toBool());
+        QCOMPARE(s.processing().derivative, 0);
         r = s.handle({{"cmd", "process"}, {"save_peaks", dir.path() + "/peaks.csv"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QVERIFY(QFile::exists(dir.path() + "/peaks.csv"));
@@ -229,6 +384,14 @@ private slots:
         QCOMPARE(c[0].y, shown.y);
         QCOMPARE(cpk.size(), 2);
         QCOMPARE(cpk[1].size(), pl.size());
+        r = s.handle({{"cmd", "process"}, {"save_peaks", dir.path() + "/cmp.csv"}, {"source", "compare"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        {
+            QFile cf(dir.path() + "/cmp.csv");
+            QVERIFY(cf.open(QIODevice::ReadOnly));
+            const QByteArray ct = cf.readAll();
+            QVERIFY(ct.contains("spectrum,wavenumber_cm-1,") && ct.count('\n') >= 2 * pl.size() + 2);
+        }
         // a measurement while processing is on: also _processed.csv
         s.handle({{"cmd", "measure"}, {"name", "film"}});
         QVERIFY(s.waitIdle(30000));
@@ -242,6 +405,47 @@ private slots:
         QVERIFY(r["ok"].toBool());
         QCOMPARE(s.shown().y, s.shownRaw().y);
         QVERIFY(!s.state()["processing"].toObject().contains("peak_list"));
+    }
+    void zeroFillingAndApodization() {   // LibreIR's FT settings: the result computed again, nothing measured again
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setSimTimeScale(0.02);
+        s.setPollInterval(0);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "sim"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(20000));
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+        s.handle({{"cmd", "measure"}, {"name", "film"}});
+        QVERIFY(s.waitIdle(30000));
+        const Spectrum a2 = s.shown();
+        QCOMPARE(s.state()["calculation"].toObject()["zero_filling"].toInt(), 2);
+        QJsonObject r = s.handle({{"cmd", "set"}, {"zero_filling", 4}, {"apodization", "happ-genzel"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        const Spectrum a4 = s.shown();
+        QVERIFY2(std::abs(a4.size() - 2.0 * a2.size()) <= 2, qPrintable(QString("%1 %2").arg(a4.size()).arg(a2.size())));
+        QCOMPARE(a4.meta["zero_filling"].toInt(), 4);
+        QCOMPARE(a4.meta["apodization"].toString(), QString("Happ-Genzel"));
+        double x2, y2, x4, y4;
+        QVERIFY(strongestBand(a2, &x2, &y2, 650, 750) && strongestBand(a4, &x4, &y4, 650, 750));
+        QVERIFY2(std::abs(x2 - x4) < 2, qPrintable(QString("%1 %2").arg(x2).arg(x4)));
+        QCOMPARE(s.background().size(), a4.size());
+        // a new measurement uses them too, and its files say so
+        s.handle({{"cmd", "measure"}, {"name", "film"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY(s.state()["last_ok"].toBool());
+        QCOMPARE(s.shown().size(), a4.size());
+        QFile csv(s.folder() + "/film_002.csv");
+        QVERIFY(csv.open(QIODevice::ReadOnly));
+        const QByteArray t = csv.readAll();
+        QVERIFY(t.contains("# zero_filling: 4") && t.contains("# apodization: Happ-Genzel"));
+        // the spectrometer file opened: computed again too
+        QVERIFY(s.handle({{"cmd", "open"}, {"path", s.folder() + "/film_002.0"}})["ok"].toBool());
+        QCOMPARE(s.shown().meta["zero_filling"].toInt(), 4);
+        QVERIFY(s.handle({{"cmd", "set"}, {"zero_filling", 2}, {"apodization", "bh3"}})["ok"].toBool());
+        QCOMPARE(s.shown().meta["zero_filling"].toInt(), 2);
+        QVERIFY(!s.handle({{"cmd", "set"}, {"zero_filling", 3}})["ok"].toBool());
+        QVERIFY(!s.handle({{"cmd", "set"}, {"apodization", "cosine"}})["ok"].toBool());
     }
 };
 

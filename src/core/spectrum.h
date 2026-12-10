@@ -7,9 +7,14 @@
 
 namespace ir {
 
+struct FtOptions;   // ft.h
+
 inline const QString kSingleChannel = QStringLiteral("SC");   // the FT of one interferogram (sample or background)
 inline const QString kAbs = QStringLiteral("A");              // -log10(sample / background)
 inline const QString kPercentT = QStringLiteral("%T");        // 100 * sample / background
+// a normalised or derivative spectrum read from a file LibreIR saved: shown as it is (meta y_label, processing),
+// never converted between A and %T nor processed again
+inline const QString kProcessed = QStringLiteral("processed");
 
 struct Spectrum {
     QVector<double> x;   // cm-1
@@ -33,11 +38,13 @@ QByteArray toCsv(const Spectrum& s);
 QByteArray toJcamp(const Spectrum& s);
 bool readCsv(const QString& path, Spectrum* out, QString* error);
 // A spectrometer file: its absorbance if the vendor software computed one, else the spectrum LibreIR computes from its interferogram.
-bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error);
+// ft: zero filling and apodization when the spectrum is computed from the interferogram (default: the defaults).
+bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, const FtOptions* ft = nullptr);
 // JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as the vendor software exports.
 bool readJcamp(const QString& path, Spectrum* out, QString* error);
 bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error);
-bool readSpectrumFile(const QString& path, Spectrum* out, QString* error);   // spectrometer, JCAMP-DX or CSV (by content)
+bool readSpectrumFile(const QString& path, Spectrum* out, QString* error,
+                      const FtOptions* ft = nullptr);   // spectrometer, JCAMP-DX or CSV (by content)
 bool saveSpectrumFile(const Spectrum& s, const QString& path, QString* error);   // .jdx/.dx: JCAMP-DX, else CSV
 
 // The band maximum within [lo, hi] cm-1 (for A: the strongest band), NaN if none.
