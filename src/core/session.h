@@ -95,6 +95,7 @@ private:
     QJsonObject cmdVacuum(const QJsonObject& r);
     QJsonObject cmdMicroscope(const QJsonObject& r);
     QJsonObject cmdDirect(const QJsonObject& r);
+    void clearDirect();   // the command history goes with the administrator, the user and the connection
     QJsonObject cmdStage(const QJsonObject& r);
     QJsonObject stageState(bool read);
     QJsonObject cmdAbort(const QJsonObject& r);
@@ -129,6 +130,7 @@ private:
     QJsonObject m_identity;
     std::unique_ptr<mcl::Stage> m_stage;   // the microscope stage (its own serial port; independent of the bench)
     QRecursiveMutex m_stageMutex;
+    int m_directSeq = 0, m_directCount = 0;   // seq: changes when administrator mode or the user changes
     QJsonArray m_direct;   // the administrator's direct commands this connection: {time, command, answer | error}, newest last
     QJsonObject m_scope;   // the microscope as last set or read: view ir|vis, mode refl|trans, panel bits
     BenchStatus m_status;

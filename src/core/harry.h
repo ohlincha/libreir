@@ -140,6 +140,7 @@ QString microscopeRequest(const QString& what);
 // The administrator's direct command (as the vendor software's command line): one mnemonic with an optional value,
 // e.g. "MSR56=4", sent as cmd.htm?WRK=8&UNI=MSR56%3d4. Empty: not a command of that form.
 QString directRequest(const QString& command);
+QString directCommandText(const QString& command);   // the command as sent (NAME or NAME=value), empty if not one
 }  // namespace harry
 
 struct BenchStatus {

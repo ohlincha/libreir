@@ -360,13 +360,19 @@ ScanSettings defaults(M model) {
     return s;
 }
 
-QString directRequest(const QString& command) {
-    static const QRegularExpression form("^([A-Za-z][A-Za-z0-9]{1,7})(?:\\s*=\\s*([A-Za-z0-9.,+\\-]{0,40}))?$");
+QString directCommandText(const QString& command) {
+    static const QRegularExpression form("^([A-Za-z][A-Za-z0-9]{1,7})(?:[ \\t]*=[ \\t]*([A-Za-z0-9.,+\\-]{0,40}))?$");
     const auto m = form.match(command.trimmed());
     if (!m.hasMatch()) return QString();
-    QString q = "/cmd.htm?WRK=8&UNI=" + m.captured(1).toUpper();
-    if (m.capturedStart(2) >= 0 || command.contains('=')) q += "%3d" + m.captured(2);
-    return q;
+    return m.captured(1).toUpper() + (m.capturedStart(2) >= 0 || command.contains('=') ? "=" + m.captured(2) : QString());
+}
+
+QString directRequest(const QString& command) {
+    const QString c = directCommandText(command);
+    if (c.isEmpty()) return QString();
+    QString v = c.section('=', 1);
+    v.replace('+', "%2b");   // a literal plus, not a space
+    return "/cmd.htm?WRK=8&UNI=" + c.section('=', 0, 0) + (c.contains('=') ? "%3d" + v : QString());
 }
 
 QString microscopeRequest(const QString& what) {
@@ -754,13 +760,13 @@ bool HarryDriver::directCommand(const QString& command, QString* answer, QString
     QString t;
     if (!m_io->get(pq, &b, &t, 8000, error)) return false;   // not retried: a command may act on the bench
     QString text = QString::fromLatin1(b);
-    text.remove(QRegularExpression("<head.*</head>", QRegularExpression::CaseInsensitiveOption |
+    text.remove(QRegularExpression("<head\\b.*?</head>", QRegularExpression::CaseInsensitiveOption |
                                                           QRegularExpression::DotMatchesEverythingOption));
     text.replace(QRegularExpression("<(br|/p|/tr|/td|/div|/h\\d|/title)[^>]*>", QRegularExpression::CaseInsensitiveOption), "\n");
     text.remove(QRegularExpression("<[^>]*>"));
     QStringList lines;
     for (const QString& l : text.split('\n')) if (!l.simplified().isEmpty()) lines << l.simplified();
-    *answer = lines.join('\n').left(2000);
+    if (answer) *answer = lines.join('\n').left(2000);
     return true;
 }
 

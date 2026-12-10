@@ -83,6 +83,7 @@ void Session::setUser(const QString& name, const QString& slug, bool admin) {
     m_operator = name;
     m_userSlug = slug;
     m_admin = admin;
+    clearDirect();
     emit stateChanged();
 }
 
@@ -90,6 +91,7 @@ void Session::clearUser() {
     m_userSlug.clear();
     m_operator = "Guest";
     m_admin = false;
+    clearDirect();
     emit stateChanged();
 }
 
@@ -232,7 +234,10 @@ QJsonObject Session::state() const {
     }
     o["background"] = bg;
     if (m_driver && m_driver->hasMicroscope()) o["microscope"] = m_scope;
-    if (m_admin) o["direct"] = m_direct;
+    if (m_admin) {
+        o["direct"] = m_direct;
+        o["direct_count"] = m_directCount;   // grows with every command (the list keeps the last 50)
+    }
     if (!stage.isEmpty()) o["stage"] = stage;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
@@ -276,6 +281,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
             QMutexLocker l(&m_mutex);
             m_driver.reset();
             m_connected = false;
+            m_direct = {};
         }, Qt::BlockingQueuedConnection);
         emit stateChanged();
         return ok({{"disconnected", true}});
@@ -727,14 +733,29 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
 
 // The administrator's command line: one command as the vendor software's command line sends it, the bench's answer
 // kept (last 50) and every command written to the session log
+void Session::clearDirect() {
+    QMutexLocker l(&m_mutex);
+    m_direct = {};
+    ++m_directSeq;
+}
+
 QJsonObject Session::cmdDirect(const QJsonObject& r) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (!m_admin) return err("direct commands need the administrator");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     if (!m_driver->hasDirectCommand()) return err("this bench takes no direct commands");
-    const QString command = r["command"].toString().trimmed();
-    if (harry::directRequest(command).isEmpty()) return err("a command is one name with an optional value, e.g. MSR56=4");
-    startJob("direct", [this, command](QString* e) {
+    const QString command = harry::directCommandText(r["command"].toString());   // as sent: NAME or NAME=value
+    if (command.isEmpty()) return err("a command is one name with an optional value, e.g. MSR56=4");
+    const int seq = m_directSeq;
+    startJob("direct", [this, command, seq](QString* e) {
+        {   // administrator mode ended (or another user) before the job ran: nothing is sent
+            QMutexLocker l(&m_mutex);
+            if (!m_admin || seq != m_directSeq) {
+                if (e) *e = QStringLiteral("not sent: administrator mode ended");
+                return false;
+            }
+        }
         QString answer, why;
         const bool good = m_driver->directCommand(command, &answer, &why);
         QJsonObject row{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)}, {"command", command}};
@@ -743,10 +764,11 @@ QJsonObject Session::cmdDirect(const QJsonObject& r) {
             QMutexLocker l(&m_mutex);
             m_direct.append(row);
             while (m_direct.size() > 50) m_direct.removeFirst();
+            ++m_directCount;
         }
         QJsonObject ev = row;
         ev["kind"] = "direct_command";
-        emit event(ev);
+        QMetaObject::invokeMethod(this, [this, ev] { emit event(ev); });
         if (!good && e) *e = why;
         return good;
     });
@@ -1028,6 +1050,7 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
 QJsonObject Session::cmdAdmin(const QJsonObject& r) {
     if (r["off"].toBool()) {
         m_admin = false;
+        clearDirect();
         emit stateChanged();
         return ok({{"admin", false}});
     }
