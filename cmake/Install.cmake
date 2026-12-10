@@ -7,7 +7,8 @@ if(LIBREIR_GUI)
     MACOSX_BUNDLE_BUNDLE_NAME LibreIR
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_ICON_FILE LibreIR.icns)
+    MACOSX_BUNDLE_ICON_FILE LibreIR.icns
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in)   # adds the camera permission text
   if(APPLE)
     configure_file(resources/icon.icns ${CMAKE_CURRENT_BINARY_DIR}/LibreIR.icns COPYONLY)
     target_sources(libreir-gui PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/LibreIR.icns)
