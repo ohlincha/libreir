@@ -47,6 +47,9 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   header pill (click: `src/gui/healthdialog.h`); screenshot mode `health[:warning|error]`; `tests/test_health.cpp`.
   0.7.1: code-review fixes (`notes/review-2026-12-10.md`): Diagnostics not modal, errors and long lists inside it;
   the window keeps 1229x630 at 125 % after sign-in (`MainWindow::showPage`: the hidden page's stale minimum grew it).
+  0.8.0: processing (`src/core/processing.h`: Savitzky-Golay smooth → normalise → derivative, peaks; after the
+  baseline, Result and Compare; Session `process`, `state.processing.peak_list`; chip "Processing: …" on the title row
+  (no room on the tab row at 1536x864); screenshot mode `processing[:deriv|compare|T|menu]`; `tests/test_processing.cpp`).
   Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,

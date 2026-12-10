@@ -142,6 +142,14 @@ private:
     QTabBar* m_tabs = nullptr;
     QPushButton *m_ordA = nullptr, *m_ordT = nullptr, *m_baselineBtn = nullptr, *m_blDone = nullptr;
     class QAction *m_blNone = nullptr, *m_blRubber = nullptr, *m_blPoints = nullptr, *m_blShow = nullptr;
+    // Processing (after the baseline): smooth, normalise, derivative, peaks; one chip with a menu
+    QPushButton* m_procBtn = nullptr;
+    class QMenu *m_smoothMenu = nullptr, *m_normMenu = nullptr, *m_derivMenu = nullptr, *m_peaksMenu = nullptr;
+    QList<class QAction*> m_smoothActs, m_orderActs, m_normActs, m_derivActs;
+    class QAction *m_peaksShow = nullptr, *m_peaksSnr = nullptr, *m_peaksCopy = nullptr, *m_peaksSave = nullptr,
+                  *m_procNone = nullptr;
+    void buildProcessingMenu();
+    bool askRegion(const QString& mode);   // the region for normalise region/offset; false if cancelled
     bool m_showBaseline = false;   // the raw spectrum with its baseline (to place points) instead of the corrected one
     PlotWidget* m_plot = nullptr;
     QWidget* m_cmpBar = nullptr;           // Compare tab: one chip per spectrum, add, offset, save

@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.7.3](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, command line for the administrator in Diagnostics, with fixes from two code reviews): installers for Windows, macOS and Linux.
+**Latest release: [0.8.0](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, spectral processing: smoothing, normalisation, derivatives and peak picking): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -14,6 +14,28 @@ bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send 
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
+
+## New in 0.8.0: processing
+
+![Smoothed spectrum with the peaks picked and labelled](docs/processing.png)
+
+The *Processing* chip above the plot holds four steps, applied after the baseline in this order to what is shown,
+to the Result and to every spectrum in Compare, so spectra can be compared right after measuring. The raw data are
+never changed.
+
+- **Smooth:** Savitzky-Golay over 5, 9, 15 or 25 points, polynomial order 2 or 3.
+- **Normalise** (absorbance): total area = 1; maximum = 1; minimum 0, maximum 1; area between two wavenumbers = 1
+  (e.g. a reference band); or an offset that sets the mean between two wavenumbers (a region without bands) to 0.
+- **Derivative** (absorbance): 1st or 2nd, as a Savitzky-Golay derivative over the smoothing window (9 points when
+  smoothing is off), so it is smoothed in the same step; per cm⁻¹.
+- **Peaks:** noise-based: bands that stand out by more than a signal-to-noise threshold (default 10) are marked
+  and labelled on the plot (maxima in absorbance, minima in %T and in a 2nd derivative). The list can be copied or
+  saved as CSV.
+
+Files saved from the window record the steps (`# processing:` in CSV, `##$PROCESSING=` in JCAMP-DX) and the
+peaks; while processing is on, each measurement also saves `<name>_processed.csv` next to the raw files. For
+agents and scripts: the `process` command (see AGENTS.md). The calculations follow LibreRaman's and are tested
+against known values; tried on the simulator only.
 
 ## New in 0.7.2 and 0.7.3: command line for the administrator
 
