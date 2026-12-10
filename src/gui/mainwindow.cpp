@@ -851,6 +851,79 @@ QWidget* MainWindow::buildLeftPanel() {
          &m_scopeIr, &m_scopeVis, "ir", "vis");
     pair("Reflection", "Light from above (reflection)", "Transmission", "Light from below (transmission)", &m_scopeRefl,
          &m_scopeTrans, "refl", "trans");
+    // the stage
+    m_stageNone = new QLabel("No stage");
+    m_stageNone->setProperty("role", "muted");
+    m_stageNone->setToolTip("The stage's serial port is chosen in Connect (administrator).");
+    mv->addWidget(m_stageNone);
+    m_stageBox = new QWidget;
+    auto* sg = new QVBoxLayout(m_stageBox);
+    sg->setContentsMargins(0, 0, 0, 0);
+    sg->setSpacing(6);
+    auto* prow = new QHBoxLayout;
+    m_stagePos = new QLabel;
+    m_stagePos->setProperty("role", "mono");
+    m_stagePos->setToolTip("The stage's position (µm)");
+    m_joyBtn = ghost("Joystick");
+    m_joyBtn->setCheckable(true);
+    m_joyBtn->setToolTip("Move the stage with its joystick; off: the stage stays where it is");
+    connect(m_joyBtn, &QPushButton::clicked, this, [this](bool on) { run({{"cmd", "stage"}, {"joystick", on}}); });
+    prow->addWidget(m_stagePos, 1);
+    prow->addWidget(m_joyBtn);
+    sg->addLayout(prow);
+    auto* jrow = new QHBoxLayout;
+    jrow->setSpacing(4);
+    const QList<std::tuple<QString, QString, int, int>> arrows{
+        {QString::fromUtf8("\u2190"), "Left (X smaller)", -1, 0}, {QString::fromUtf8("\u2192"), "Right (X larger)", 1, 0},
+        {QString::fromUtf8("\u2191"), "Up (Y larger)", 0, 1}, {QString::fromUtf8("\u2193"), "Down (Y smaller)", 0, -1}};
+    for (const auto& [text, tip, sx, sy] : arrows) {
+        auto* b = ghost(text);
+        b->setToolTip(tip + " by the step");
+        b->setMinimumWidth(0);
+        b->setStyleSheet("padding-left: 0; padding-right: 0;");
+        connect(b, &QPushButton::clicked, this, [this, sx = sx, sy = sy] {
+            const double d = m_stepBox->currentData().toDouble();
+            run({{"cmd", "stage"}, {"dx", sx * d}, {"dy", sy * d}});
+        });
+        b->setAutoRepeat(true);
+        b->setAutoRepeatDelay(500);
+        b->setAutoRepeatInterval(400);
+        m_jog << b;
+        jrow->addWidget(b, 1);
+    }
+    m_stepBox = new QComboBox;
+    for (int um : {1, 10, 100, 1000}) m_stepBox->addItem(um < 1000 ? QString("%1 µm").arg(um) : "1 mm", um);
+    m_stepBox->setCurrentIndex(m_stepBox->findData(m_settings->value("stage/step", 100).toInt()));
+    m_stepBox->setToolTip("Step of the arrows");
+    connect(m_stepBox, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int) { m_settings->setValue("stage/step", m_stepBox->currentData().toInt()); });
+    m_stepBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    jrow->addWidget(m_stepBox);
+    sg->addLayout(jrow);
+    auto* grow = new QHBoxLayout;
+    grow->setSpacing(4);
+    auto spin = [](const QString& prefix) {
+        auto* b = new QDoubleSpinBox;
+        b->setDecimals(0);
+        b->setPrefix(prefix);
+        b->setRange(0, 74000);
+        b->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        b->setToolTip("Where to go (µm)");
+        return b;
+    };
+    m_goX = spin("X ");
+    m_goY = spin("Y ");
+    m_goBtn = ghost("Go to");
+    m_goBtn->setToolTip("Move the stage to X, Y (µm)");
+    connect(m_goBtn, &QPushButton::clicked, this,
+            [this] { run({{"cmd", "stage"}, {"x", m_goX->value()}, {"y", m_goY->value()}}); });
+    grow->addWidget(m_goX, 1);
+    grow->addWidget(m_goY, 1);
+    grow->addWidget(m_goBtn);
+    sg->addLayout(grow);
+    mv->addWidget(m_stageBox);
+    m_stageTimer = new QTimer(this);
+    connect(m_stageTimer, &QTimer::timeout, this, &MainWindow::pollStage);
     v->addWidget(m_scopeBox);
 
     m_simBox = new QWidget;
@@ -1154,6 +1227,18 @@ void MainWindow::connectDialog() {
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
     f->addRow(selene ? "Selene at" : "Harry at", host);
+    QComboBox* stagePort = nullptr;
+    if (selene) {
+        stagePort = new QComboBox;
+        stagePort->addItem("None", QString());
+        for (const QString& p : ir::mcl::Stage::ports()) stagePort->addItem(p, p);
+        const QString saved = m_settings->value("selene/stage").toString();
+        if (!saved.isEmpty() && stagePort->findData(saved) < 0) stagePort->addItem(saved, saved);
+        stagePort->setCurrentIndex(std::max(0, stagePort->findData(saved)));
+        stagePort->setToolTip("The serial port of the microscope's stage");
+        stagePort->setEnabled(m_session.isAdmin());
+        f->addRow("Stage on", stagePort);
+    }
     v->addLayout(f);
     auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
                           "spectrometer.");
@@ -1167,7 +1252,35 @@ void MainWindow::connectDialog() {
     v->addWidget(bb);
     if (d.exec() != QDialog::Accepted) return;
     if (m_session.isAdmin()) m_settings->setValue(hostKey, host->text());
+    if (stagePort && m_session.isAdmin()) m_settings->setValue("selene/stage", stagePort->currentData().toString());
     run({{"cmd", "connect"}, {"host", (selene ? "selene@" : "") + host->text().trimmed()}});
+}
+
+// Selene's stage: the simulator with Selene's simulator, else the port the administrator chose (if any)
+void MainWindow::connectStage() {
+    const QJsonObject st = m_session.state();
+    if (m_stageTried || !m_signedIn || !st["capabilities"].toObject()["microscope"].toBool() ||
+        st["stage"].toObject()["connected"].toBool())
+        return;
+    m_stageTried = true;
+    const QString port = st["simulated"].toBool() ? QStringLiteral("sim") : m_settings->value("selene/stage").toString();
+    if (port.isEmpty()) return;
+    const QJsonObject r = m_session.handle({{"cmd", "stage"}, {"connect", port}});
+    if (!r["ok"].toBool()) message("Stage: " + r["error"].toString(), true);
+    refresh();
+}
+
+void MainWindow::pollStage() {
+    const QJsonObject r = m_session.handle({{"cmd", "stage"}});
+    if (!r["ok"].toBool()) {
+        m_stagePos->setText("Stage: no answer");
+        return;
+    }
+    const QJsonObject s = r["stage"].toObject();
+    const QLocale c(QLocale::English);
+    auto um = [&](double v) { return c.toString(qint64(std::llround(v))).replace(',', QChar(0x2009)); };
+    m_stagePos->setText(QStringLiteral("X %1  Y %2 µm%3").arg(um(s["x"].toDouble()), um(s["y"].toDouble()),
+                                                              s["moving"].toBool() ? QStringLiteral(" …") : QString()));
 }
 
 void MainWindow::applySettings() {
@@ -1410,6 +1523,29 @@ void MainWindow::refresh() {
             m_scopeRefl->setChecked(mode == "refl");
             m_scopeTrans->setChecked(mode == "trans");
             for (QPushButton* x : {m_scopeIr, m_scopeVis, m_scopeRefl, m_scopeTrans}) x->setEnabled(!busy);
+        }
+        if (!connected) m_stageTried = false;
+        if (scope && m_signedIn && !m_stageTried && !busy) QTimer::singleShot(0, this, &MainWindow::connectStage);
+        const QJsonObject sto = st["stage"].toObject();
+        const bool stage = scope && sto["connected"].toBool();
+        m_stageNone->setVisible(scope && !stage);
+        m_stageBox->setVisible(stage);
+        if (stage) {
+            const bool measuring = busy && (job == "measure" || job == "background");
+            const bool joy = sto["joystick"].toBool();
+            m_joyBtn->setChecked(joy);
+            m_joyBtn->setEnabled(!measuring);
+            for (QWidget* x : QList<QWidget*>{m_goBtn, m_goX, m_goY, m_stepBox}) x->setEnabled(!measuring && !joy);
+            for (QPushButton* x : m_jog) x->setEnabled(!measuring && !joy);
+            const QJsonObject tr = sto["travel"].toObject();
+            m_goX->setRange(tr["x"].toArray()[0].toDouble(), tr["x"].toArray()[1].toDouble());
+            m_goY->setRange(tr["y"].toArray()[0].toDouble(), tr["y"].toArray()[1].toDouble());
+            if (!m_stageTimer->isActive()) {
+                m_stageTimer->start(500);
+                pollStage();
+            }
+        } else {
+            m_stageTimer->stop();
         }
     }
     {

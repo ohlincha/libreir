@@ -161,7 +161,7 @@ QJsonObject Session::commandHelp() {
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
         {"microscope", "set=ir|vis|refl|trans | read=panel|light: the bench's IR microscope (Selene; a job)"},
-        {"stage", "the microscope stage (µm): connect=PORT|sim [ini=FILE] | disconnect=true | x= y= (move to) | "
+        {"stage", "the microscope stage (µm; disconnects with the bench): connect=PORT|sim [ini=FILE] | disconnect=true | x= y= (move to) | "
                   "dx= dy= (move by) | joystick=true|false; always answers the position (moving: still on its way)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
@@ -254,6 +254,11 @@ QJsonObject Session::handle(const QJsonObject& r) {
         if (m_busy) return err("busy with " + m_job);
         if (isConnected()) emit event({{"kind", "disconnect"}});
         m_pollTimer->stop();
+        {
+            QMutexLocker sl(&m_stageMutex);   // the microscope's stage goes with its bench
+            if (m_stage) m_log.note("stage disconnected");
+            m_stage.reset();
+        }
         QMetaObject::invokeMethod(m_workerObj, [this] {
             QMutexLocker l(&m_mutex);
             m_driver.reset();

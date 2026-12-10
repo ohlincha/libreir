@@ -120,7 +120,7 @@ private:
 // The simulator: registers, and a position that moves to the targets at the set speed after "run".
 class SimPort : public Port {
 public:
-    explicit SimPort(double scale) : m_scale(scale) { m_clock.start(); }
+    explicit SimPort(double scale) : m_scale(scale > 0 ? scale : 1e-6) { m_clock.start(); }
     bool open(QString*) override { return true; }
     bool simulated() const override { return true; }
     QString describe() const override { return QStringLiteral("stage simulator"); }
@@ -169,8 +169,8 @@ private:
     void advance() {
         if (!m_run) return;
         // speed register 50 ~ 5 mm/s at 1 µm per step (a plausible figure; the real one is not known)
-        const double stepsPerS = std::max<qint64>(1, m_regs[Speed] ? m_regs[Speed] : 50) * 100.0 * m_scale;
-        const double t = (m_clock.elapsed() - m_start) / 1000.0;
+        const double stepsPerS = std::max<qint64>(1, m_regs[Speed] ? m_regs[Speed] : 50) * 100.0;
+        const double t = (m_clock.elapsed() - m_start) / 1000.0 / m_scale;   // scale < 1: faster
         for (int i = 0; i < 2; ++i) {
             const double target = double(m_regs[i]);
             const double d = target - m_from[i];
