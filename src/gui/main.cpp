@@ -4,7 +4,7 @@
 // (tests, documentation). MODE: advanced (the Advanced settings dialog as file-advanced.png), admin[:tab] (the admin
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
-// camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
+// selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -15,6 +15,7 @@
 #include <QToolTip>
 #include <QCommandLineParser>
 #include <QStyleFactory>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
@@ -103,6 +104,22 @@ int main(int argc, char** argv) {
                 grabTop(tab == 0 ? "-session" : "-admin");
                 while (QWidget* d = QApplication::activeModalWidget()) d->close();
             });
+        }
+        if (mode == "selenetest") {   // Help > Selene test on the simulator, the stage moving; grabbed when finished
+            QTimer::singleShot(500, &w, [&w] {
+                for (QAction* a : w.findChildren<QAction*>())
+                    if (a->text().startsWith("Selene test")) return a->trigger();
+            });
+            QTimer::singleShot(1500, &w, [clickText] {
+                QWidget* d = QApplication::activeModalWidget();
+                if (!d) return;
+                for (QLineEdit* e : d->findChildren<QLineEdit*>())
+                    if (e->text().contains("10.10.") || e->text() == "selene-sim") e->setText("selene-sim");
+                for (QCheckBox* c : d->findChildren<QCheckBox*>())
+                    if (c->text().startsWith("The stage")) c->setChecked(true);
+                clickText("Start");
+            });
+            QTimer::singleShot(ms - 500, &w, [grabTop] { grabTop("-test"); });
         }
         if (mode == "camera") {   // Selene: the camera tab, the stage moved a little
             QTimer::singleShot(ms - 2500, &w, [&w] {

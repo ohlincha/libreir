@@ -5,13 +5,23 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.6.1](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.6.2](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+## New in 0.6.2: Selene test
+
+*Help → Selene test…* runs once, unattended (about 5 minutes), on Selene's computer: the network, the bench
+(connect, status, a short background in the sample compartment and, if the detector is cooled, through the
+microscope), the microscope's switches and panel, each serial port (to find the stage), the stage (position; if
+allowed, a step in X and Y and back, then the joystick), and each camera (its formats and one picture). It saves
+one report file (`LibreIR-Selene-test-<date>.json`, with a short `.txt` summary) on the Desktop: e-mail it back.
+Only requests LibreIR already sends are used; the stage moves only when allowed. Without the window:
+`LibreIRCLI selene-test --moves --out DIR` (no camera).
 
 ## New in 0.6.1: Eos's stage and camera (simulator)
 

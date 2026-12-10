@@ -6,8 +6,10 @@
 #include "core/api.h"
 #include "core/emulator.h"
 #include "core/session.h"
+#include "core/selenetest.h"
 #include "core/spectrum.h"
 
+#include <QDir>
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -33,6 +35,8 @@ R"(Output: one JSON object per line.
   help                          this text and the session commands
   open FILE [--csv]             a spectrometer file (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
   convert IN OUT                spectrometer/JCAMP-DX/CSV -> .csv or .jdx
+  selene-test [--host 10.10.0.1|selene-sim] [--stage PORT|none] [--moves] [--step-um 1000] [--cooled] [--out DIR]
+                                the Selene test (no camera here; the program's Help menu has it with the camera)
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
   emulate --http PORT [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
@@ -132,6 +136,20 @@ int main(int argc, char** argv) {
         if (!api.listen(name, &e)) return fail(e);
         print({{"ok", true}, {"serving", name}, {"note", "drive it with LibreIRCLI --server " + name + " <command>"}});
         return app.exec();
+    }
+    if (cmd == "selene-test") {
+        SeleneTestOptions o;
+        o.host = args["host"].toString(o.host);
+        o.stagePort = args["stage"].toString();
+        o.stageMoves = args["moves"].toBool();
+        o.stepUm = args["step_um"].toDouble(o.stepUm);
+        o.cooled = args["cooled"].toBool();
+        o.outDir = args["out"].toString(QDir::currentPath());
+        SeleneTest t(o);
+        QObject::connect(&t, &SeleneTest::line, [](const QString& l) { fprintf(stderr, "%s\n", qPrintable(l)); });
+        t.run();
+        print({{"ok", true}, {"report", t.reportPath()}});
+        return 0;
     }
     if (cmd == "emulate") {
         auto sim = std::make_shared<HarrySimulator>();

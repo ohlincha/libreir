@@ -6,6 +6,7 @@
 #include "core/spectrum.h"
 #include "gui/adminwindow.h"
 #include "gui/cameraview.h"
+#include "core/selenetest.h"
 #include "gui/loginpage.h"
 #include "gui/plotwidget.h"
 #include "gui/theme.h"
@@ -44,6 +45,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabBar>
@@ -1094,6 +1096,7 @@ void MainWindow::buildMenus() {
 
     auto* help = menuBar()->addMenu("&Help");
     help->addAction("Network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
+    help->addAction("Selene test…", this, &MainWindow::seleneTestDialog);
     help->addAction("About LibreIR", this, [this] {
         QMessageBox::about(this, "About LibreIR",
                            "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for FTIR spectrometers."
@@ -1107,6 +1110,99 @@ void MainWindow::buildMenus() {
 }
 
 // Harry's bench has the fixed address 10.10.0.1 and gives out no addresses: the computer needs one of its own.
+// The Selene test: one unattended run (bench, microscope, stage, camera) that saves a report to send back.
+void MainWindow::seleneTestDialog() {
+    QDialog d(this);
+    d.setWindowTitle("Selene test");
+    d.resize(640, 560);
+    auto* v = new QVBoxLayout(&d);
+    auto* intro = new QLabel("Tries the bench, the microscope, the stage and the camera, and saves a report. Takes about "
+                             "5 minutes. Close any other program that controls the spectrometer.");
+    intro->setWordWrap(true);
+    v->addWidget(intro);
+    auto* f = new QFormLayout;
+    const bool simNow = m_instBox->currentData().toString() == "selene-sim";
+    auto* host = new QLineEdit(simNow ? QStringLiteral("selene-sim") : m_settings->value("selene/host", "10.10.0.1").toString());
+    host->setToolTip("Selene's network address (selene-sim: the simulator)");
+    f->addRow("Selene at", host);
+    auto* port = new QComboBox;
+    port->addItem("Find it", QString());
+    for (const QString& p : ir::mcl::Stage::ports()) port->addItem(p, p);
+    port->addItem("No stage", "none");
+    f->addRow("Stage on", port);
+    auto* step = new QComboBox;
+    for (int um : {100, 1000, 5000}) step->addItem(QStringLiteral("%1 µm").arg(um), um);
+    step->setCurrentIndex(1);
+    f->addRow("Stage step", step);
+    auto* out = new QLineEdit(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
+    f->addRow("Save in", out);
+    v->addLayout(f);
+    auto* moves = new QCheckBox("The stage may move (by the step and back; keep the objective clear)");
+    auto* cooled = new QCheckBox("The microscope detector is cooled (also measure with it)");
+    auto* buttons = new QCheckBox("Someone is at the microscope (press its buttons when asked)");
+    for (QCheckBox* c : {moves, cooled, buttons}) v->addWidget(c);
+    auto* ask = new QLabel;
+    ask->setWordWrap(true);
+    ask->setProperty("role", "warn");
+    ask->setStyleSheet("font-size: 18px; font-weight: 600;");
+    ask->hide();
+    v->addWidget(ask);
+    auto* log = new QPlainTextEdit;
+    log->setReadOnly(true);
+    v->addWidget(log, 1);
+    auto* bb = new QDialogButtonBox;
+    auto* start = bb->addButton("Start", QDialogButtonBox::AcceptRole);
+    auto* openDir = bb->addButton("Open folder", QDialogButtonBox::ActionRole);
+    auto* close = bb->addButton(QDialogButtonBox::Close);
+    openDir->hide();
+    v->addWidget(bb);
+    ir::SeleneTest* running = nullptr;
+    connect(close, &QPushButton::clicked, &d, [&] {
+        if (running) running->cancel();
+        else d.reject();
+    });
+    connect(openDir, &QPushButton::clicked, &d, [out] { QDesktopServices::openUrl(QUrl::fromLocalFile(out->text())); });
+    connect(start, &QPushButton::clicked, &d, [&] {
+        if (m_session.isConnected()) run({{"cmd", "disconnect"}});   // the test connects on its own
+        ir::SeleneTestOptions o;
+        o.host = host->text().trimmed();
+        o.stagePort = port->currentData().toString();
+        o.stageMoves = moves->isChecked();
+        o.stepUm = step->currentData().toDouble();
+        o.cooled = cooled->isChecked();
+        o.buttons = buttons->isChecked();
+        o.outDir = out->text();
+        for (QWidget* w : QList<QWidget*>{host, port, step, out, moves, cooled, buttons, start}) w->setEnabled(false);
+        close->setText("Stop");
+        ir::SeleneTest t(o);
+        running = &t;
+        t.camera = [](const QString& dir) { return CameraView::probeAll(dir); };
+        connect(&t, &ir::SeleneTest::line, log, [log](const QString& l) { log->appendPlainText(l); });
+        auto* tick = new QTimer(&d);
+        int left = 0;
+        connect(tick, &QTimer::timeout, ask, [&, ask] {
+            if (left > 0) ask->setText(ask->property("text0").toString() + QStringLiteral(" (%1 s)").arg(--left));
+        });
+        connect(&t, &ir::SeleneTest::prompt, ask, [&, ask, tick](const QString& text, int secs) {
+            ask->setVisible(!text.isEmpty());
+            ask->setProperty("text0", text);
+            ask->setText(text);
+            left = secs;
+            if (secs > 0) tick->start(1000);
+            else tick->stop();
+            if (!text.isEmpty()) QApplication::beep();
+        });
+        t.run();
+        running = nullptr;
+        tick->stop();
+        ask->hide();
+        log->appendPlainText("\nReport: " + QDir::toNativeSeparators(t.reportPath()) + "\nPlease e-mail this file back.");
+        close->setText("Close");
+        openDir->show();
+    });
+    d.exec();
+}
+
 void MainWindow::showNetworkHelp() {
     static const char* text = R"(
 <h3>Network set-up (Harry, Selene)</h3>
