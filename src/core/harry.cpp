@@ -360,6 +360,15 @@ ScanSettings defaults(M model) {
     return s;
 }
 
+QString directRequest(const QString& command) {
+    static const QRegularExpression form("^([A-Za-z][A-Za-z0-9]{1,7})(?:\\s*=\\s*([A-Za-z0-9.,+\\-]{0,40}))?$");
+    const auto m = form.match(command.trimmed());
+    if (!m.hasMatch()) return QString();
+    QString q = "/cmd.htm?WRK=8&UNI=" + m.captured(1).toUpper();
+    if (m.capturedStart(2) >= 0 || command.contains('=')) q += "%3d" + m.captured(2);
+    return q;
+}
+
 QString microscopeRequest(const QString& what) {
     static const QMap<QString, QString> m{{"ir", "MOT56%3d1"}, {"vis", "MOT56%3d2"}, {"refl", "MOT56%3d4"},
                                           {"trans", "MOT56%3d5"}, {"panel", "MSR56%3d4"}, {"light", "MSR56%3d5"}};
@@ -734,6 +743,24 @@ bool HarryDriver::microscope(const QString& what, QString* answer, QString* erro
     static const QRegularExpression ans("STA\\s+00\\s+ANS\\s+MSR\\s*([01]{8})");
     const auto mm = ans.match(QString::fromLatin1(b));
     *answer = mm.hasMatch() ? mm.captured(1) : QString::fromLatin1(b).remove(QRegularExpression("<[^>]*>")).simplified().left(200);
+    return true;
+}
+
+// Not in the allowlist on purpose: only the administrator's command line sends it (Session checks the administrator)
+bool HarryDriver::directCommand(const QString& command, QString* answer, QString* error) {
+    const QString pq = harry::directRequest(command);
+    if (pq.isEmpty()) return fail(error, "a command is one name with an optional value, e.g. MSR56=4");
+    QByteArray b;
+    QString t;
+    if (!m_io->get(pq, &b, &t, 8000, error)) return false;   // not retried: a command may act on the bench
+    QString text = QString::fromLatin1(b);
+    text.remove(QRegularExpression("<head.*</head>", QRegularExpression::CaseInsensitiveOption |
+                                                          QRegularExpression::DotMatchesEverythingOption));
+    text.replace(QRegularExpression("<(br|/p|/tr|/td|/div|/h\\d|/title)[^>]*>", QRegularExpression::CaseInsensitiveOption), "\n");
+    text.remove(QRegularExpression("<[^>]*>"));
+    QStringList lines;
+    for (const QString& l : text.split('\n')) if (!l.simplified().isEmpty()) lines << l.simplified();
+    *answer = lines.join('\n').left(2000);
     return true;
 }
 

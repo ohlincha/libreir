@@ -137,6 +137,9 @@ ScanSettings defaults(M m);   // the vendor software's own defaults for the benc
 // Selene's microscope (Eos) switches, sent as direct bench commands: "ir", "vis", "refl", "trans" (MOT56=1, 2, 4, 5);
 // "panel" and "light" read the microscope's front panel and illumination (MSR56=4, 5). Empty: not one of them.
 QString microscopeRequest(const QString& what);
+// The administrator's direct command (as the vendor software's command line): one mnemonic with an optional value,
+// e.g. "MSR56=4", sent as cmd.htm?WRK=8&UNI=MSR56%3d4. Empty: not a command of that form.
+QString directRequest(const QString& command);
 }  // namespace harry
 
 struct BenchStatus {
@@ -183,6 +186,7 @@ public:
     bool abortScan(QString* error);          // BRK=1: only on the operator's explicit Abort
     bool vacuum(int code, QString* error);   // 1, 2, 4, 5 (see above)
     bool microscope(const QString& what, QString* answer, QString* error);   // Selene: harry::microscopeRequest
+    bool directCommand(const QString& command, QString* answer, QString* error);   // the administrator's command line
     Choices choices() const { return m_choices; }   // from cfg.htm on connect
     // health: the diagnostics and message pages (read on connect; checkHealth reads both again, as the bench's own
     // Refresh does). {diag: parseDiagnosticRows, messages: parseMessages, checked: ISO time}

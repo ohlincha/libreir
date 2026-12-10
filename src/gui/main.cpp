@@ -5,7 +5,7 @@
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
 // selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
-// health[:warning|error] (the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
+// health[:warning|error|command] (command: admin, one direct command; the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -143,7 +143,9 @@ int main(int argc, char** argv) {
         }
         if (mode.startsWith("health")) {   // the status dot in a colour, then the Diagnostics dialog
             const QString fault = mode.section(':', 1, 1);
-            if (!fault.isEmpty())
+            if (fault == "command")   // admin: one direct command, its answer in the dialog's command log
+                QTimer::singleShot(ms - 1200, &w, [&w] { w.session()->handle({{"cmd", "direct"}, {"command", "MSR56=4"}}); });
+            else if (!fault.isEmpty())
                 QTimer::singleShot(ms - 3000, &w, [&w, fault] { w.session()->handle({{"cmd", "sim"}, {"fault", fault}}); });
             QTimer::singleShot(ms - 600, &w, [&w, p] {   // the dialog is not modal
                 if (auto* d = w.findChild<QDialog*>("healthDialog")) {

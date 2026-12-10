@@ -3,15 +3,19 @@
 #include "core/session.h"
 
 #include <QDateTime>
+#include <algorithm>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTabWidget>
+#include <QTextCursor>
 #include <QVBoxLayout>
 
 QColor healthColor(const QString& level) {
@@ -75,8 +79,47 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     m_tabs = new QTabWidget;
     m_tabs->setObjectName("healthTabs");
     m_tabs->setDocumentMode(true);
-    m_tabs->setUsesScrollButtons(false);   // every part visible at once (no scrolling)
+    m_tabs->setUsesScrollButtons(false);
+    m_tabs->setMinimumHeight(200);   // every part visible at once (no scrolling)
     v->addWidget(m_tabs, 1);
+    // the administrator's command line: shown in admin mode on a bench that takes text commands
+    m_cmdBox = new QFrame;
+    m_cmdBox->setProperty("admin", true);
+    {
+        auto* cv = new QVBoxLayout(m_cmdBox);
+        cv->setContentsMargins(10, 2, 0, 2);
+        cv->setSpacing(6);
+        auto* head = new QHBoxLayout;
+        head->setSpacing(6);
+        head->addWidget(text("COMMAND", "section"));
+        auto* tag = new QLabel("Admin");
+        tag->setProperty("role", "adminTag");
+        head->addWidget(tag);
+        head->addStretch(1);
+        cv->addLayout(head);
+        auto* row = new QHBoxLayout;
+        m_cmdEdit = new QLineEdit;
+        m_cmdEdit->setPlaceholderText("e.g. MSR56=4");
+        m_cmdEdit->setToolTip("One command straight to the bench. It is not checked: it acts on the bench as typed. "
+                              "Every command is logged.");
+        m_send = new QPushButton("Send");
+        connect(m_cmdEdit, &QLineEdit::returnPressed, this, &HealthDialog::send);
+        connect(m_send, &QPushButton::clicked, this, &HealthDialog::send);
+        row->addWidget(m_cmdEdit, 1);
+        row->addWidget(m_send);
+        cv->addLayout(row);
+        m_cmdLog = new QPlainTextEdit;
+        m_cmdLog->setReadOnly(true);
+        m_cmdLog->setObjectName("commandLog");
+        m_cmdLog->setFixedHeight(96);
+        m_cmdLog->setPlaceholderText("Answers appear here.");
+        cv->addWidget(m_cmdLog);
+    }
+    m_cmdBox->hide();
+    v->addWidget(m_cmdBox);
+    connect(m_session, &ir::Session::jobFinished, this, [this](const QString& job, bool, const QString&) {
+        if (job == "direct") refresh();
+    });
     auto* buttons = new QHBoxLayout;
     m_check = new QPushButton("Check again");
     m_check->setToolTip("Read the bench's diagnostics again.");
@@ -98,6 +141,17 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     refresh();
 }
 
+void HealthDialog::send() {
+    const QString c = m_cmdEdit->text().trimmed();
+    if (c.isEmpty()) return;
+    const QJsonObject r = m_session->handle({{"cmd", "direct"}, {"command", c}});
+    if (!r["ok"].toBool()) {
+        m_cmdLog->appendPlainText("> " + c + "\n" + r["error"].toString());
+        return;
+    }
+    m_cmdEdit->selectAll();
+}
+
 void HealthDialog::showError(const QString& e) {
     const QDateTime when = QDateTime::fromString(m_shown["checked"].toString(), Qt::ISODate);
     m_error->setText(e.isEmpty() ? QString()
@@ -115,6 +169,26 @@ void HealthDialog::refresh() {
     m_check->setText(busy && st["job"].toString() == "health" ? QStringLiteral("Checking…") : QStringLiteral("Check again"));
     const QDateTime when = QDateTime::fromString(h["checked"].toString(), Qt::ISODate);
     m_checked->setText(connected && when.isValid() ? "Checked " + when.toString("HH:mm:ss") : QString());
+    const bool direct = connected && st.contains("direct") && st["capabilities"].toObject()["direct_command"].toBool();
+    if (direct != m_cmdBox->isVisible()) {
+        m_cmdBox->setVisible(direct);
+        if (direct) resize(width(), std::max(height(), 560));   // the parts' tabs keep their room
+    }
+    m_send->setEnabled(direct && !busy);
+    m_send->setText(busy && st["job"].toString() == "direct" ? QStringLiteral("Sending…") : QStringLiteral("Send"));
+    const QJsonArray log = st["direct"].toArray();
+    if (log.size() != m_logShown) {   // this connection's commands, newest last
+        m_logShown = log.size();
+        QStringList lines;
+        for (const QJsonValue& v : log) {
+            const QJsonObject e = v.toObject();
+            lines << QDateTime::fromString(e["time"].toString(), Qt::ISODate).toString("HH:mm:ss") + "  > " +
+                         e["command"].toString();
+            lines << (e.contains("error") ? "Failed: " + e["error"].toString() : e["answer"].toString());
+        }
+        m_cmdLog->setPlainText(lines.join('\n'));
+        m_cmdLog->moveCursor(QTextCursor::End);
+    }
     if (h == m_shown) return;   // nothing new: keep the chosen tab
     m_shown = h;
     const QString level = h["level"].toString("grey");

@@ -161,6 +161,7 @@ QJsonObject Session::commandHelp() {
                   "not retried"},
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
+        {"direct", "command=MSR56=4: one command straight to the bench, its answer in state.direct (administrator; HTTP benches; a job)"},
         {"microscope", "set=ir|vis|refl|trans | read=panel|light: the bench's IR microscope (Selene; a job)"},
         {"stage", "the microscope stage (µm; disconnects with the bench): connect=PORT|sim [ini=FILE] | disconnect=true | x= y= (move to) | "
                   "dx= dy= (move by) | joystick=true|false; always answers the position (moving: still on its way)"},
@@ -231,6 +232,7 @@ QJsonObject Session::state() const {
     }
     o["background"] = bg;
     if (m_driver && m_driver->hasMicroscope()) o["microscope"] = m_scope;
+    if (m_admin) o["direct"] = m_direct;
     if (!stage.isEmpty()) o["stage"] = stage;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
@@ -239,6 +241,7 @@ QJsonObject Session::state() const {
                                     {"vacuum", !m_driver || m_driver->hasVacuum()},
                                     {"check_signal", !m_driver || m_driver->hasCheckSignal()},
                                     {"microscope", m_driver && m_driver->hasMicroscope()},
+                                    {"direct_command", m_driver && m_driver->hasDirectCommand()},
                                     {"unused", QJsonArray::fromStringList(m_driver ? m_driver->unusedSettings() : QStringList())},
                                     {"defaults", (m_driver ? m_driver->defaults() : ScanSettings()).toJson()}};
     if (!m_method.isEmpty())
@@ -288,6 +291,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "check_signal") return cmdCheckSignal(r);
     if (cmd == "vacuum") return cmdVacuum(r);
     if (cmd == "microscope") return cmdMicroscope(r);
+    if (cmd == "direct") return cmdDirect(r);
     if (cmd == "stage") return cmdStage(r);
     if (cmd == "spectrum") return ok({{"spectrum", shown().toJson(r["points"].toBool(true))}});
     if (cmd == "open") return cmdOpen(r);
@@ -480,6 +484,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         m_simFault = QStringLiteral("none");
         m_identity = id;
         m_scope = {};
+        m_direct = {};
         m_status = st;
         m_statusTime = nowEpoch();
         m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
@@ -718,6 +723,34 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
     });
     emit event({{"kind", "vacuum"}, {"part", part}, {"action", action}});
     return ok({{"job", "vacuum"}, {"started", true}, {"code", code}});
+}
+
+// The administrator's command line: one command as the vendor software's command line sends it, the bench's answer
+// kept (last 50) and every command written to the session log
+QJsonObject Session::cmdDirect(const QJsonObject& r) {
+    if (!m_admin) return err("direct commands need the administrator");
+    if (m_busy) return err("busy with " + m_job);
+    if (!isConnected()) return err("not connected");
+    if (!m_driver->hasDirectCommand()) return err("this bench takes no direct commands");
+    const QString command = r["command"].toString().trimmed();
+    if (harry::directRequest(command).isEmpty()) return err("a command is one name with an optional value, e.g. MSR56=4");
+    startJob("direct", [this, command](QString* e) {
+        QString answer, why;
+        const bool good = m_driver->directCommand(command, &answer, &why);
+        QJsonObject row{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)}, {"command", command}};
+        if (good) row["answer"] = answer; else row["error"] = why;
+        {
+            QMutexLocker l(&m_mutex);
+            m_direct.append(row);
+            while (m_direct.size() > 50) m_direct.removeFirst();
+        }
+        QJsonObject ev = row;
+        ev["kind"] = "direct_command";
+        emit event(ev);
+        if (!good && e) *e = why;
+        return good;
+    });
+    return ok({{"job", "direct"}, {"started", true}, {"command", command}});
 }
 
 // Selene's microscope: IR / visible and reflection / transmission, as the buttons on its base; the panel read gives the
