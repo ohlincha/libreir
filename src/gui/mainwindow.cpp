@@ -1,4 +1,5 @@
 #include "gui/mainwindow.h"
+#include "gui/healthdialog.h"
 
 #include "core/sally.h"
 
@@ -66,7 +67,7 @@ static QLabel* label(const QString& text, const char* role = nullptr) {
     return l;
 }
 static QLabel* section(const QString& text) { return label(text.toUpper(), "section"); }
-// An administrator-only group (shown in admin mode only): a blue left border, headed by its title and an "Admin" tag.
+// An administrator-only group (shown in admin mode only): a violet left border, headed by its title and an "Admin" tag.
 static QFrame* adminFrame(const QString& title, QVBoxLayout** inner) {
     auto* f = new QFrame;
     f->setProperty("admin", true);
@@ -113,6 +114,7 @@ static QString jobWords(const QString& job, bool noun) {
     if (job == "vacuum") return noun ? "Vacuum" : "vacuum";
     if (job == "microscope") return noun ? "Microscope" : "switching";
     if (job == "connect") return noun ? "Connection" : "connecting";
+    if (job == "health") return noun ? "Diagnostics" : "checking";
     return job;
 }
 static QString human(double s) {
@@ -273,8 +275,11 @@ QWidget* MainWindow::buildHeader() {
     m_connectBtn->setMinimumWidth(110);
     connect(m_connectBtn, &QPushButton::clicked, this, &MainWindow::connectDialog);
     row->addWidget(m_connectBtn);
-    auto* pill = new QFrame;
+    auto* pill = new ClickFrame;   // the connection and the bench's health; click: Diagnostics
     pill->setObjectName("pill");
+    pill->setCursor(Qt::PointingHandCursor);
+    pill->setToolTip("Status: grey not connected, green OK, yellow warning, red fault. Click for diagnostics.");
+    connect(pill, &ClickFrame::clicked, this, &MainWindow::healthDialog);
     auto* pl = new QHBoxLayout(pill);
     pl->setContentsMargins(12, 4, 14, 4);
     pl->setSpacing(8);
@@ -952,6 +957,19 @@ QWidget* MainWindow::buildLeftPanel() {
     m_simFilm->setToolTip("Insert the simulator's polystyrene film.");
     connect(m_simFilm, &QCheckBox::toggled, this, [this](bool on) { run({{"cmd", "sim"}, {"sample", on}}, false); });
     sv->addWidget(m_simFilm);
+    {
+        auto* fr = new QHBoxLayout;
+        fr->addWidget(label("Bench reports", "info"));
+        m_simFault = new QComboBox;
+        m_simFault->addItem("No fault", "none");
+        m_simFault->addItem("Warning", "warning");
+        m_simFault->addItem("Fault", "error");
+        m_simFault->setToolTip("What the simulated bench reports in its diagnostics (the status dot).");
+        connect(m_simFault, QOverload<int>::of(&QComboBox::activated), this,
+                [this](int) { run({{"cmd", "sim"}, {"fault", m_simFault->currentData().toString()}}); });
+        fr->addWidget(m_simFault, 1);
+        sv->addLayout(fr);
+    }
     v->addWidget(m_simBox);
     v->addStretch(1);
     for (QWidget* x : w->findChildren<QWidget*>())
@@ -1051,6 +1069,7 @@ void MainWindow::buildMenus() {
         run({{"cmd", "connect"}, {"host", sim}});
     });
     inst->addAction("&Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
+    inst->addAction("Dia&gnostics…", this, &MainWindow::healthDialog);
     m_filesAct = inst->addAction("Sally's instrument &files…", this, [this] { instrumentFilesDialog(); });
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
@@ -1200,6 +1219,11 @@ void MainWindow::seleneTestDialog() {
         close->setText("Close");
         openDir->show();
     });
+    d.exec();
+}
+
+void MainWindow::healthDialog() {
+    HealthDialog d(&m_session, this);
     d.exec();
 }
 
@@ -1705,6 +1729,9 @@ void MainWindow::refresh() {
     {
         QSignalBlocker b(m_simFilm);
         m_simFilm->setChecked(st["sim_sample"].toBool());
+        QSignalBlocker b2(m_simFault);
+        m_simFault->setCurrentIndex(std::max(0, m_simFault->findData(st["health"].toObject()["sim_fault"].toString("none"))));
+        m_simFault->setEnabled(!busy);
     }
     // instrument and Connect
     const bool simulated = connected && st["simulated"].toBool();
@@ -1725,14 +1752,18 @@ void MainWindow::refresh() {
     m_connectBtn->setText(connecting ? QStringLiteral("Connecting…") : connected ? QStringLiteral("Disconnect") : QStringLiteral("Connect"));
     m_connectBtn->setEnabled(!connecting);
     m_connectBtn->setToolTip(connected ? QStringLiteral("Disconnect from the spectrometer") : QStringLiteral("Connect to the selected spectrometer"));
-    m_pillName->setText(connected ? QStringLiteral("Connected") : connecting ? QStringLiteral("Connecting") : QStringLiteral("Not connected"));
+    const QString health = st["health"].toObject()["level"].toString("grey");
+    m_pillName->setText(!connected ? (connecting ? QStringLiteral("Connecting") : QStringLiteral("Not connected"))
+                        : health == "yellow" ? QStringLiteral("Warning")
+                        : health == "red"    ? QStringLiteral("Fault")
+                                             : QStringLiteral("Connected"));
     if (m_connectBtn->property("connected").toBool() != connected) {
         m_connectBtn->setProperty("connected", connected);
         repolish(m_connectBtn);
     }
     m_simBanner->setVisible(simulated);
     setWindowTitle(simulated ? QStringLiteral("LibreIR — SIMULATOR") : QStringLiteral("LibreIR"));
-    m_dot->setColor(connected ? th.green : connecting ? th.accent : th.faint);
+    m_dot->setColor(connected ? healthColor(health) : connecting ? th.accent : th.faint);
     // vacuum
     auto vac = [&](const QString& state, const QJsonValue& p) {
         const QString pr = p.isDouble() ? QStringLiteral(" (%1 hPa)").arg(p.toDouble(), 0, 'f', 0) : QString();
@@ -1960,11 +1991,11 @@ void MainWindow::showSpectra() {
     m_plot->setSpectra(s, {});
     if (raw) {
         const Spectrum curve = m_session.shownBaseline();
-        m_plot->setOverlay(curve.isEmpty() ? QVector<Spectrum>{} : QVector<Spectrum>{curve}, {th.blue});
+        m_plot->setOverlay(curve.isEmpty() ? QVector<Spectrum>{} : QVector<Spectrum>{curve}, {th.second});
         QVector<QPointF> dots;
         if (bl.method == "points")
             for (double p : bl.points) dots << QPointF(p, valueAt(curve, p));
-        m_plot->setAnchors(dots, th.blue);
+        m_plot->setAnchors(dots, th.second);
     } else {
         m_plot->setOverlay({}, {});
         m_plot->setAnchors({}, {});
@@ -1985,7 +2016,7 @@ void MainWindow::showSpectra() {
     m_readout->setText(s.ordinate == kSingleChannel ? QStringLiteral("single channel") :
                        QStringLiteral("%1 · %2 scans · %3 cm⁻¹").arg(s.ordinate).arg(s.meta["scans"].toInt())
                            .arg(s.meta["resolution"].toDouble()) +
-                           (raw ? QStringLiteral(" · raw, baseline in blue")
+                           (raw ? QStringLiteral(" · raw, baseline in amber")
                                 : s.meta.contains("baseline") ? QStringLiteral(" · baseline corrected") : QString()));
 }
 

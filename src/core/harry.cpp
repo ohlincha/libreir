@@ -197,6 +197,56 @@ QJsonObject parseDiagnostics(const QByteArray& html) {
     return diag;
 }
 
+// each row: <TR><TD ID=DIAG_SRC><A HREF="/diag_SRC.htm">\nIR Source</A></TD>\n<TD BGCOLOR=#8FBC8F>OK</TD></TR>
+QJsonArray parseDiagnosticRows(const QByteArray& html) {
+    QJsonArray out;
+    static const QRegularExpression row(
+        QStringLiteral("<TR[^>]*>\\s*<TD([^>]*)>(.*?)</TD>\\s*<TD([^>]*)>(.*?)</TD>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
+    static const QRegularExpression id(QStringLiteral("ID\\s*=\\s*\"?([A-Za-z0-9_]+)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression color(QStringLiteral("BGCOLOR\\s*=\\s*\"?(#?[A-Za-z0-9]+)"), QRegularExpression::CaseInsensitiveOption);
+    auto it = row.globalMatch(QString::fromLatin1(html));
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const QString name = QString(m.captured(2)).remove(tag).simplified();
+        if (name.isEmpty()) continue;
+        out.append(QJsonObject{{"id", id.match(m.captured(1)).captured(1)}, {"name", name},
+                               {"result", QString(m.captured(4)).remove(tag).simplified()},
+                               {"color", color.match(m.captured(3)).captured(1)}});
+    }
+    return out;
+}
+
+// <TR BGCOLOR=#8FBC8F>\n<TH ID=NOERR>No error</TH></TR> (the only form seen); other rows are taken the same way
+QJsonArray parseMessages(const QByteArray& html, int max) {
+    QJsonArray out;
+    static const QRegularExpression row(QStringLiteral("<TR([^>]*)>(.*?)</TR>"),
+                                        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression cell(QStringLiteral("<T[HD]([^>]*)>(.*?)</T[HD]>"),
+                                         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
+    static const QRegularExpression id(QStringLiteral("ID\\s*=\\s*\"?([A-Za-z0-9_]+)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression color(QStringLiteral("BGCOLOR\\s*=\\s*\"?(#?[A-Za-z0-9]+)"), QRegularExpression::CaseInsensitiveOption);
+    auto it = row.globalMatch(QString::fromLatin1(html));
+    while (it.hasNext() && out.size() < max) {
+        const auto r = it.next();
+        QStringList texts;
+        QString rid, rcol = color.match(r.captured(1)).captured(1);
+        auto cs = cell.globalMatch(r.captured(2));
+        while (cs.hasNext()) {
+            const auto c = cs.next();
+            const QString t = QString(c.captured(2)).remove(tag).simplified();
+            if (!t.isEmpty()) texts << t;
+            if (rid.isEmpty()) rid = id.match(c.captured(1)).captured(1);
+            if (rcol.isEmpty()) rcol = color.match(c.captured(1)).captured(1);
+        }
+        if (texts.isEmpty()) continue;
+        out.append(QJsonObject{{"id", rid}, {"text", texts.join(" ")}, {"color", rcol}});
+    }
+    return out;
+}
+
 // cfg.htm, fieldset "COMBO Cmds": <TR><TD>OPF</TD><TD ID=OPF>*!1=Open@*!2=Filter ...@</TD></TR>
 Choices parseChoices(const QByteArray& html) {
     Choices c;
@@ -598,13 +648,34 @@ bool HarryDriver::connectBench(QJsonObject* id, QString* error) {
         if (msg.size() > 300) msg = msg.left(300) + " ...";
         (*id)["message"] = msg;
     }
+    const QByteArray msgPage = b;
     if (!req("/opt_comp.htm", &b, error)) return false;
     if (!req("/diag.htm", &b, error)) return false;
+    keepHealth(msgPage, b);
     // the diagnostics page: each checked function and OK / not OK
     // On Harry each name is a link inside its cell: <TD ID=DIAG_SCN><A HREF="/diag_scan.htm">\nScanner</A></TD>
     QJsonObject diag = harry::parseDiagnostics(b);
     (*id)["diagnostics"] = diag;
     if (!req("/cmd.htm?WRK=8&UNI=ITC%3d1", &b, error)) return false;
+    return true;
+}
+
+void HarryDriver::keepHealth(const QByteArray& msg, const QByteArray& diag) {
+    QMutexLocker l(&m_healthMx);
+    m_health = {{"diag", harry::parseDiagnosticRows(diag)}, {"messages", harry::parseMessages(msg)},
+                {"checked", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+}
+
+QJsonObject HarryDriver::healthReport() const {
+    QMutexLocker l(&m_healthMx);
+    return m_health;
+}
+
+// the message and diagnostics pages again (both seen in the connect; the diagnostics page's own Refresh reloads it)
+bool HarryDriver::checkHealth(QString* error) {
+    QByteArray msg, diag;
+    if (!req("/msg.htm", &msg, error) || !req("/diag.htm", &diag, error)) return false;
+    keepHealth(msg, diag);
     return true;
 }
 
@@ -841,12 +912,23 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
     const double t = now();
     if (pq == "/opuslinks.htm") return page("Private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>", m_model);
     if (pq.startsWith("/cfg.htm")) return harry::simulatedConfigPage(m_model);
-    if (pq == "/msg.htm") return page("Messages", "<P>No error</P>", m_model);
+    if (pq == "/msg.htm")   // the structure of Harry's page
+        return page("Messages", "<FIELDSET><LEGEND><B>Messages</B></LEGEND>\n<TABLE BORDER>\n<TR BGCOLOR=#8FBC8F>\n"
+                                "<TH ID=NOERR>No error</TH></TR></TABLE></FIELDSET>", m_model);
     if (pq == "/opt_comp.htm") return page("Beampath Definition", "<P>Harry (simulated)</P>", m_model);
     if (pq == "/diag.htm") {   // the structure Harry's page has (names inside links, coloured result cells)
+        // the simulator's faults: texts of its own (the bench's own words for a fault have not been seen)
         QString rows;
-        for (const char* n : {"Scanner", "Detectors", "HeNe Laser", "IR Source", "Automation Units", "Instrument Ready"})
-            rows += QStringLiteral("<TR><TD ID=DIAG_X><A HREF=\"/diag_x.htm\">\n%1</A></TD>\n<TD BGCOLOR=#8FBC8F>OK</TD></TR>\n").arg(n);
+        const struct { const char* id; const char* page; const char* name; } fs[] = {
+            {"DIAG_SCN", "scan", "Scanner"}, {"DIAG_DTC", "DTC", "Detectors"}, {"DIAG_LSR", "HeNe", "HeNe Laser"},
+            {"DIAG_SRC", "SRC", "IR Source"}, {"DIAG_AUU", "autom", "Automation Units"}, {"DIAG_RDY", "rdy", "Instrument Ready"}};
+        for (const auto& f : fs) {
+            QString res = QStringLiteral("OK"), col = QStringLiteral("#8FBC8F");
+            if (m_fault == "warning" && QLatin1String(f.id) == QLatin1String("DIAG_SRC")) res = "Simulated warning", col = "#FFD700";
+            if (m_fault == "error" && QLatin1String(f.id) == QLatin1String("DIAG_RDY")) res = "Simulated fault", col = "#FF6347";
+            rows += QStringLiteral("<TR><TD ID=%1><A HREF=\"/diag_%2.htm\">\n%3</A></TD>\n<TD BGCOLOR=%4>%5</TD></TR>\n")
+                        .arg(f.id, f.page, f.name, col, res);
+        }
         return page("Diagnostics Page", "<FIELDSET><LEGEND><B>List of checked functions</B></LEGEND>\n<TABLE>\n" + rows +
                                         "</TABLE></FIELDSET>", m_model);
     }

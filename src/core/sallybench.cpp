@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #include <QRegularExpression>
 #include "core/sallybench.h"
 
@@ -400,9 +401,14 @@ bool SallyBench::readMessages(QString* e) {
         }
         const QString a = adviceFor(t);
         const QString line = a.isEmpty() ? t.trimmed() : t.trimmed() + " (" + a + ")";
+        if (m_messages.contains(line)) continue;
         if (m_log) m_log->note("Sally: " + line);
         m_messages << line;
+        QMutexLocker l(&m_healthMx);
+        if (!m_faults.contains(t.trimmed())) m_faults << t.trimmed();
     }
+    QMutexLocker l(&m_healthMx);
+    m_checked = QDateTime::currentDateTime();
     return true;
 }
 
@@ -458,6 +464,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
                          QByteArray* specFile, Spectrum* sc, QString* e) {
     const int gain = run.sample ? s.gainSample : s.gainBackground;
     m_messages.clear();
+    clearFaults();
     for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement; a background with a fixed gain: de, 67, de
         if (!readCounters(nullptr, e)) return false;
         if (i == 0 && !run.sample && gain >= 0 && !m_drv.tag(TagBackgroundGain, e)) return false;
@@ -591,6 +598,7 @@ bool SallyBench::checkSignal(const ScanSettings& s, const Preview& preview, cons
     // the vendor software's cycle (seen, about every 0.3 s): the blocks and the display block, the run's start, then
     // dc/d9 until a result waits, de, da, de; a cycle is finished before leaving
     m_messages.clear();
+    clearFaults();
     if (!readCounters(nullptr, e)) return false;
     const Round r = checkRound(s);
     for (int n = 0; !stop && (count <= 0 || n < count); ++n) {
@@ -640,6 +648,28 @@ bool SallyBench::simSampleIn() const {
 }
 void SallyBench::setSimSample(bool in) {
     if (auto* sim = dynamic_cast<BoardSimulator*>(m_link.get())) sim->setSample(in);
+}
+
+// ---- health
+void SallyBench::clearFaults() {
+    QMutexLocker l(&m_healthMx);
+    m_faults.clear();
+}
+
+QJsonObject SallyBench::healthReport() const {
+    QMutexLocker l(&m_healthMx);
+    return {{"faults", QJsonArray::fromStringList(m_faults)},
+            {"checked", m_checked.isValid() ? m_checked.toString(Qt::ISODate) : QString()}};
+}
+
+// the simulator's faults: texts the board passes on (warning: the scanner in adjust mode; error: the laser missing)
+void SallyBench::setSimFault(const QString& f) {
+    auto* sim = dynamic_cast<BoardSimulator*>(m_link.get());
+    if (!sim) return;
+    m_simFault = f;
+    sim->setFault(f == "warning" ? QStringLiteral("Scanner in adjust mode")
+                  : f == "error" ? QStringLiteral("Laser A missing") : QString());
+    clearFaults();
 }
 
 // ---- making one

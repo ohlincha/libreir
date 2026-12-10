@@ -174,7 +174,7 @@ QPushButton[tab="true"] { min-height: 36px; max-height: 36px; padding: 0 16px; b
 QPushButton[tab="true"]:checked { background: {{accentSoft}}; border: 1px solid {{accent}}; color: {{text}}; }
 QDialog#adminWindow QTableWidget { font-size: 14px; }
 
-/* administrator-only controls (shown in admin mode only): a blue left border and a small "Admin" tag */
+/* administrator-only controls (shown in admin mode only): a violet left border and a small "Admin" tag */
 QFrame[admin="true"] { background: transparent; border: 0; border-left: 3px solid {{adminAccent}}; }
 QLabel[role="adminTag"] { color: {{adminAccent}}; background: {{adminSoft}}; border: 1px solid {{adminAccent}};
                           border-radius: 4px; font-size: 10px; font-weight: 700; padding: 0 5px; }

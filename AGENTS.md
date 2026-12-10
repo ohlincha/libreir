@@ -56,7 +56,8 @@ LibreIRCLI convert run.0 run.jdx
 | `spectrum` | [`points`] | what is shown (baseline-corrected if set) |
 | `open` / `save` | `path` | spectrometer, JCAMP-DX or CSV / CSV or JCAMP-DX |
 | `operator`, `sample` | `name` | `operator`: files go to `<data>/<operator>/<date>/`; refused while the program has a signed-in user |
-| `sim` | `sample` (true/false) | the simulator's test film in or out |
+| `health` | [`check` (true)] | the bench's health (also `state.health`): `level` grey/green/yellow/red, `parts` (source, laser, interferometer, ...: state, values, advice); `check` reads it from the bench again (a job) |
+| `sim` | `sample` (true/false), `fault` (none, warning, error) | the simulator's test film in or out; a simulated warning or fault |
 | `log` | [`since`] | every request and answer |
 | `wait` | | until the job is done |
 

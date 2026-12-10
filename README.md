@@ -5,13 +5,39 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.6.2](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.7.0](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
 layout and rules of 0.4.1 and the admin/user split of 0.4.3 (tested on the simulator only). The driver follows a recording of the vendor software talking to the
 bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send to an emulated bench, and was tested against a
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
+
+![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
+
+## New in 0.7.0: status dot and Diagnostics
+
+![Diagnostics: one tab per part](docs/diagnostics.png)
+
+The dot in the top bar shows the bench's health: grey not connected, green OK, yellow warning, red fault (cannot
+measure). Click it (or *Instrument → Diagnostics…*) for one tab per part with its state, what the bench reports and
+what to do; *Check again* reads the bench's report again. What each bench reports:
+
+- **Harry, Selene:** the bench's diagnostics page (source, laser, interferometer, detectors, motorised parts, bench
+  ready: each "OK" or not) and its message page, read on connect and on *Check again* (the same pages as before; no
+  new requests); Harry also its vacuum states. "OK" is green; "bench ready" not OK is red; any other result is shown
+  as the bench gives it and marked *unknown* (yellow): only "OK" has been seen so far, so the bench's words for a
+  source or laser near the end of its life are not known yet.
+- **Sally:** the fault texts the bench passes on (laser missing, no pressure, scanner off, beamsplitter, power ...),
+  each mapped to its part: red when it stops measurements, yellow otherwise; texts not known are shown as read
+  (yellow). They stay until the next measurement starts. Sally reports nothing about its source.
+- The simulators report a warning or a fault on request (left panel, *Simulator → Bench reports*).
+
+Also new: blue is LibreIR's colour (buttons, selection, the spectrum) in the dark and light themes; administrator
+controls are marked violet, and the second spectrum in comparisons is amber.
+
+**Untested on real hardware:** the warning and fault states of all three benches (Harry has only been seen
+reporting "OK"; Selene and Sally have not been connected to LibreIR).
 
 ## New in 0.6.2: Selene test
 
@@ -164,7 +190,7 @@ From the 2026-12-08 run on Harry:
   correlation, phase resolution, the delay after a device change, the bench vacuum and lab methods are the
   administrator's. Users don't see them; the program (and the API) refuses them unless in admin mode. A lab method
   applies its administrator settings for a user; users' own methods keep only the user settings.
-- In admin mode, admin-only controls have a blue left border and an "Admin" tag; an Admin section in the side panel
+- In admin mode, admin-only controls have a violet left border (blue until 0.7.0) and an "Admin" tag; an Admin section in the side panel
   (bench vacuum, Usage log…, Admin settings…) and an Admin menu open the admin window's tabs.
 - Usage log: a green/orange/red marker per session (normal, warnings, errors), a Duration column, sorting, a filter by
   user or group with the total time under the table, and the duration (minutes) in the CSV export. The session log

@@ -50,6 +50,12 @@ public:
     // the simulated sample in the beam (simulators only)
     virtual bool simSampleIn() const { return false; }
     virtual void setSimSample(bool) {}
+    // health (core/health.h): what the bench last reported about its parts; checkHealth reads it again
+    virtual QJsonObject healthReport() const { return {}; }
+    virtual bool checkHealth(QString* error) { Q_UNUSED(error); return true; }
+    // the simulator's fault: "none", "warning", "error" (simulators only)
+    virtual void setSimFault(const QString&) {}
+    virtual QString simFault() const { return QStringLiteral("none"); }
 };
 
 // Harry and Selene: the HTTP driver and its simulator
@@ -88,6 +94,10 @@ public:
     }
     bool simSampleIn() const override { return m_sim && m_sim->sampleIn(); }
     void setSimSample(bool in) override { if (m_sim) m_sim->setSample(in); }
+    QJsonObject healthReport() const override { return m_driver->healthReport(); }
+    bool checkHealth(QString* error) override { return m_driver->checkHealth(error); }
+    void setSimFault(const QString& f) override { if (m_sim) m_sim->setFault(f); }
+    QString simFault() const override { return m_sim ? m_sim->fault() : QStringLiteral("none"); }
 
 private:
     BenchModel m_model;

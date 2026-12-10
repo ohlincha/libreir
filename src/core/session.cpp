@@ -1,4 +1,5 @@
 #include "core/session.h"
+#include "core/health.h"
 
 #include "core/experiment.h"
 #include "core/methods.h"
@@ -178,7 +179,10 @@ QJsonObject Session::commandHelp() {
         {"method_load", "name= | path=FILE: apply a method's settings (FILE may be an experiment file, .xpm)"},
         {"method_import", "paths=[FILE.xpm,...] [replace=true]: experiment files as lab methods (administrator)"},
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
-        {"sim", "sample=true|false: insert or remove the simulator's test film"},
+        {"health", "the bench's health (as in state.health: level grey|green|yellow|red, one part per component with its "
+                   "state, values and advice); check=true reads it from the bench again (a job)"},
+        {"sim", "sample=true|false: insert or remove the simulator's test film; fault=none|warning|error: the "
+                "simulator reports a warning or a fault (then reads the health again)"},
         {"log", "[since=seq]: the traffic log"},
         {"wait", "until the current job has finished"},
     };
@@ -242,6 +246,12 @@ QJsonObject Session::state() const {
                                   {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
                                                            m_settings.toJson()}};
     o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint}};
+    {
+        QJsonObject h = health::evaluate(m_driver ? m_driver->kind() : QString(), m_connected && m_driver,
+                                         m_driver ? m_driver->healthReport() : QJsonObject(), m_status);
+        if (m_driver && m_driver->isSimulated()) h["sim_fault"] = m_simFault;
+        o["health"] = h;
+    }
     return o;
 }
 
@@ -296,10 +306,29 @@ QJsonObject Session::handle(const QJsonObject& r) {
         emit stateChanged();
         return ok({{"sample_name", m_sampleName}, {"next", nextName(m_sampleName)}});
     }
+    if (cmd == "health") {
+        if (r["check"].toBool()) {
+            if (m_busy) return err("busy with " + m_job);
+            if (!isConnected()) return err("not connected");
+            startJob("health", [this](QString* e) { return m_driver->checkHealth(e); });
+            return ok({{"job", "health"}, {"started", true}});
+        }
+        return ok({{"health", state()["health"]}});
+    }
     if (cmd == "sim") {
         if (!m_driver || !m_driver->isSimulated()) return err("not connected to the simulator");
         if (r.contains("sample")) m_driver->setSimSample(r["sample"].toBool());
-        return ok({{"sample", m_driver->simSampleIn()}});
+        if (r.contains("fault")) {
+            const QString f = r["fault"].toString();
+            if (!QStringList{"none", "warning", "error"}.contains(f)) return err("fault=none|warning|error");
+            if (m_busy) return err("busy with " + m_job);
+            m_simFault = f;
+            startJob("health", [this, f](QString* e) {   // on the worker, which also runs the simulator
+                m_driver->setSimFault(f);
+                return m_driver->checkHealth(e);
+            });
+        }
+        return ok({{"sample", m_driver->simSampleIn()}, {"fault", m_simFault}});
     }
     if (cmd == "log") {
         QJsonArray a;
@@ -444,6 +473,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
             m_settingsKind = drv->kind();
         }
         m_driver = std::move(drv);
+        m_simFault = QStringLiteral("none");
         m_identity = id;
         m_scope = {};
         m_status = st;

@@ -205,6 +205,7 @@ public:
     QStringList tags() const { return m_tags; }   // every tag received since the boot, as hex
     void clearTags() { m_tags.clear(); }
     void addMessage(const QString& m) { m_messages << m; }   // given with the next 0xe1
+    void setFault(const QString& text) { m_fault = text; }   // given with every 0xe1 while set ("" none)
 
 private:
     enum State { Reset, Booting, Running };
@@ -237,6 +238,7 @@ private:
     double m_peak = 0.06;
     QStringList m_tags;
     QStringList m_messages;
+    QString m_fault;
 };
 
 }  // namespace sally

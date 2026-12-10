@@ -57,6 +57,7 @@ private:
     QWidget* buildCentre();
     void buildMenus();
     void showNetworkHelp();
+    void healthDialog();   // Diagnostics: the bench's health, one tab per part
     void seleneTestDialog();
     QJsonObject run(QJsonObject request, bool showError = true);
     void message(const QString& text, bool error = false);
@@ -149,6 +150,7 @@ private:
     QLabel* m_sampleNo = nullptr;
     QLabel* m_scansLabel = nullptr;
     QCheckBox* m_simFilm = nullptr;
+    QComboBox* m_simFault = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
                 *m_clear = nullptr, *m_abort = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;
