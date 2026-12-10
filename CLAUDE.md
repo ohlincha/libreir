@@ -34,7 +34,10 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
 - Selene (0.6.0, simulator only): the Harry HTTP driver with `BenchModel::Selene` (own lists, CHN 0 sample
   compartment / 1 microscope with DTC 0x4060, ITC=0, no vacuum, no check signal; microscope MOT56/MSR56 via
   `harry::microscopeRequest`); host `selene@<addr>` / `selene-sim`; `tests/test_selene.cpp` holds the VM-recorded request.
-  Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: MCL stage, camera, maps.
+  0.6.1: stage `src/core/mclstage.h` (serial, allowlist `mcl::checkCommand`, simulator; Session `stage`; `protocols/mcl-stage.md`),
+  camera `src/gui/cameraview.h` (Qt Multimedia, optional at build; simulated picture follows the stage); Camera tab;
+  stage port + camera chosen in Connect (settings `selene/stage`, `selene/camera`). Screenshot mode `camera`.
+  Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
   immediate settings, sample compartment), collapsible left panel (F9) or menus for the rest; lists/logs scroll in their box.

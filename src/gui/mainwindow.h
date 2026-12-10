@@ -104,7 +104,13 @@ private:
     QComboBox* m_stepBox = nullptr;
     QDoubleSpinBox *m_goX = nullptr, *m_goY = nullptr;
     QTimer* m_stageTimer = nullptr;
-    bool m_stageTried = false;   // once per bench connection, once someone is signed in
+    bool m_stageTried = false;
+    // the microscope's camera: a centre tab (Selene)
+    class CameraView* m_cameraView = nullptr;
+    class QStackedWidget* m_viewStack = nullptr;
+    QPushButton* m_camSave = nullptr;
+    void fillCameras();
+    void saveCameraPicture();   // once per bench connection, once someone is signed in
     void connectStage();
     void pollStage();
     class QAction* m_hideLeft = nullptr;

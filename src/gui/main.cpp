@@ -4,7 +4,7 @@
 // (tests, documentation). MODE: advanced (the Advanced settings dialog as file-advanced.png), admin[:tab] (the admin
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
-// check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
+// camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -20,6 +20,7 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTimer>
+#include <QTabBar>
 
 // Every tooltip: wrapped to a readable width and shown for 30 s (Qt's default is one line, a few seconds).
 class ToolTips : public QObject {
@@ -101,6 +102,12 @@ int main(int argc, char** argv) {
             QTimer::singleShot(ms - 900, &w, [grabTop, tab] {
                 grabTop(tab == 0 ? "-session" : "-admin");
                 while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            });
+        }
+        if (mode == "camera") {   // Selene: the camera tab, the stage moved a little
+            QTimer::singleShot(ms - 2500, &w, [&w] {
+                w.session()->handle({{"cmd", "stage"}, {"x", 300}, {"y", 200}});
+                if (auto* t = w.findChild<QTabBar*>("viewTabs")) t->setCurrentIndex(3);
             });
         }
         if (mode.startsWith("newuser:")) {   // New user… with this name: the "Is this you?" question

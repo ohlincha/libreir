@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake ninja-build qt6-base-dev libgl1-mesa-dev && (sudo apt-get install -y -qq qt6-serialport-dev || sudo apt-get install -y -qq libqt6serialport6-dev)
+          sudo apt-get install -y -qq cmake ninja-build qt6-base-dev qt6-multimedia-dev libgl1-mesa-dev && (sudo apt-get install -y -qq qt6-serialport-dev || sudo apt-get install -y -qq libqt6serialport6-dev)
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "6.8.3", arch: win64_msvc2022_64, modules: qtserialport, cache: true }
+        with: { version: "6.8.3", arch: win64_msvc2022_64, modules: qtserialport qtmultimedia, cache: true }
       - uses: ilammy/msvc-dev-cmd@v1
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
-        with: { version: "6.8.3", modules: qtserialport, cache: true }
+        with: { version: "6.8.3", modules: qtserialport qtmultimedia, cache: true }
       - run: brew install ninja
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build

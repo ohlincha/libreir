@@ -5,6 +5,7 @@
 #include "core/methods.h"
 #include "core/spectrum.h"
 #include "gui/adminwindow.h"
+#include "gui/cameraview.h"
 #include "gui/loginpage.h"
 #include "gui/plotwidget.h"
 #include "gui/theme.h"
@@ -23,6 +24,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QAbstractItemView>
@@ -354,6 +356,8 @@ QWidget* MainWindow::buildCentre() {
     m_tabs->setObjectName("viewTabs");
     m_tabs->setExpanding(false);
     m_tabs->setDrawBase(false);
+    m_tabs->setUsesScrollButtons(false);   // all tabs always readable
+    m_tabs->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     m_tabs->addTab("Result");
     m_tabs->addTab("Single channels");
     m_tabs->addTab("Compare");
@@ -410,6 +414,13 @@ QWidget* MainWindow::buildCentre() {
     m_blDone->hide();
     connect(m_blDone, &QPushButton::clicked, this, [this] { m_showBaseline = false; refresh(); showSpectra(); });
     tr->addWidget(m_blDone);
+    m_camSave = chip("Save picture");
+    m_camSave->setCheckable(false);
+    m_camSave->setProperty("small", true);
+    m_camSave->setToolTip("Save the camera picture (PNG) with the sample name and the stage position");
+    connect(m_camSave, &QPushButton::clicked, this, &MainWindow::saveCameraPicture);
+    tr->addWidget(m_camSave);
+    m_camSave->hide();
     cv->addLayout(tr);
     // Compare bar
     m_cmpBar = new QWidget;
@@ -463,7 +474,11 @@ QWidget* MainWindow::buildCentre() {
             if (std::abs(p - x) < 0.012 * span) return void(run({{"cmd", "baseline"}, {"remove", p}}));
         run({{"cmd", "baseline"}, {"add", x}});
     });
-    cv->addWidget(m_plot, 1);
+    m_cameraView = new CameraView;
+    m_viewStack = new QStackedWidget;
+    m_viewStack->addWidget(m_plot);
+    m_viewStack->addWidget(m_cameraView);
+    cv->addWidget(m_viewStack, 1);
     v->addWidget(c, 1);
     return w;
 }
@@ -1227,7 +1242,7 @@ void MainWindow::connectDialog() {
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
     f->addRow(selene ? "Selene at" : "Harry at", host);
-    QComboBox* stagePort = nullptr;
+    QComboBox *stagePort = nullptr, *camera = nullptr;
     if (selene) {
         stagePort = new QComboBox;
         stagePort->addItem("None", QString());
@@ -1238,6 +1253,13 @@ void MainWindow::connectDialog() {
         stagePort->setToolTip("The serial port of the microscope's stage");
         stagePort->setEnabled(m_session.isAdmin());
         f->addRow("Stage on", stagePort);
+        camera = new QComboBox;
+        camera->addItem("None", QString());
+        for (const auto& [id, name] : CameraView::cameras()) camera->addItem(name, id);
+        camera->setCurrentIndex(std::max(0, camera->findData(m_settings->value("selene/camera").toString())));
+        camera->setToolTip("The microscope's camera (USB video)");
+        camera->setEnabled(m_session.isAdmin());
+        f->addRow("Camera", camera);
     }
     v->addLayout(f);
     auto* note = new QLabel("This computer must be on the spectrometer's network. Close any other program that controls the "
@@ -1253,6 +1275,7 @@ void MainWindow::connectDialog() {
     if (d.exec() != QDialog::Accepted) return;
     if (m_session.isAdmin()) m_settings->setValue(hostKey, host->text());
     if (stagePort && m_session.isAdmin()) m_settings->setValue("selene/stage", stagePort->currentData().toString());
+    if (camera && m_session.isAdmin()) m_settings->setValue("selene/camera", camera->currentData().toString());
     run({{"cmd", "connect"}, {"host", (selene ? "selene@" : "") + host->text().trimmed()}});
 }
 
@@ -1277,10 +1300,31 @@ void MainWindow::pollStage() {
         return;
     }
     const QJsonObject s = r["stage"].toObject();
+    m_cameraView->setStagePosition(s["x"].toDouble(), s["y"].toDouble());
     const QLocale c(QLocale::English);
     auto um = [&](double v) { return c.toString(qint64(std::llround(v))).replace(',', QChar(0x2009)); };
     m_stagePos->setText(QStringLiteral("X %1  Y %2 µm%3").arg(um(s["x"].toDouble()), um(s["y"].toDouble()),
                                                               s["moving"].toBool() ? QStringLiteral(" …") : QString()));
+}
+
+// The camera: the simulated one with the simulator, else the one chosen in Connect
+void MainWindow::fillCameras() {
+    m_cameraView->setSource(m_session.state()["simulated"].toBool() ? QStringLiteral("sim")
+                                                                    : m_settings->value("selene/camera").toString());
+}
+
+void MainWindow::saveCameraPicture() {
+    const QImage img = m_cameraView->image();
+    if (img.isNull()) return;
+    const QJsonObject stage = m_session.handle({{"cmd", "stage"}})["stage"].toObject();
+    QString name = m_session.state()["sample_name"].toString("sample");
+    if (stage.contains("x"))
+        name += QStringLiteral("_x%1_y%2").arg(qint64(std::llround(stage["x"].toDouble()))).arg(qint64(std::llround(stage["y"].toDouble())));
+    QDir().mkpath(m_session.folder());
+    QString path = m_session.folder() + "/" + name + ".png";
+    for (int i = 2; QFileInfo::exists(path); ++i) path = m_session.folder() + QStringLiteral("/%1_%2.png").arg(name).arg(i);
+    if (img.save(path)) message("Saved " + QFileInfo(path).fileName());
+    else message("Cannot save " + QDir::toNativeSeparators(path), true);
 }
 
 void MainWindow::applySettings() {
@@ -1525,6 +1569,20 @@ void MainWindow::refresh() {
             for (QPushButton* x : {m_scopeIr, m_scopeVis, m_scopeRefl, m_scopeTrans}) x->setEnabled(!busy);
         }
         if (!connected) m_stageTried = false;
+        if (!scope && m_tabs->count() == 4) {   // the Camera tab only with the microscope
+            if (m_tabs->currentIndex() == 3) m_tabs->setCurrentIndex(0);
+            m_tabs->removeTab(3);
+        } else if (scope && m_tabs->count() == 3) {
+            m_tabs->addTab("Camera");
+            m_tabs->setTabToolTip(3, "The microscope's camera; the cross marks the middle of the view");
+        }
+        m_tabs->setMinimumWidth(m_tabs->sizeHint().width());   // the layout does not follow a tab added later
+        const bool cam = scope && m_tabs->currentIndex() == 3;
+        if (cam && m_viewStack->currentIndex() != 1) fillCameras();
+        m_viewStack->setCurrentIndex(cam ? 1 : 0);
+        for (QWidget* x : QList<QWidget*>{m_ordA, m_ordT, m_baselineBtn}) x->setVisible(!cam);
+        m_camSave->setVisible(cam);
+        m_camSave->setEnabled(!m_cameraView->image().isNull() || m_cameraView->source() == "sim");
         if (scope && m_signedIn && !m_stageTried && !busy) QTimer::singleShot(0, this, &MainWindow::connectStage);
         const QJsonObject sto = st["stage"].toObject();
         const bool stage = scope && sto["connected"].toBool();
@@ -1718,7 +1776,7 @@ void MainWindow::refresh() {
         repolish(m_baselineBtn);
         const bool picking = method == "points" && m_showBaseline && m_tabs->currentIndex() == 0;
         m_plot->setPicking(picking);
-        m_blDone->setVisible(m_showBaseline && method != "none");
+        m_blDone->setVisible(m_showBaseline && method != "none" && m_tabs->currentIndex() != 3);
         if (picking)
             message(n == 0 ? "Click on the plot where the spectrum should be zero, at least two points."
                            : "Click to add a point; click a point to remove it.");
