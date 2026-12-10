@@ -9,10 +9,12 @@
 #include "core/trafficlog.h"
 #include "core/bench.h"
 #include "core/harry.h"
+#include "core/mclstage.h"
 
 #include <QJsonObject>
 #include <QStringList>
 #include <QMutex>
+#include <QRecursiveMutex>
 #include <QObject>
 #include <atomic>
 #include <functional>
@@ -91,6 +93,8 @@ private:
     QJsonObject cmdMeasure(const QJsonObject& r, bool background);
     QJsonObject cmdVacuum(const QJsonObject& r);
     QJsonObject cmdMicroscope(const QJsonObject& r);
+    QJsonObject cmdStage(const QJsonObject& r);
+    QJsonObject stageState(bool read);
     QJsonObject cmdAbort(const QJsonObject& r);
     QJsonObject cmdCheckSignal(const QJsonObject& r);
     QJsonObject cmdSet(const QJsonObject& r, bool adminValues = false);   // adminValues: a lab method's
@@ -120,6 +124,8 @@ private:
     QString m_host, m_job, m_lastJob, m_lastError;
     bool m_lastOk = true;
     QJsonObject m_identity;
+    std::unique_ptr<mcl::Stage> m_stage;   // the microscope stage (its own serial port; independent of the bench)
+    QRecursiveMutex m_stageMutex;
     QJsonObject m_scope;   // the microscope as last set or read: view ir|vis, mode refl|trans, panel bits
     BenchStatus m_status;
     double m_statusTime = 0;

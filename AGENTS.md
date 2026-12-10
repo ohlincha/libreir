@@ -46,6 +46,7 @@ LibreIRCLI convert run.0 run.jdx
 | `check_signal` | [`count`] | one-scan previews until `stop` (or `count` of them); `state.check_signal` has the peak amplitude; a job |
 | `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job; `bench` only for the administrator |
 | `microscope` | `set` (ir, vis, refl, trans) or `read` (panel, light) | Selene's microscope (a job); `state.microscope` shows the last |
+| `stage` | `connect` (port or `sim`, optional `ini`), `disconnect`, `x`/`y` or `dx`/`dy` (µm), `joystick` | Eos's motorised stage on its own serial port; answers the position (`moving` until it arrives); untested on the real stage |
 | `admin` | `password`, or `off` (true) | the administrator's rights for this session (bench vacuum, lab methods) |
 | `methods` | | the signed-in user's methods and the lab's (name, note, path, settings) |
 | `method_save` | `name`, [`note`], [`lab` (true, administrator)], [`path`], [`replace` (true)] | the current settings as a method (`<data>/<user>/methods/<name>.json` by default) |

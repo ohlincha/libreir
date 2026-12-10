@@ -161,6 +161,8 @@ QJsonObject Session::commandHelp() {
         {"check_signal", "[count=N]: one-scan previews until stop, or N of them (a job)"},
         {"vacuum", "part=sample|bench action=vent|evacuate (a job; the bench only for the administrator)"},
         {"microscope", "set=ir|vis|refl|trans | read=panel|light: the bench's IR microscope (Selene; a job)"},
+        {"stage", "the microscope stage (µm): connect=PORT|sim [ini=FILE] | disconnect=true | x= y= (move to) | "
+                  "dx= dy= (move by) | joystick=true|false; always answers the position (moving: still on its way)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
@@ -189,6 +191,11 @@ static QJsonArray phaseList(const Bench* b) {
 }
 
 QJsonObject Session::state() const {
+    QJsonObject stage;   // taken before m_mutex (cmdStage holds the stage lock while it reports)
+    {
+        QMutexLocker sl(&const_cast<Session*>(this)->m_stageMutex);
+        if (m_stage) stage = const_cast<Session*>(this)->stageState(false);
+    }
     QMutexLocker l(&m_mutex);
     QJsonObject o{{"version", LIBREIR_VERSION}, {"connected", m_connected}, {"host", m_host},
                   {"simulated", m_driver && m_driver->isSimulated()}, {"sim_sample", m_driver && m_driver->simSampleIn()},
@@ -220,6 +227,7 @@ QJsonObject Session::state() const {
     }
     o["background"] = bg;
     if (m_driver && m_driver->hasMicroscope()) o["microscope"] = m_scope;
+    if (!stage.isEmpty()) o["stage"] = stage;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", phaseList(m_driver.get())},
@@ -265,6 +273,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "check_signal") return cmdCheckSignal(r);
     if (cmd == "vacuum") return cmdVacuum(r);
     if (cmd == "microscope") return cmdMicroscope(r);
+    if (cmd == "stage") return cmdStage(r);
     if (cmd == "spectrum") return ok({{"spectrum", shown().toJson(r["points"].toBool(true))}});
     if (cmd == "open") return cmdOpen(r);
     if (cmd == "save") return cmdSave(r);
@@ -693,6 +702,80 @@ QJsonObject Session::cmdMicroscope(const QJsonObject& r) {
         return true;
     });
     return ok({{"job", "microscope"}, {"started", true}, {"what", what}});
+}
+
+// The microscope stage: on its own serial port, so it is driven here (each command takes a few ms at 9600 baud),
+// not as a bench job; moves return at once and the position read shows them arrive.
+QJsonObject Session::stageState(bool read) {
+    QJsonObject o{{"connected", bool(m_stage)}};
+    if (!m_stage) return o;
+    double x = 0, y = 0;
+    QString e;
+    if (read && !m_stage->where(&x, &y, &e)) {
+        o["error"] = e;
+    } else if (read) {
+        o["x"] = x;
+        o["y"] = y;
+    }
+    const mcl::Config& c = m_stage->config();
+    o["simulated"] = m_stage->simulated();
+    o["port"] = c.port;
+    o["moving"] = m_stage->moving();
+    o["joystick"] = m_stage->joystick();
+    o["target"] = QJsonObject{{"x", m_stage->targetX()}, {"y", m_stage->targetY()}};
+    o["travel"] = QJsonObject{{"x", QJsonArray{c.minX, c.maxX}}, {"y", QJsonArray{c.minY, c.maxY}}};
+    o["um_per_step"] = c.umPerStep();
+    return o;
+}
+
+QJsonObject Session::cmdStage(const QJsonObject& r) {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
+    QMutexLocker l(&m_stageMutex);
+    QString e;
+    if (r.contains("disconnect")) {
+        m_stage.reset();
+        m_log.note("stage disconnected");
+        emit stateChanged();
+        return ok({{"stage", stageState(false)}});
+    }
+    if (r.contains("connect")) {
+        mcl::Config cfg;
+        const QString port = r["connect"].toString();
+        if (r.contains("ini")) cfg = mcl::Stage::fromIni(r["ini"].toString(), cfg);
+        cfg.port = port;
+        const bool sim = port == "sim";
+        if (port.isEmpty()) return err("connect=PORT (one of " + mcl::Stage::ports().join(", ") + ") or connect=sim");
+        auto st = std::make_unique<mcl::Stage>(sim ? mcl::simulatorPort(m_simScale) : mcl::serialPort(port), cfg);
+        st->setTraffic([this, sim](const QString& kind, const QByteArray& b, const QString& note) {
+            if (kind == "note") m_log.note(note);
+            else m_log.data(kind, b, sim);
+        });
+        m_log.note("stage: connecting on " + port);
+        if (!st->open(&e)) {
+            m_log.error("stage: " + e);
+            return err(e);
+        }
+        m_stage = std::move(st);
+        emit stateChanged();
+        return ok({{"stage", stageState(true)}});
+    }
+    if (!m_stage) return err("no stage connected (stage connect=PORT|sim)");
+    const bool move = r.contains("x") || r.contains("y") || r.contains("dx") || r.contains("dy");
+    if (move) {
+        if (m_busy && (m_job == "measure" || m_job == "background")) return err("busy with " + m_job);
+        double x = 0, y = 0;
+        if (!m_stage->where(&x, &y, &e)) return err(e);
+        x = r.contains("x") ? r["x"].toDouble() : x + r["dx"].toDouble();
+        y = r.contains("y") ? r["y"].toDouble() : y + r["dy"].toDouble();
+        if (!m_stage->moveTo(x, y, &e)) return err(e);
+        emit event({{"kind", "stage"}, {"x", x}, {"y", y}});
+    } else if (r.contains("joystick")) {
+        if (!m_stage->setJoystick(r["joystick"].toBool(), &e)) return err(e);
+    }
+    QJsonObject s = stageState(true);
+    if (s.contains("error")) return err(s["error"].toString());
+    if (move || r.contains("joystick")) emit stateChanged();
+    return ok({{"stage", s}});
 }
 
 QJsonObject Session::cmdAbort(const QJsonObject& r) {
