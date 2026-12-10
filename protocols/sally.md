@@ -149,7 +149,9 @@ loopback self-test); its pins and speed are a first guess until the logic-analys
 - `e1`: the number of new messages (the board keeps up to 128), then per message a length word (even, at most 84) and
   the text padded with spaces. Bench faults arrive as texts (no pressure, laser missing, scanner off, beamsplitter not
   in position, optics power failure, adjust mode ...), as do acquisition faults (ADC overflow, missed starting point,
-  data overrun, resolution too high, timeout). LibreIR logs each with plain advice.
+  data overrun, resolution too high, timeout). LibreIR logs each with plain advice and maps it to a part and a
+  level for the status dot (`src/core/health.cpp`: red when it stops measurements, else yellow; texts not known
+  yellow, shown as read). Diagnostics' Check again sends only `e1`.
 - Tag 06 with the value 1 makes the board answer the bench's text queries itself (a built-in bench stand-in); the
   original software sends 0. Scan data still need the bench.
 - The pump/pressure and amplifier readings are only read by a diagnostics tag (0x11) that the original software was

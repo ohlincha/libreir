@@ -651,6 +651,7 @@ void BoardSimulator::process() {
             // while it transforms)
             out(4); out(scanning() ? 0x20 : 0); out(0); out(0); out(0); break;
         case TagMessages:
+            if (!m_fault.isEmpty()) m_messages.prepend(m_fault);   // a simulated fault: in every answer while set
             out(qint32(m_messages.size()));
             for (const QString& m : m_messages) {
                 QByteArray t = m.toLatin1();

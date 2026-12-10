@@ -251,7 +251,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     }
     for (int i = 0; i < m_markers.size(); ++i) {   // picked wavelengths
         if (m_markers[i] < m_x0 || m_markers[i] > m_x1) continue;
-        const QColor c = i < m_markerColours.size() ? m_markerColours[i] : th.blue;
+        const QColor c = i < m_markerColours.size() ? m_markerColours[i] : th.second;
         p.setPen(QPen(c, 1.6));
         p.drawLine(QPointF(X(m_markers[i]), r.top()), QPointF(X(m_markers[i]), r.bottom()));
         p.setFont(Theme::mono(11, QFont::DemiBold));

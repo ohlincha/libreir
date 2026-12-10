@@ -5,6 +5,7 @@
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
 // selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
+// health[:warning|error] (the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -137,6 +138,19 @@ int main(int argc, char** argv) {
             QTimer::singleShot(ms - 900, &w, [grabTop] {
                 grabTop("-similar");
                 while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            });
+        }
+        if (mode.startsWith("health")) {   // the status dot in a colour, then the Diagnostics dialog
+            const QString fault = mode.section(':', 1, 1);
+            if (!fault.isEmpty())
+                QTimer::singleShot(ms - 3000, &w, [&w, fault] { w.session()->handle({{"cmd", "sim"}, {"fault", fault}}); });
+            QTimer::singleShot(ms - 600, &w, [grabTop] {
+                grabTop("-health");
+                while (QWidget* d = QApplication::activeModalWidget()) d->close();
+            });
+            QTimer::singleShot(ms - 1500, &w, [&w] {
+                for (QAction* a : w.findChildren<QAction*>())
+                    if (a->text().startsWith("Dia&gnostics")) return a->trigger();
             });
         }
         if (mode == "check")   // check signal (three previews), shown in the main picture

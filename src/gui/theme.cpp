@@ -21,12 +21,14 @@ Theme Theme::dark() {
     t.text = QColor("#E9ECEF");
     t.muted = QColor("#9AA3AD");
     t.faint = QColor("#5B636E");
-    t.accent = QColor("#F2A33A");
-    t.accentHover = QColor("#FFC070");
-    t.onAccent = QColor("#1A1206");
+    t.accent = QColor("#3D8BFF");
+    t.accentHover = QColor("#6FA8FF");
+    t.onAccent = QColor("#06101F");
     t.green = QColor("#4CC38A");
-    t.blue = QColor("#6FA8FF");
-    t.adminAccent = QColor("#5B9BFF");
+    t.second = QColor("#F2A33A");
+    t.adminAccent = QColor("#B48CFF");
+    t.warn = QColor("#E8C547");
+    t.bad = QColor("#E5534B");
     return t;
 }
 
@@ -41,19 +43,21 @@ Theme Theme::light() {
     t.text = QColor("#15181C");
     t.muted = QColor("#5D6670");
     t.faint = QColor("#A9B0B8");
-    t.accent = QColor("#D9861A");
-    t.accentHover = QColor("#B86E0E");
-    t.onAccent = QColor("#1A1206");
+    t.accent = QColor("#1F64D6");
+    t.accentHover = QColor("#174FAE");
+    t.onAccent = QColor("#FFFFFF");
     t.green = QColor("#2E9E6A");
-    t.blue = QColor("#2F6FD6");
-    t.adminAccent = QColor("#2563D0");
+    t.second = QColor("#C97A12");
+    t.adminAccent = QColor("#7A3FD0");
+    t.warn = QColor("#C99A06");
+    t.bad = QColor("#CF3A32");
     return t;
 }
 
 const Theme& Theme::current() { return g_theme; }
 
 QColor Theme::series(int i) const {
-    const QColor more[] = {accent, blue, green, QColor("#E070C0"), QColor("#B7A3FF"), QColor("#E5D65B")};
+    const QColor more[] = {accent, second, green, QColor("#E070C0"), QColor("#B7A3FF"), QColor("#E5D65B")};
     return more[i % 6];
 }
 
@@ -69,7 +73,7 @@ QString Theme::qss() const {
         {"bg", bg.name()}, {"panel", panel.name()}, {"panel2", panel2.name()}, {"border", border.name()},
         {"border2", border2.name()}, {"text", text.name()}, {"muted", muted.name()}, {"faint", faint.name()},
         {"accent", accent.name()}, {"accentHover", accentHover.name()}, {"onAccent", onAccent.name()},
-        {"green", green.name()}, {"blue", blue.name()}, {"accentSoft", rgba(accent, 0.13)},
+        {"green", green.name()}, {"second", second.name()}, {"accentSoft", rgba(accent, 0.13)},
         {"accentFaint", rgba(accent, 0.07)}, {"segText", name == "dark" ? QStringLiteral("#FFFFFF") : text.name()}, {"greenSoft", rgba(green, 0.13)},
         {"adminAccent", adminAccent.name()}, {"adminSoft", rgba(adminAccent, 0.14)},
         {"ui", g_uiFamily.isEmpty() ? QStringLiteral("sans-serif") : g_uiFamily},

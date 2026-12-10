@@ -121,6 +121,7 @@ private:
     QString m_settingsKind = QStringLiteral("harry");   // the kind of bench m_settings' codes are for
     std::atomic_bool m_busy{false}, m_stop{false}, m_abort{false};
     bool m_connected = false;
+    QString m_simFault = QStringLiteral("none");   // the simulator's fault (none, warning, error)
     QString m_host, m_job, m_lastJob, m_lastError;
     bool m_lastOk = true;
     QJsonObject m_identity;

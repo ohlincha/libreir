@@ -24,7 +24,7 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   (`Session::adminSettings()`: source, beamsplitter, filter, velocity, data limits, gains, preamps, filters, wait for,
   trigger, acquisition, correlation, phase resolution, delay after device change) are refused by Session itself unless
   admin while a user is signed in (GUI, API, CLI); a lab method applies them for users; users' own methods store the
-  user settings only. In admin mode admin-only controls have a blue left border and an "Admin" tag (`adminAccent`).
+  user settings only. In admin mode admin-only controls have a violet left border and an "Admin" tag (`adminAccent`).
   Session log entries are graded by `usage::level` (green/orange/red). Screenshot modes: see the top of `src/gui/main.cpp`
   (`LIBREIR_SHOT_USER=<folder>|admin`, `admin[:tab]`, `newuser:NAME`, `warn`, `usermenu`, `methods`).
 - Sally (0.5.0, branch sally-driver until released): `src/core/bench.h` (one interface; HarryBench wraps the Harry
@@ -39,6 +39,10 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   stage port + camera chosen in Connect (settings `selene/stage`, `selene/camera`). Screenshot mode `camera`.
   0.6.2: Selene test (`src/core/selenetest.h`, Help → Selene test…, `LibreIRCLI selene-test`; temporary, for Janice's
   unattended run; report JSON with traffic log + camera pictures; screenshot mode `selenetest`).
+  0.7.0: health (`src/core/health.h`: diag.htm/msg.htm rows, Harry's vacuum codes and Sally's fault texts mapped to
+  grey/green/yellow/red per part; unknown results shown raw as yellow), `Bench::healthReport/checkHealth/setSimFault`,
+  Session `health` (check=true re-reads msg.htm + diag.htm, both in the connect) and `sim fault=`; status dot = the
+  header pill (click: `src/gui/healthdialog.h`); screenshot mode `health[:warning|error]`; `tests/test_health.cpp`.
   Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,

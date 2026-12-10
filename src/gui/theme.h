@@ -9,9 +9,10 @@ class QApplication;
 
 struct Theme {
     QString name = "dark";
-    QColor bg, panel, panel2, border, border2, text, muted, faint, accent, accentHover, onAccent, green, blue,
-        adminAccent;   // admin-only controls (blue: red is for warnings)
-    QColor series(int i) const;   // one colour per series: amber, blue, green, then more
+    QColor bg, panel, panel2, border, border2, text, muted, faint, accent, accentHover, onAccent, green, second,   // second: the second series (amber)
+        adminAccent,   // admin-only controls (violet: blue is the accent, red is for faults)
+        warn, bad;     // the bench's health: yellow (warning), red (fault)
+    QColor series(int i) const;   // one colour per series: blue (the accent), amber, green, then more
     QString qss() const;
 
     static Theme dark();

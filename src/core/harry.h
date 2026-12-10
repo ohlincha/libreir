@@ -18,6 +18,8 @@
 #include "core/spectrum.h"
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QMutex>
 #include <QJsonObject>
 #include <QMap>
 #include <atomic>
@@ -122,6 +124,8 @@ bool validate(const ScanSettings& s, QString* why, M m = M::Harry);   // every v
 QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
 QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
+QJsonArray parseDiagnosticRows(const QByteArray& html); // /diag.htm: [{id, name, result, color}] in page order
+QJsonArray parseMessages(const QByteArray& html, int max = 20);   // /msg.htm: [{id, text, color}] (the first max)
 Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
 Choices allowedChoices(M m = M::Harry);   // the codes LibreIR may send: the bench's cfg lists, AQM and CMA only as sent
 Choices offeredChoices(const Choices& bench, M m = M::Harry);   // what to offer: the bench's lists within the allowed ones
@@ -180,8 +184,15 @@ public:
     bool vacuum(int code, QString* error);   // 1, 2, 4, 5 (see above)
     bool microscope(const QString& what, QString* answer, QString* error);   // Selene: harry::microscopeRequest
     Choices choices() const { return m_choices; }   // from cfg.htm on connect
+    // health: the diagnostics and message pages (read on connect; checkHealth reads both again, as the bench's own
+    // Refresh does). {diag: parseDiagnosticRows, messages: parseMessages, checked: ISO time}
+    bool checkHealth(QString* error);
+    QJsonObject healthReport() const;
 
 private:
+    void keepHealth(const QByteArray& msg, const QByteArray& diag);
+    mutable QMutex m_healthMx;
+    QJsonObject m_health;
     bool req(const QString& pq, QByteArray* body, QString* error, int timeoutMs = 8000, QString* type = nullptr);
     bool waitResult(const QString& before, QChar kind, int timeoutMs, BenchStatus* st, QString* error);
     HttpTransport* m_io;
@@ -199,6 +210,9 @@ public:
     bool sampleIn() const { return m_sample; }
     // emulating for the vendor software: its sample runs ask for progress files (DDM=1), its backgrounds do not; the film follows that
     void setSampleFollowsDdm(bool on) { m_sampleFollowsDdm = on; }
+    // simulated health: "none", "warning" (the source not OK), "error" (the bench not ready); read with diag.htm
+    void setFault(const QString& f) { m_fault = f; }
+    QString fault() const { return m_fault; }
 
 private:
     double now() const { return m_clock.elapsed() / 1000.0 / m_scale; }
@@ -233,6 +247,7 @@ private:
     double m_vacChange = -1;
     int m_vacFromB = 2, m_vacFromS = 2;
     int m_errFlag = 336;
+    QString m_fault = QStringLiteral("none");
 };
 
 class SimHttpTransport : public HttpTransport {

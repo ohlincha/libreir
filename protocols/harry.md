@@ -24,6 +24,11 @@ side of the protocol for controls the recording did not cover; the bench's answe
 4. `/cmd.htm?WRK=8&UNI=ITC%3d1`
 5. then `/stat.htm` about every 2.3 s.
 
+LibreIR 0.7.0 reads `/msg.htm` and `/diag.htm` again (nothing else) when the operator asks for the diagnostics again
+(the page's own Refresh reloads it the same way). Seen on Harry: every result "OK" (cell colour #8FBC8F) and the
+message `NOERR` "No error"; the bench's other results and messages have not been seen. The `diag_<function>.htm`
+detail pages were never seen requested and are not read.
+
 ## Status: `stat.htm` (seen)
 
 An HTML table; each value cell has an ID:

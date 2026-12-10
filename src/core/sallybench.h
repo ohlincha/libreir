@@ -5,6 +5,9 @@
 #include "core/bench.h"
 #include "core/sally.h"
 
+#include <QDateTime>
+#include <QMutex>
+
 namespace ir {
 
 class SallyBench : public Bench {
@@ -31,6 +34,11 @@ public:
     QList<double> phaseResolutions() const override;
     bool simSampleIn() const override;
     void setSimSample(bool in) override;
+    // health: the fault texts since the connect or the start of the last run; checkHealth reads the messages (0xe1)
+    QJsonObject healthReport() const override;
+    bool checkHealth(QString* error) override { return readMessages(error); }
+    void setSimFault(const QString& f) override;
+    QString simFault() const override { return m_simFault; }
 
     // the blocks for one round, as the vendor software builds them (public for the tests)
     struct Round {
@@ -66,6 +74,11 @@ private:
     bool readMessages(QString* error);
     bool waitNotBusy(QString* error);   // 0xe1: kept for the run, noted in the traffic log
     QStringList m_messages;
+    mutable QMutex m_healthMx;
+    QStringList m_faults;         // the bench's fault texts as sent (health)
+    QDateTime m_checked;
+    QString m_simFault = QStringLiteral("none");
+    void clearFaults();
     std::unique_ptr<sally::Link> m_link;
     sally::Driver m_drv;
     sally::BoardFiles m_files;
