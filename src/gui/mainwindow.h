@@ -9,6 +9,7 @@
 #include "core/users.h"
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QSettings>
 
 class QCheckBox;
@@ -25,6 +26,7 @@ class QSpinBox;
 class QTabBar;
 class QStackedWidget;
 class Dot;
+class HealthDialog;
 class LoginPage;
 class PlotWidget;
 
@@ -57,6 +59,7 @@ private:
     QWidget* buildCentre();
     void buildMenus();
     void showNetworkHelp();
+    void showPage(QWidget* page);   // the sign-in page or the main page
     void healthDialog();   // Diagnostics: the bench's health, one tab per part
     void seleneTestDialog();
     QJsonObject run(QJsonObject request, bool showError = true);
@@ -85,6 +88,7 @@ private:
     qint64 m_logSeq = 0;
     // header
     Dot* m_dot = nullptr;
+    QPointer<HealthDialog> m_healthDlg;   // Diagnostics, not modal (one at a time)
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
     QComboBox* m_instBox = nullptr;

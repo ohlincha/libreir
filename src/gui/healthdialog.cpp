@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -67,6 +68,10 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     v->addLayout(top);
     m_empty = text("Connect to a spectrometer to see its diagnostics.", "info");
     v->addWidget(m_empty);
+    m_error = text(QString(), "error");   // a failed Check again: said here, not only behind this dialog
+    m_error->setStyleSheet(QStringLiteral("color: %1;").arg(Theme::current().bad.name()));
+    m_error->hide();
+    v->addWidget(m_error);
     m_tabs = new QTabWidget;
     m_tabs->setObjectName("healthTabs");
     m_tabs->setDocumentMode(true);
@@ -75,7 +80,13 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     auto* buttons = new QHBoxLayout;
     m_check = new QPushButton("Check again");
     m_check->setToolTip("Read the bench's diagnostics again.");
-    connect(m_check, &QPushButton::clicked, this, [this] { m_session->handle({{"cmd", "health"}, {"check", true}}); });
+    connect(m_check, &QPushButton::clicked, this, [this] {
+        const QJsonObject r = m_session->handle({{"cmd", "health"}, {"check", true}});
+        showError(r["ok"].toBool() ? QString() : r["error"].toString());
+    });
+    connect(m_session, &ir::Session::jobFinished, this, [this](const QString& job, bool ok, const QString& e) {
+        if (job == "health") showError(ok ? QString() : e);
+    });
     auto* close = new QPushButton("Close");
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     buttons->addWidget(m_check);
@@ -85,6 +96,15 @@ HealthDialog::HealthDialog(ir::Session* session, QWidget* parent) : QDialog(pare
     connect(m_session, &ir::Session::stateChanged, this, &HealthDialog::refresh);
     resize(560, 380);
     refresh();
+}
+
+void HealthDialog::showError(const QString& e) {
+    const QDateTime when = QDateTime::fromString(m_shown["checked"].toString(), Qt::ISODate);
+    m_error->setText(e.isEmpty() ? QString()
+                                 : "Check failed: " + e +
+                                       (when.isValid() ? " Shown below: the report from " + when.toString("HH:mm:ss") + "."
+                                                       : QString()));
+    m_error->setVisible(!e.isEmpty());
 }
 
 void HealthDialog::refresh() {
@@ -120,8 +140,14 @@ void HealthDialog::refresh() {
     for (const QJsonValue& pv : parts) {
         const QJsonObject p = pv.toObject();
         const QString pl = p["level"].toString();
-        auto* page = new QWidget;
-        auto* pvl = new QVBoxLayout(page);
+        auto* page = new QScrollArea;   // a long message list scrolls in its tab; the buttons stay in view
+        page->setFrameShape(QFrame::NoFrame);
+        page->setWidgetResizable(true);
+        page->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto* inner = new QWidget;
+        inner->setObjectName("healthPage");
+        page->setWidget(inner);
+        auto* pvl = new QVBoxLayout(inner);
         pvl->setContentsMargins(6, 12, 6, 6);
         pvl->setSpacing(10);
         auto* state = new QLabel(p["state"].toString());

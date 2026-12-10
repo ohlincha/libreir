@@ -77,6 +77,7 @@ private:
     mutable QMutex m_healthMx;
     QStringList m_faults;         // the bench's fault texts as sent (health)
     QDateTime m_checked;
+    bool m_newRun = false;        // a run started: its first report replaces the faults kept
     QString m_simFault = QStringLiteral("none");
     void clearFaults();
     std::unique_ptr<sally::Link> m_link;

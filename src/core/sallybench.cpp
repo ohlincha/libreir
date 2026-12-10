@@ -394,18 +394,26 @@ bool SallyBench::readMessages(QString* e) {
     // the board also passes on its dialogue with the bench (seen on Sally: "CHN=1", "STA 00 ANS TST0", "RDY"): kept in
     // the traffic log only; anything else (fault texts, a non-zero STA) is a message for the operator
     static const QRegularExpression dialogue(QStringLiteral("^(STA 00\\b.*|[A-Z]{3}(=\\S*)?)$"));
+    if (m_newRun) {   // a run's first report replaces the last one (only once the board has answered)
+        m_newRun = false;
+        QMutexLocker l(&m_healthMx);
+        m_faults.clear();
+    }
     for (const QString& t : m) {
+        if (t.trimmed().isEmpty()) continue;   // a blank entry is no message
         if (dialogue.match(t.trimmed()).hasMatch()) {
             if (m_log) m_log->note("Sally bench: " + t.trimmed());
             continue;
         }
         const QString a = adviceFor(t);
         const QString line = a.isEmpty() ? t.trimmed() : t.trimmed() + " (" + a + ")";
+        {   // the health report keeps each text once, whatever was already said in this run
+            QMutexLocker l(&m_healthMx);
+            if (!m_faults.contains(t.trimmed())) m_faults << t.trimmed();
+        }
         if (m_messages.contains(line)) continue;
         if (m_log) m_log->note("Sally: " + line);
         m_messages << line;
-        QMutexLocker l(&m_healthMx);
-        if (!m_faults.contains(t.trimmed())) m_faults << t.trimmed();
     }
     QMutexLocker l(&m_healthMx);
     m_checked = QDateTime::currentDateTime();
@@ -464,7 +472,7 @@ bool SallyBench::measure(const ScanSettings& s, const Run& run, const Progress& 
                          QByteArray* specFile, Spectrum* sc, QString* e) {
     const int gain = run.sample ? s.gainSample : s.gainBackground;
     m_messages.clear();
-    clearFaults();
+    m_newRun = true;
     for (int i = 0; i < 2; ++i) {   // seen at the start of every measurement; a background with a fixed gain: de, 67, de
         if (!readCounters(nullptr, e)) return false;
         if (i == 0 && !run.sample && gain >= 0 && !m_drv.tag(TagBackgroundGain, e)) return false;
@@ -598,7 +606,7 @@ bool SallyBench::checkSignal(const ScanSettings& s, const Preview& preview, cons
     // the vendor software's cycle (seen, about every 0.3 s): the blocks and the display block, the run's start, then
     // dc/d9 until a result waits, de, da, de; a cycle is finished before leaving
     m_messages.clear();
-    clearFaults();
+    m_newRun = true;
     if (!readCounters(nullptr, e)) return false;
     const Round r = checkRound(s);
     for (int n = 0; !stop && (count <= 0 || n < count); ++n) {

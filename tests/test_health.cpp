@@ -4,6 +4,10 @@
 #include "core/session.h"
 
 #include <QJsonArray>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <atomic>
+#include <thread>
 #include <QtTest>
 
 using namespace ir;
@@ -124,10 +128,13 @@ private slots:
             QVERIFY(s.waitIdle(20000));
             QVERIFY2(s.state()["connected"].toBool(), host);
             QCOMPARE(s.state()["health"].toObject()["level"].toString(), QString("green"));
-            const QStringList levels{"yellow", "red", "green"};
-            const QStringList faults{"warning", "error", "none"};
-            for (int i = 0; i < 3; ++i) {
-                QVERIFY(s.handle({{"cmd", "sim"}, {"fault", faults[i]}})["ok"].toBool());
+            // a fault again after none (Sally's repeated text was once taken as already said: green)
+            const QStringList levels{"yellow", "green", "yellow", "red", "green", "red", "green"};
+            const QStringList faults{"warning", "none", "warning", "error", "none", "error", "none"};
+            for (int i = 0; i < faults.size(); ++i) {
+                const QJsonObject r = s.handle({{"cmd", "sim"}, {"fault", faults[i]}});
+                QVERIFY(r["ok"].toBool());
+                QVERIFY(r["started"].toBool());   // a job: the API and the CLI wait for it
                 QVERIFY(s.waitIdle(20000));
                 QCOMPARE(s.state()["last_ok"].toBool(), true);
                 QCOMPARE(s.state()["health"].toObject()["level"].toString() + " " + host, levels[i] + " " + host);
@@ -136,6 +143,60 @@ private slots:
             QVERIFY(s.waitIdle(20000));
             QVERIFY(s.state()["last_ok"].toBool());
         }
+    }
+    void simRequestCheckedFirst() {   // a refused sim request changes nothing; nothing while the driver is replaced
+        Session s;
+        s.setSimTimeScale(0.02);
+        s.setPollInterval(0);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "sim"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(20000));
+        QVERIFY(!s.handle({{"cmd", "sim"}, {"sample", true}, {"fault", "bogus"}})["ok"].toBool());
+        QCOMPARE(s.handle({{"cmd", "sim"}})["sample"].toBool(), false);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "sally-sim"}})["ok"].toBool());
+        const QJsonObject r = s.handle({{"cmd", "sim"}, {"sample", true}});
+        QVERIFY(!r["ok"].toBool());
+        QVERIFY(r["error"].toString().contains("connect"));
+        QVERIFY(s.waitIdle(20000));
+        QVERIFY(s.state()["connected"].toBool());
+    }
+    void diagRowsStayInTheirRow() {   // a one-cell row before a result row must not swallow it
+        const QByteArray diag = "<TABLE><TR><TD COLSPAN=2>List</TD></TR>\n<TR><TD ID=DIAG_RDY><A HREF=\"/diag_rdy.htm\">\n"
+                                "Instrument Ready</A></TD>\n<TD BGCOLOR=#FF0000>Not ready</TD></TR></TABLE>";
+        const QJsonArray rows = harry::parseDiagnosticRows(diag);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0].toObject()["id"].toString(), QString("DIAG_RDY"));
+        QCOMPARE(rows[0].toObject()["result"].toString(), QString("Not ready"));
+    }
+    void noMessagesIsNotOk() {   // the page always has a row: none read is unknown, not green
+        BenchStatus st;
+        const QJsonObject report{{"diag", QJsonArray{QJsonObject{{"id", "DIAG_SRC"}, {"name", "IR Source"}, {"result", "OK"}}}},
+                                 {"messages", QJsonArray()}};
+        const QJsonObject h = health::evaluate("selene", true, report, st);
+        QCOMPARE(h["level"].toString(), QString("yellow"));
+        QCOMPARE(partOf(h, "messages")["level"].toString(), QString("yellow"));
+    }
+    void truncatedAnswerRefused() {   // Content-Length says more than came: an error, never a part of a page
+        std::atomic<int> port{0};
+        std::thread server([&port] {
+            QTcpServer srv;
+            srv.listen(QHostAddress::LocalHost, 0);
+            port = srv.serverPort();
+            if (!srv.waitForNewConnection(10000)) return;
+            QTcpSocket* c = srv.nextPendingConnection();
+            c->waitForReadyRead(5000);
+            c->readAll();
+            c->write("HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nContent-Length: 500\r\n\r\n<TR><TD ID=DIAG_SRC>Source</TD>");
+            c->waitForBytesWritten(2000);
+            c->disconnectFromHost();
+            if (c->state() != QAbstractSocket::UnconnectedState) c->waitForDisconnected(2000);
+        });
+        while (port == 0) QThread::msleep(5);
+        TcpHttpTransport t("127.0.0.1", quint16(port.load()));
+        QByteArray body;
+        QString type, e;
+        QVERIFY(!t.get("/diag.htm", &body, &type, 3000, &e));
+        QVERIFY2(e.contains("incomplete"), qPrintable(e));
+        server.join();
     }
 };
 

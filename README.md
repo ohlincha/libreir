@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.7.0](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.7.1](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, fixes from code review): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -19,8 +19,8 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
 
 ![Diagnostics: one tab per part](docs/diagnostics.png)
 
-The dot in the top bar shows the bench's health: grey not connected, green OK, yellow warning, red fault (cannot
-measure). Click it (or *Instrument → Diagnostics…*) for one tab per part with its state, what the bench reports and
+The dot in the top bar shows the bench's health: grey not connected, green OK, yellow warning, red fault (the bench
+reports it cannot measure). Click it (or *Instrument → Diagnostics…*) for one tab per part with its state, what the bench reports and
 what to do; *Check again* reads the bench's report again. What each bench reports:
 
 - **Harry, Selene:** the bench's diagnostics page (source, laser, interferometer, detectors, motorised parts, bench

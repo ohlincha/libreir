@@ -55,6 +55,8 @@ bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* content
     if (headerEnd < 0) return fail(error, "no HTTP answer to " + pq);
     const QString head = QString::fromLatin1(all.left(headerEnd));
     *body = all.mid(headerEnd + 4);
+    if (need >= 0 && body->size() < need)   // the link dropped or timed out mid-page: never a part of a page taken as whole
+        return fail(error, QStringLiteral("incomplete answer to %1 (%2 of %3 bytes)").arg(pq).arg(body->size()).arg(need));
     const QRegularExpression ct("Content-Type:\\s*([^\\r\\n]+)", QRegularExpression::CaseInsensitiveOption);
     if (contentType) *contentType = ct.match(head).captured(1).trimmed();
     if (m_log) {
@@ -200,15 +202,19 @@ QJsonObject parseDiagnostics(const QByteArray& html) {
 // each row: <TR><TD ID=DIAG_SRC><A HREF="/diag_SRC.htm">\nIR Source</A></TD>\n<TD BGCOLOR=#8FBC8F>OK</TD></TR>
 QJsonArray parseDiagnosticRows(const QByteArray& html) {
     QJsonArray out;
+    // row by row, so that a row with one cell (a heading, a button) never takes the next row's cells
+    static const QRegularExpression rowRe(QStringLiteral("<TR[^>]*>(.*?)</TR>"),
+                                          QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression row(
-        QStringLiteral("<TR[^>]*>\\s*<TD([^>]*)>(.*?)</TD>\\s*<TD([^>]*)>(.*?)</TD>"),
+        QStringLiteral("^\\s*<TD([^>]*)>(.*?)</TD>\\s*<TD([^>]*)>(.*?)</TD>"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
     static const QRegularExpression id(QStringLiteral("ID\\s*=\\s*\"?([A-Za-z0-9_]+)"), QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression color(QStringLiteral("BGCOLOR\\s*=\\s*\"?(#?[A-Za-z0-9]+)"), QRegularExpression::CaseInsensitiveOption);
-    auto it = row.globalMatch(QString::fromLatin1(html));
+    auto it = rowRe.globalMatch(QString::fromLatin1(html));
     while (it.hasNext()) {
-        const auto m = it.next();
+        const auto m = row.match(it.next().captured(1));
+        if (!m.hasMatch()) continue;
         const QString name = QString(m.captured(2)).remove(tag).simplified();
         if (name.isEmpty()) continue;
         out.append(QJsonObject{{"id", id.match(m.captured(1)).captured(1)}, {"name", name},

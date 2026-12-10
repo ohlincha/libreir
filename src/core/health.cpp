@@ -37,7 +37,7 @@ const DiagPart kDiag[] = {
     {"DIAG_SCN", "interferometer", "Interferometer", "Check the interferometer (scanner); it may need alignment or service. Call the instrument responsible."},
     {"DIAG_DTC", "detector", "Detector", "Check the detector: fitted, connected and, if cooled, cold."},
     {"DIAG_AUU", "automation", "Motorised parts", "A motorised part (aperture, filter, mirror or changer) reports a problem. Call the instrument responsible."},
-    {"DIAG_RDY", "ready", "Bench ready", "The bench is not ready, so measurements cannot start. Wait (warming up, vacuum, detector cooling); if it stays, call the instrument responsible."},
+    {"DIAG_RDY", "ready", "Bench ready", "The bench reported that it is not ready: a measurement may fail or wait until it is. Wait (warming up, vacuum, detector cooling) and check again; if it stays, call the instrument responsible."},
 };
 const DiagPart* diagFor(const QString& id) {
     for (const auto& d : kDiag)
@@ -223,11 +223,16 @@ QJsonObject evaluate(const QString& kind, bool connected, const QJsonObject& rep
             l = std::max(l, messageLevel(r["id"].toString(), r["text"].toString()));
             v.append(value(QStringLiteral("Message"), r["text"].toString()));
         }
-        if (v.isEmpty()) v.append(value(QStringLiteral("Message"), QStringLiteral("none read")));
+        if (v.isEmpty()) {   // the page always has a row ("No error"): none read is not known to be fine
+            l = Level::Yellow;
+            v.append(value(QStringLiteral("Message"), QStringLiteral("none read")));
+        }
         if (st.error > 0) v.append(value(QStringLiteral("Error counter"), QString::number(st.error)));
         add(part(QStringLiteral("messages"), QStringLiteral("Messages"), l, stateWord(l, l == Level::Yellow), v,
-                 l == Level::Green ? kNothing
-                                   : QStringLiteral("Meaning of these messages not known. Read them; if they stay, call the instrument responsible.")));
+                 l == Level::Green          ? kNothing
+                 : report["messages"].toArray().isEmpty()
+                     ? QStringLiteral("The bench gave no messages. Check again; if it stays, call the instrument responsible.")
+                     : QStringLiteral("Meaning of these messages not known. Read them; if they stay, call the instrument responsible.")));
     }
     o["level"] = levelName(worst);
     o["parts"] = parts;

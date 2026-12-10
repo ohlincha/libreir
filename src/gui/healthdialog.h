@@ -18,11 +18,12 @@ class HealthDialog : public QDialog {
 public:
     HealthDialog(ir::Session* session, QWidget* parent = nullptr);
     void refresh();
+    void showError(const QString& e);   // empty: hide
 
 private:
     ir::Session* m_session;
     QJsonObject m_shown;
-    QLabel *m_dot = nullptr, *m_summary = nullptr, *m_checked = nullptr, *m_empty = nullptr;
+    QLabel *m_dot = nullptr, *m_summary = nullptr, *m_checked = nullptr, *m_empty = nullptr, *m_error = nullptr;
     QTabWidget* m_tabs = nullptr;
     QPushButton* m_check = nullptr;
 };
