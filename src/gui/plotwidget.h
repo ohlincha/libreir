@@ -21,6 +21,14 @@ public:
     // Picked wavelengths, drawn as vertical lines in their colours.
     void setMarkers(const QVector<double>& nm, const QVector<QColor>& colours);
     void setPicking(bool on);
+    // Picked peaks: a tick at each and its wavenumber (labels that would overlap a stronger one's are left out);
+    // below: minima (%T, 2nd derivative), labelled under the curve. Strongest first.
+    struct PeakMark {
+        double x, y;
+        QColor colour;
+        bool below;
+    };
+    void setPeaks(const QVector<PeakMark>& peaks);
     void setAnchors(const QVector<QPointF>& points, const QColor& colour);   // dots (baseline points)                  // a single click emits wavelengthClicked
     static QColor timeColour(double f);        // 0 = first (red) … 1 = last (blue), through magenta
 
@@ -56,6 +64,7 @@ private:
     QVector<QColor> m_overlayColours, m_markerColours;
     QVector<double> m_markers;
     QVector<QPointF> m_anchors;
+    QVector<PeakMark> m_peaks;
     QColor m_anchorColour;
     QColor m_mainColour;
     bool m_picking = false;

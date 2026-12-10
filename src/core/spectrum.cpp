@@ -63,9 +63,9 @@ QByteArray toCsv(const Spectrum& s) {
     if (!s.title.isEmpty()) b += "# title: " + s.title.toUtf8() + "\n";
     if (s.time.isValid()) b += "# time: " + s.time.toString(Qt::ISODate).toUtf8() + "\n";
     for (auto it = s.meta.begin(); it != s.meta.end(); ++it)
-        if (!it.value().isObject() && !it.value().isArray())
+        if (!it.value().isObject() && !it.value().isArray() && it.key() != "y_column" && it.key() != "y_units")
             b += "# " + it.key().toUtf8() + ": " + it.value().toVariant().toString().toUtf8() + "\n";
-    b += "wavenumber_cm-1," + yName(s.ordinate).toUtf8() + "\n";
+    b += "wavenumber_cm-1," + s.meta.value("y_column").toString(yName(s.ordinate)).toUtf8() + "\n";
     for (int i = 0; i < s.size(); ++i)
         b += QByteArray::number(s.x[i], 'f', 4) + "," +
              (std::isfinite(s.y[i]) ? QByteArray::number(s.y[i], 'g', 8) : QByteArray()) + "\n";
@@ -78,8 +78,13 @@ QByteArray toJcamp(const Spectrum& s) {
     b += "##JCAMP-DX=4.24\n##DATA TYPE=INFRARED SPECTRUM\n##ORIGIN=LibreIR " LIBREIR_VERSION "\n##OWNER=\n";
     if (s.time.isValid()) b += "##LONGDATE=" + s.time.toString("yyyy/MM/dd HH:mm:ss").toUtf8() + "\n";
     b += "##XUNITS=1/CM\n##YUNITS=";
-    b += s.ordinate == kAbs ? "ABSORBANCE" : s.ordinate == kPercentT ? "TRANSMITTANCE" : "ARBITRARY UNITS";
-    b += "\n##XFACTOR=1\n##YFACTOR=1\n";
+    b += s.meta.contains("y_units") ? s.meta["y_units"].toString().toUtf8()
+         : s.ordinate == kAbs ? QByteArray("ABSORBANCE") : s.ordinate == kPercentT ? QByteArray("TRANSMITTANCE") : QByteArray("ARBITRARY UNITS");
+    b += "\n";
+    // the processing of what was shown (baseline, smoothing ...), and the peaks picked on it
+    if (s.meta.contains("processing")) b += "##$PROCESSING=" + s.meta["processing"].toString().toUtf8() + "\n";
+    if (s.meta.contains("peaks")) b += "##$PEAKS=" + s.meta["peaks"].toString().toUtf8() + "\n";
+    b += "##XFACTOR=1\n##YFACTOR=1\n";
     if (!s.isEmpty()) {
         b += "##FIRSTX=" + QByteArray::number(s.x.first(), 'f', 4) + "\n##LASTX=" + QByteArray::number(s.x.last(), 'f', 4) + "\n";
         b += "##NPOINTS=" + QByteArray::number(s.size()) + "\n";

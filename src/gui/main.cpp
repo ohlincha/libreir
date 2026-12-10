@@ -6,6 +6,8 @@
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
 // selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // health[:warning|error|command] (command: admin, one direct command; the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
+// processing[:deriv|compare|T|menu] (smoothing and peaks; deriv: area-normalised 2nd derivative; compare: the Compare
+// tab, two spectra min-max normalised and offset; T: in %T; menu: the Processing menu open, file-menu.png).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -161,6 +163,37 @@ int main(int argc, char** argv) {
                 for (QAction* a : w.findChildren<QAction*>())
                     if (a->text().startsWith("Dia&gnostics")) return a->trigger();
             });
+        }
+        if (mode.startsWith("processing")) {
+            const QString v = mode.section(':', 1, 1);
+            QTimer::singleShot(ms - 3000, &w, [&w, v] {
+                ir::Session* s = w.session();
+                QJsonObject r{{"cmd", "process"}, {"smooth", 9}, {"peaks", true}, {"snr", 20}};
+                if (v == "deriv") { r["derivative"] = 2; r["normalise"] = "area"; }
+                if (v == "compare") r["normalise"] = "minmax";
+                if (v == "T") s->handle({{"cmd", "set"}, {"ordinate", "%T"}});
+                s->handle(r);
+                if (v == "compare") {
+                    s->handle({{"cmd", "compare"}, {"add", "result"}});
+                    s->handle({{"cmd", "set"}, {"ordinate", "%T"}});   // a second spectrum: the same film via %T and back
+                    s->handle({{"cmd", "compare"}, {"add", "result"}});
+                    s->handle({{"cmd", "set"}, {"ordinate", "A"}});
+                    s->handle({{"cmd", "compare"}, {"offset", true}});
+                    for (QTabBar* t : w.findChildren<QTabBar*>())
+                        if (t->count() > 2 && t->tabText(2) == "Compare") t->setCurrentIndex(2);
+                }
+            });
+            if (v == "menu") {
+                QTimer::singleShot(ms - 1500, &w, [&w] {
+                    if (auto* c = w.findChild<QPushButton*>("procChip")) c->click();
+                });
+                QTimer::singleShot(ms - 800, &w, [p] {
+                    if (QWidget* m = QApplication::activePopupWidget()) {
+                        m->grab().save(QString(p[0]).replace(".png", "-menu.png"));
+                        m->close();
+                    }
+                });
+            }
         }
         if (mode == "check")   // check signal (three previews), shown in the main picture
             QTimer::singleShot(ms - 5000, &w, [&w] { w.session()->handle({{"cmd", "check_signal"}, {"count", 3}}); });

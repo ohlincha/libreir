@@ -14,6 +14,10 @@
 #include "gui/widgets.h"
 
 #include <QActionGroup>
+#include <QClipboard>
+#include <QRegularExpression>
+#include <numeric>
+#include <QInputDialog>
 #include <QApplication>
 #include <QCheckBox>
 #include <QSignalBlocker>
@@ -361,6 +365,17 @@ QWidget* MainWindow::buildCentre() {
     head->addWidget(m_title);
     head->addStretch(1);
     head->addWidget(m_readout);
+    head->addSpacing(8);
+    // the Processing chip: on this row, above Baseline (the row below has no room for it at 1536x864, 125 %)
+    m_procBtn = chip("Processing: none");
+    m_procBtn->setProperty("small", true);
+    m_procBtn->setObjectName("procChip");
+    m_procBtn->setCheckable(false);
+    m_procBtn->setToolTip("Smoothing, normalisation, derivative and peaks of what is shown, after the baseline; "
+                          "the same for every spectrum in Compare. The raw data are kept. Normalisation and "
+                          "derivatives apply to absorbance only.");
+    buildProcessingMenu();
+    head->addWidget(m_procBtn);
     cv->addLayout(head);
     auto* tr = new QHBoxLayout;
     m_tabs = new QTabBar;
@@ -1732,7 +1747,7 @@ void MainWindow::refresh() {
         const bool cam = scope && m_tabs->currentIndex() == 3;
         if (cam && m_viewStack->currentIndex() != 1) fillCameras();
         m_viewStack->setCurrentIndex(cam ? 1 : 0);
-        for (QWidget* x : QList<QWidget*>{m_ordA, m_ordT, m_baselineBtn}) x->setVisible(!cam);
+        for (QWidget* x : QList<QWidget*>{m_ordA, m_ordT, m_baselineBtn, m_procBtn}) x->setVisible(!cam);
         m_camSave->setVisible(cam);
         m_camSave->setEnabled(!m_cameraView->image().isNull() || m_cameraView->source() == "sim");
         if (scope && m_signedIn && !m_stageTried && !busy) QTimer::singleShot(0, this, &MainWindow::connectStage);
@@ -1944,6 +1959,41 @@ void MainWindow::refresh() {
                            : "Click to add a point; click a point to remove it.");
         else if (m_message->text().startsWith("Click ")) message({});   // only the hint above
     }
+    {   // processing
+        const QJsonObject pc = st["processing"].toObject();
+        Processing p;
+        QString e;
+        Processing::fromJson(pc, &p, &e);
+        QString ct = p.chip();   // the peaks with their number: "smooth 9 · 12 peaks"
+        if (p.peaks && pc.contains("peak_list") && !(st["ordinate"].toString() == "A" && p.derivative == 1))
+            ct.replace(QRegularExpression("peaks$"), QStringLiteral("%1 peaks").arg(pc["peak_list"].toArray().size()));
+        m_procBtn->setText("Processing: " + ct);
+        m_procBtn->setProperty("active", p.isActive());
+        repolish(m_procBtn);
+        for (QAction* a : m_smoothActs) a->setChecked(a->data().toInt() == p.smooth);
+        for (QAction* a : m_orderActs) {
+            a->setChecked(a->data().toInt() == p.order);
+            a->setEnabled(p.smooth > 0 || p.derivative > 0);
+        }
+        for (QAction* a : m_normActs) a->setChecked(a->data().toString() == p.normalise);
+        for (QAction* a : m_derivActs) a->setChecked(a->data().toInt() == p.derivative);
+        m_smoothMenu->setTitle(p.smooth > 0 ? QStringLiteral("Smooth: %1 points").arg(p.smooth) : QStringLiteral("Smooth: off"));
+        const QString nt = p.normalise == "area" ? "total area" : p.normalise == "max" ? "maximum" : p.normalise == "minmax" ? "min-max"
+                           : p.normalise == "region" ? QStringLiteral("area %1–%2 cm⁻¹").arg(p.regionHi).arg(p.regionLo)
+                           : p.normalise == "offset" ? QStringLiteral("offset %1–%2 cm⁻¹").arg(p.regionHi).arg(p.regionLo) : "none";
+        m_normMenu->setTitle("Normalise: " + nt);
+        m_derivMenu->setTitle(p.derivative == 1 ? "Derivative: 1st" : p.derivative == 2 ? "Derivative: 2nd" : "Derivative: none");
+        m_peaksMenu->setTitle(p.peaks ? QStringLiteral("Peaks: S/N %1").arg(p.snr) : QStringLiteral("Peaks: off"));
+        {
+            QSignalBlocker pb(m_peaksShow);
+            m_peaksShow->setChecked(p.peaks);
+        }
+        m_peaksSnr->setText(QStringLiteral("Threshold: S/N %1…").arg(p.snr));
+        const int npk = int(pc["peak_list"].toArray().size());
+        m_peaksCopy->setEnabled(p.peaks && npk > 0);
+        m_peaksSave->setEnabled(p.peaks && npk > 0);
+        m_procNone->setEnabled(p.isActive());
+    }
     // progress
     const QJsonObject pr = st["progress"].toObject();
     m_progress->setVisible(busy && pr["total"].toInt() > 0);
@@ -1992,7 +2042,26 @@ void MainWindow::showSpectra() {
     m_cmpBar->setVisible(m_tabs->currentIndex() == 2);
     if (m_tabs->currentIndex() == 2) {
         rebuildCompareChips();
-        const QVector<Spectrum> c = m_session.compared();
+        QVector<QVector<Peak>> cpk;
+        const QVector<Spectrum> c = m_session.compared(&cpk);
+        QVector<PlotWidget::PeakMark> marks;
+        QVector<double> snrs;
+        for (int i = 0; i < cpk.size(); ++i) {
+            const bool below = c[i].ordinate == kPercentT || c[i].meta["y_label"].toString().startsWith("d²");
+            for (const Peak& k : cpk[i]) {
+                marks << PlotWidget::PeakMark{k.x, k.y, th.series(i), below};
+                snrs << k.snr;
+            }
+        }
+        {   // the strongest are labelled first
+            QVector<int> idx(marks.size());
+            std::iota(idx.begin(), idx.end(), 0);
+            std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return snrs[a] > snrs[b]; });
+            QVector<PlotWidget::PeakMark> sorted;
+            for (int i : idx) sorted << marks[i];
+            marks = sorted;
+        }
+        m_plot->setPeaks(marks);
         m_plot->setShowLambdaMax(false);
         m_plot->setAnchors({}, {});
         m_plot->setMarkers({}, {});
@@ -2008,6 +2077,7 @@ void MainWindow::showSpectra() {
     }
     m_plot->setMainColour({});
     m_plot->setOverlay({}, {});
+    m_plot->setPeaks({});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
         const Spectrum bg = m_session.background(), sc = m_session.sampleChannel();
         m_plot->setShowLambdaMax(false);
@@ -2022,8 +2092,18 @@ void MainWindow::showSpectra() {
     const Baseline bl = m_session.baseline();
     const bool raw = m_showBaseline && bl.method != "none";
     const Spectrum s = raw ? m_session.shownRaw() : m_session.shown();
-    m_plot->setShowLambdaMax(true);
+    const Processing pr = m_session.processing();
+    // the strongest band only for absorbance on its own scale (the peaks show the bands when they are on)
+    m_plot->setShowLambdaMax(raw || (!pr.peaks && pr.derivative == 0 && (pr.normalise == "none" || pr.normalise == "offset")));
     m_plot->setSpectra(s, {});
+    if (!raw && pr.peaks) {
+        const bool below = s.ordinate == kPercentT || pr.derivative == 2;
+        QVector<Peak> pk = m_session.shownPeaks();
+        std::sort(pk.begin(), pk.end(), [](const Peak& a, const Peak& b) { return a.snr > b.snr; });
+        QVector<PlotWidget::PeakMark> marks;
+        for (const Peak& k : pk) marks << PlotWidget::PeakMark{k.x, k.y, th.second, below};
+        m_plot->setPeaks(marks);
+    }
     if (raw) {
         const Spectrum curve = m_session.shownBaseline();
         m_plot->setOverlay(curve.isEmpty() ? QVector<Spectrum>{} : QVector<Spectrum>{curve}, {th.second});
@@ -2048,11 +2128,17 @@ void MainWindow::showSpectra() {
                                .arg(c["peak_point"].toInt()).arg(c["previews"].toInt()));
         return;
     }
-    m_readout->setText(s.ordinate == kSingleChannel ? QStringLiteral("single channel") :
-                       QStringLiteral("%1 · %2 scans · %3 cm⁻¹").arg(s.ordinate).arg(s.meta["scans"].toInt())
-                           .arg(s.meta["resolution"].toDouble()) +
-                           (raw ? QStringLiteral(" · raw, baseline in amber")
-                                : s.meta.contains("baseline") ? QStringLiteral(" · baseline corrected") : QString()));
+    // with processing on, the y axis and the Processing chip say what is shown; the readout keeps to the baseline
+    // (no room for the scans and resolution next to a long chip at 1536x864, 125 %)
+    QStringList ro;
+    if (s.ordinate == kSingleChannel) ro << "single channel";
+    else if (raw || !pr.isActive())
+        ro << s.ordinate << QStringLiteral("%1 scans").arg(s.meta["scans"].toInt())
+           << QStringLiteral("%1 cm⁻¹").arg(s.meta["resolution"].toDouble());
+    if (raw) ro << "raw, baseline in amber";
+    else if (s.meta.contains("baseline")) ro << "baseline corrected";
+    if (!raw && s.ordinate == kPercentT && (pr.normalise != "none" || pr.derivative > 0)) ro << "normalise, derivative: A only";
+    m_readout->setText(ro.join(" · "));
 }
 
 void MainWindow::runDemo() {
@@ -2339,4 +2425,121 @@ void MainWindow::autoSignOut() {
         else w->close();
     }
     QTimer::singleShot(0, this, [this] { signOut("auto sign-out"); });
+}
+
+// ---------------------------------------------------------------- processing
+
+void MainWindow::buildProcessingMenu() {
+    auto* m = new QMenu(m_procBtn);
+    m->setToolTipsVisible(true);
+    auto send = [this](const QJsonObject& o) {
+        QJsonObject r = o;
+        r["cmd"] = "process";
+        run(r);
+    };
+    auto group = [](QMenu* sub, QList<QAction*>* list, const QList<QPair<QString, QVariant>>& items) {
+        auto* g = new QActionGroup(sub);
+        for (const auto& it : items) {
+            QAction* a = sub->addAction(it.first);
+            a->setCheckable(true);
+            a->setData(it.second);
+            g->addAction(a);
+            *list << a;
+        }
+    };
+    m_smoothMenu = m->addMenu("Smooth");
+    m_smoothMenu->setToolTipsVisible(true);
+    group(m_smoothMenu, &m_smoothActs, {{"Off", 0}, {"5 points (light)", 5}, {"9 points", 9}, {"15 points", 15}, {"25 points (strong)", 25}});
+    m_smoothMenu->addSection("Polynomial order");
+    group(m_smoothMenu, &m_orderActs, {{"Order 2", 2}, {"Order 3 (keeps narrow bands)", 3}});
+    for (QAction* a : m_smoothActs) connect(a, &QAction::triggered, this, [send, a] { send({{"smooth", a->data().toInt()}}); });
+    for (QAction* a : m_orderActs) connect(a, &QAction::triggered, this, [send, a] { send({{"order", a->data().toInt()}}); });
+    m_smoothMenu->setToolTip("Savitzky-Golay smoothing over this many points");
+
+    m_normMenu = m->addMenu("Normalise");
+    group(m_normMenu, &m_normActs, {{"None", "none"}, {"Total area = 1", "area"}, {"Maximum = 1", "max"},
+                                    {"Minimum 0, maximum 1", "minmax"}, {"Area in a region = 1…", "region"},
+                                    {"Zero in a region (offset)…", "offset"}});
+    for (QAction* a : m_normActs)
+        connect(a, &QAction::triggered, this, [this, send, a] {
+            const QString mode = a->data().toString();
+            if (mode == "region" || mode == "offset") {
+                if (!askRegion(mode)) refresh();   // cancelled: the menu shows the setting again
+                return;
+            }
+            send({{"normalise", mode}});
+        });
+    m_normActs[4]->setToolTip("The area between two wavenumbers is 1, e.g. under a reference band");
+    m_normActs[5]->setToolTip("The mean between two wavenumbers (a region without bands) is 0");
+    m_normMenu->setToolTipsVisible(true);
+
+    m_derivMenu = m->addMenu("Derivative");
+    group(m_derivMenu, &m_derivActs, {{"None", 0}, {"1st derivative", 1}, {"2nd derivative", 2}});
+    for (QAction* a : m_derivActs) connect(a, &QAction::triggered, this, [send, a] { send({{"derivative", a->data().toInt()}}); });
+
+    m_peaksMenu = m->addMenu("Peaks");
+    m_peaksShow = m_peaksMenu->addAction("Mark peaks");
+    m_peaksShow->setCheckable(true);
+    connect(m_peaksShow, &QAction::toggled, this, [send](bool on) { send({{"peaks", on}}); });
+    m_peaksSnr = m_peaksMenu->addAction("Threshold: S/N 10…");
+    connect(m_peaksSnr, &QAction::triggered, this, [this, send] {
+        bool okIn = false;
+        const double v = QInputDialog::getDouble(this, "Peaks", "Signal-to-noise threshold", m_session.processing().snr, 1, 1000, 0, &okIn);
+        if (okIn) send({{"snr", v}, {"peaks", true}});
+    });
+    m_peaksMenu->addSeparator();
+    m_peaksCopy = m_peaksMenu->addAction("Copy peak list");
+    connect(m_peaksCopy, &QAction::triggered, this, [this] {
+        const Spectrum s = m_session.shown();
+        QString t = "cm-1\t" + s.meta.value("y_label").toString(s.ordinate) + "\tS/N\n";
+        for (const Peak& k : m_session.shownPeaks())
+            t += QStringLiteral("%1\t%2\t%3\n").arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5).arg(k.snr, 0, 'f', 1);
+        QGuiApplication::clipboard()->setText(t);
+        message("Peak list copied.");
+    });
+    m_peaksSave = m_peaksMenu->addAction("Save peak list…");
+    connect(m_peaksSave, &QAction::triggered, this, [this, send] {
+        const Spectrum s = m_session.shown();
+        const QString f = QFileDialog::getSaveFileName(this, "Save the peak list",
+                                                       m_session.folder() + "/" + (s.title.isEmpty() ? "spectrum" : s.title) + "_peaks.csv",
+                                                       "CSV (*.csv)");
+        if (!f.isEmpty()) send({{"save_peaks", f}});
+    });
+    m->addSeparator();
+    m_procNone = m->addAction("None (all off)");
+    connect(m_procNone, &QAction::triggered, this, [send] { send({{"clear", true}}); });
+    connect(m_procBtn, &QPushButton::clicked, this, [this, m] {
+        if (m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
+        m->exec(m_procBtn->mapToGlobal(QPoint(0, m_procBtn->height())));
+    });
+}
+
+bool MainWindow::askRegion(const QString& mode) {
+    const Processing p = m_session.processing();
+    QDialog d(this);
+    d.setWindowTitle(mode == "region" ? "Area in a region = 1" : "Zero in a region");
+    auto* f = new QFormLayout(&d);
+    auto spin = [](double v) {
+        auto* s = new QDoubleSpinBox;
+        s->setRange(10, 15000);
+        s->setDecimals(0);
+        s->setSuffix(" cm⁻¹");
+        s->setValue(v);
+        return s;
+    };
+    const bool had = p.regionHi > p.regionLo;
+    QDoubleSpinBox* from = spin(had ? p.regionHi : mode == "region" ? 1800 : 2200);
+    QDoubleSpinBox* to = spin(had ? p.regionLo : mode == "region" ? 1500 : 2000);
+    f->addRow("From", from);
+    f->addRow("To", to);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    auto check = [=] { bb->button(QDialogButtonBox::Ok)->setEnabled(from->value() != to->value()); };
+    connect(from, &QDoubleSpinBox::valueChanged, &d, check);
+    connect(to, &QDoubleSpinBox::valueChanged, &d, check);
+    f->addRow(bb);
+    if (d.exec() != QDialog::Accepted) return false;
+    run({{"cmd", "process"}, {"normalise", mode}, {"region", QJsonArray{to->value(), from->value()}}});
+    return true;
 }

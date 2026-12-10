@@ -110,6 +110,7 @@ void Session::resetForNextUser() {
         m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
         m_cmp.clear();
         m_baseline = Baseline();
+        m_processing = Processing();
         m_shownKind.clear();
         m_checkCount = 0;
         m_checkPeak = 0;
@@ -127,7 +128,17 @@ Spectrum Session::shownRaw() const {
     if (m_shownKind == "background") return m_background;
     return m_result;
 }
-Spectrum Session::shown() const { return correctBaseline(shownRaw(), baseline()); }
+Spectrum Session::shown() const { return process(correctBaseline(shownRaw(), baseline()), processing()); }
+QVector<Peak> Session::shownPeaks() const {
+    QVector<Peak> pk;
+    const Processing p = processing();
+    if (p.peaks) process(correctBaseline(shownRaw(), baseline()), p, &pk);
+    return pk;
+}
+Processing Session::processing() const {
+    QMutexLocker l(&m_mutex);
+    return m_processing;
+}
 Spectrum Session::shownBaseline() const {
     Spectrum curve;
     correctBaseline(shownRaw(), baseline(), &curve);
@@ -174,6 +185,10 @@ QJsonObject Session::commandHelp() {
                     "(the Compare tab)"},
         {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
                      "correction of what is shown (A and %T; the raw data are kept)"},
+        {"process", "smooth=0|5..51 (odd; Savitzky-Golay points) [order=2|3] normalise=none|area|max|minmax|region|offset "
+                    "[region=lo,hi (cm-1; region: area 1 there, offset: mean 0 there)] derivative=0|1|2 peaks=true|false "
+                    "[snr=10] [clear=true] [save_peaks=PATH.csv]: processing of what is shown after the baseline "
+                    "(smooth, normalise, derivative; normalise and derivative in A only); peaks in state.processing.peak_list"},
         {"operator", "name=: who is measuring (files go to <data>/<operator>/<date>); not while a user is signed in "
                      "in the program"},
         {"admin", "password= (the administrator's, set in the program) | off=true: bench vent/evacuate and lab methods"},
@@ -198,6 +213,12 @@ static QJsonArray phaseList(const Bench* b) {
 }
 
 QJsonObject Session::state() const {
+    QJsonObject proc = processing().toJson();   // with the peaks on what is shown (computed before m_mutex)
+    if (processing().peaks) {
+        QJsonArray pl;
+        for (const Peak& p : shownPeaks()) pl.append(QJsonObject{{"x", std::round(p.x * 10) / 10}, {"y", p.y}, {"snr", std::round(p.snr * 10) / 10}});
+        proc["peak_list"] = pl;
+    }
     QJsonObject stage;   // taken before m_mutex (cmdStage holds the stage lock while it reports)
     {
         QMutexLocker sl(&const_cast<Session*>(this)->m_stageMutex);
@@ -214,7 +235,7 @@ QJsonObject Session::state() const {
                   {"user", QJsonObject{{"name", m_operator}, {"folder", userSlug()}, {"admin", m_admin},
                                        {"signed_in", !m_userSlug.isEmpty()}}},
                   {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind},
-                  {"baseline", m_baseline.toJson()}};
+                  {"baseline", m_baseline.toJson()}, {"processing", proc}};
     {
         QJsonArray c;
         for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}});
@@ -303,6 +324,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "open") return cmdOpen(r);
     if (cmd == "save") return cmdSave(r);
     if (cmd == "baseline") return cmdBaseline(r);
+    if (cmd == "process") return cmdProcess(r);
     if (cmd == "compare") return cmdCompare(r);
     if (cmd == "admin") return cmdAdmin(r);
     if (cmd == "methods" || cmd == "method_save" || cmd == "method_load" || cmd == "method_import") return cmdMethod(r, cmd);
@@ -581,11 +603,17 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
         const Spectrum c = correctBaseline(result, bl);
         if (!writeCsv(c, base + "_baseline_corrected.csv", error)) return false;
     }
+    const Processing pr = processing();
+    if (!result.isEmpty() && pr.isActive()) {   // and the processed one (baseline, then processing), as shown
+        const Spectrum c = process(correctBaseline(result, bl), pr);
+        if (!writeCsv(c, base + "_processed.csv", error)) return false;
+    }
     QJsonObject side{{"name", name}, {"kind", kind}, {"time", data.time.toString(Qt::ISODate)}, {"operator", m_operator},
                      {"instrument", m_identity}, {"settings", m_settings.toJson()}, {"meta", sc.meta},
                      {"software", "LibreIR " LIBREIR_VERSION}};
     if (!result.isEmpty()) side["background"] = m_background.title;
     if (!result.isEmpty() && bl.isActive()) side["baseline"] = bl.toJson();
+    if (!result.isEmpty() && pr.isActive()) side["processing"] = pr.toJson();
     QFile j(base + ".json");
     if (j.open(QIODevice::WriteOnly)) j.write(QJsonDocument(side).toJson());
     // the day log
@@ -955,6 +983,39 @@ QJsonObject Session::cmdBaseline(const QJsonObject& r) {
     return ok({{"baseline", b.toJson()}});
 }
 
+QJsonObject Session::cmdProcess(const QJsonObject& r) {
+    Processing p = r["clear"].toBool() ? Processing() : processing();
+    if (r["clear"].toBool()) p.snr = processing().snr;   // the threshold is kept for the next time
+    QString e;
+    if (!Processing::fromJson(r, &p, &e)) return err(e);
+    {
+        QMutexLocker l(&m_mutex);
+        m_processing = p;
+    }
+    emit stateChanged();
+    emit spectrumChanged();
+    QJsonObject o{{"processing", p.toJson()}};
+    if (p.peaks || r.contains("save_peaks")) {
+        const QVector<Peak> pk = shownPeaks();
+        QJsonArray pl;
+        for (const Peak& k : pk) pl.append(QJsonObject{{"x", std::round(k.x * 10) / 10}, {"y", k.y}, {"snr", std::round(k.snr * 10) / 10}});
+        o["peak_list"] = pl;
+        if (r.contains("save_peaks")) {
+            if (!p.peaks) return err("save_peaks: turn peaks on first (peaks=true)");
+            const Spectrum s = shown();
+            if (s.isEmpty()) return err("nothing shown");
+            QByteArray b = "# LibreIR " LIBREIR_VERSION " peaks of " + s.title.toUtf8() + "\n# processing: " +
+                           s.meta["processing"].toString().toUtf8() + "\n";
+            b += peaksCsv(pk, s.meta.value("y_label").toString(s.ordinate));
+            QFile f(r["save_peaks"].toString());
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(b) != b.size())
+                return err("can't write " + r["save_peaks"].toString());
+            o["path"] = r["save_peaks"].toString();
+        }
+    }
+    return ok(o);
+}
+
 static Spectrum toOrdinate(Spectrum s, const QString& ord) {
     if (s.ordinate == ord || (s.ordinate != kAbs && s.ordinate != kPercentT)) return s;
     for (double& y : s.y) y = ord == kPercentT ? 100.0 * std::pow(10.0, -y) : (y > 0 ? -std::log10(y / 100.0) : NAN);
@@ -962,7 +1023,7 @@ static Spectrum toOrdinate(Spectrum s, const QString& ord) {
     return s;
 }
 
-QVector<Spectrum> Session::compared() const {
+QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks) const {
     QVector<Spectrum> raw;
     QString ord;
     bool offset;
@@ -973,18 +1034,26 @@ QVector<Spectrum> Session::compared() const {
         offset = m_cmpOffset;
     }
     const Baseline b = baseline();
+    const Processing pr = processing();
+    if (peaks) peaks->clear();
     QVector<Spectrum> out;
     double lo = INFINITY, hi = -INFINITY;
     for (const Spectrum& s : raw) {
-        Spectrum c = correctBaseline(toOrdinate(s, ord), b);
+        QVector<Peak> pk;
+        Spectrum c = process(correctBaseline(toOrdinate(s, ord), b), pr, &pk);
+        if (peaks) *peaks << pk;
         for (double y : c.y)
             if (std::isfinite(y)) { lo = std::min(lo, y); hi = std::max(hi, y); }
         out << c;
     }
     if (offset && out.size() > 1 && hi > lo) {   // stacked: the first at the bottom (A) or top (%T)
         const double step = 0.6 * (hi - lo);
-        for (int i = 0; i < out.size(); ++i)
-            for (double& y : out[i].y) y += (ord == kPercentT ? -1 : 1) * step * i;
+        for (int i = 0; i < out.size(); ++i) {
+            const double d = (ord == kPercentT ? -1 : 1) * step * i;
+            for (double& y : out[i].y) y += d;
+            if (peaks)
+                for (Peak& k : (*peaks)[i]) k.y += d;
+        }
     }
     return out;
 }
@@ -1020,11 +1089,12 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
         if (c.isEmpty()) return err("nothing to save");
         QByteArray b = "# LibreIR " LIBREIR_VERSION " comparison";
         b += m_cmpOffset ? " (offset applied)\n" : "\n";
+        if (c.first().meta.contains("processing")) b += "# processing: " + c.first().meta["processing"].toString().toUtf8() + "\n";
         int rows = 0;
         for (int k = 0; k < c.size(); ++k) {
             QString t = c[k].title;
             t.replace(',', ' ');
-            b += (k ? "," : "") + (t + " cm-1," + t + " " + c[k].ordinate).toUtf8();
+            b += (k ? "," : "") + (t + " cm-1," + t + " " + c[k].meta.value("y_label").toString(c[k].ordinate)).toUtf8();
             rows = std::max(rows, c[k].size());
         }
         b += "\n";

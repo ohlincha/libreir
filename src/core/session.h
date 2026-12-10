@@ -5,6 +5,7 @@
 //
 // Instrument work runs on a worker thread (one job at a time); the status is polled while idle, as the vendor software does.
 #include "core/baseline.h"
+#include "core/processing.h"
 #include "core/spectrum.h"
 #include "core/trafficlog.h"
 #include "core/bench.h"
@@ -41,12 +42,14 @@ public:
     bool isActive() const { return m_busy; }
     bool isConnected() const;
     TrafficLog* log() { return &m_log; }
-    Spectrum shown() const;          // what the plot shows: the sample (baseline-corrected if chosen), or a single channel
+    Spectrum shown() const;          // what the plot shows: the sample (baseline-corrected and processed if chosen), or a single channel
     Spectrum shownRaw() const;       // the same without baseline correction
     Spectrum shownBaseline() const;  // the baseline under shownRaw(), empty if none
     Baseline baseline() const;
-    // Compare: spectra side by side, each in the chosen ordinate (A or %T) with the baseline applied, offset if asked
-    QVector<Spectrum> compared() const;
+    Processing processing() const;
+    QVector<Peak> shownPeaks() const;   // the peaks picked on shown() (Processing::peaks), by decreasing wavenumber
+    // Compare: spectra side by side, each in the chosen ordinate (A or %T) with the baseline and processing applied, offset if asked
+    QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr) const;
     bool compareOffset() const { return m_cmpOffset; }
     Spectrum background() const;
     Spectrum sampleChannel() const;
@@ -71,7 +74,7 @@ public:
     QString userFolder() const { return m_root + "/" + userSlug(); }
     QString methodsDir() const { return userFolder() + "/methods"; }
     QString labMethodsDir() const { return m_root + "/methods"; }
-    void resetForNextUser();   // forget the background, results, comparison and baseline (not the connection)
+    void resetForNextUser();   // forget the background, results, comparison, baseline and processing (not the connection)
     // "Current settings" back to the defaults, the administrator's settings included (at every sign-in and sign-out);
     // they go to the bench with the next measurement, as always
     void loadDefaults();
@@ -104,6 +107,7 @@ private:
     QJsonObject cmdOpen(const QJsonObject& r);
     QJsonObject cmdSave(const QJsonObject& r);
     QJsonObject cmdBaseline(const QJsonObject& r);
+    QJsonObject cmdProcess(const QJsonObject& r);
     QJsonObject cmdCompare(const QJsonObject& r);
     QJsonObject cmdAdmin(const QJsonObject& r);
     QJsonObject cmdMethod(const QJsonObject& r, const QString& cmd);
@@ -146,6 +150,7 @@ private:
     QString m_shownKind;         // "sample", "background", "file"
     Spectrum m_file;
     Baseline m_baseline;
+    Processing m_processing;
     QVector<Spectrum> m_cmp;   // as opened or measured (raw)
     bool m_cmpOffset = false;
     QString m_root, m_operator = "Guest", m_sampleName = "sample";

@@ -32,6 +32,11 @@ QColor PlotWidget::timeColour(double f) {
     return QColor::fromHsvF(std::fmod(1.0 - 130.0 / 360.0 * f, 1.0), light ? 0.85 : 0.72, light ? 0.88 : 1.0);
 }
 
+void PlotWidget::setPeaks(const QVector<PeakMark>& peaks) {
+    m_peaks = peaks;
+    update();
+}
+
 void PlotWidget::setOverlay(const QVector<Spectrum>& spectra, const QVector<QColor>& colours) {
     m_overlay = spectra;
     m_overlayColours = colours;
@@ -201,8 +206,12 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     p.save();
     p.setPen(th.faint);
     p.setFont(Theme::ui(12));
-    const QString yl = m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
-    p.drawText(QRectF(0, 4, r.left() - 10, 20), Qt::AlignRight | Qt::AlignVCenter, yl);
+    const QString yl = m_main.meta.contains("y_label") ? m_main.meta["y_label"].toString()   // processed
+                       : m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
+    if (QFontMetrics(p.font()).horizontalAdvance(yl) > r.left() - 10)   // a longer label from the left edge
+        p.drawText(QRectF(6, 4, r.width(), 20), Qt::AlignLeft | Qt::AlignVCenter, yl);
+    else
+        p.drawText(QRectF(0, 4, r.left() - 10, 20), Qt::AlignRight | Qt::AlignVCenter, yl);
     p.restore();
 
     const QRectF band(r.left(), r.bottom() - 2, r.width(), 0);   // (no colour band in the IR)
@@ -248,6 +257,33 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setBrush(th.bg);
         p.drawEllipse(QPointF(X(a.x()), Y(a.y())), 5, 5);
         p.setBrush(Qt::NoBrush);
+    }
+    {   // peaks: a tick and the wavenumber, rotated; a label is left out where it would overlap a stronger one's
+        QVector<QPair<double, double>> taken;   // label extents along x (px)
+        const QFont pf = Theme::mono(10);
+        const QFontMetrics fm(pf);
+        p.setFont(pf);
+        for (const PeakMark& k : m_peaks) {
+            if (k.x < m_x0 || k.x > m_x1 || !std::isfinite(k.y)) continue;
+            const double px = X(k.x), py = Y(k.y), dir = k.below ? 1 : -1;
+            p.setPen(QPen(k.colour, 1.4));
+            p.drawLine(QPointF(px, py + dir * 4), QPointF(px, py + dir * 12));
+            const QString t = QString::number(k.x, 'f', 0);
+            const double len = fm.horizontalAdvance(t), h = fm.height();
+            bool clash = false;
+            for (const auto& e : taken)
+                if (px + h / 2 > e.first && px - h / 2 < e.second) clash = true;
+            if (clash) continue;
+            double y0 = k.below ? py + 14 : py - 14 - len;   // the label's top
+            y0 = std::clamp(y0, r.top() + 2, r.bottom() - len - 2);
+            taken.append({px - h / 2, px + h / 2});
+            p.save();
+            p.translate(px + fm.ascent() / 2.0 - 1, y0 + len);
+            p.rotate(-90);
+            p.drawText(QPointF(0, 0), t);
+            p.restore();
+        }
+        p.setFont(mono);
     }
     for (int i = 0; i < m_markers.size(); ++i) {   // picked wavelengths
         if (m_markers[i] < m_x0 || m_markers[i] > m_x1) continue;
@@ -316,8 +352,10 @@ void PlotWidget::paintEvent(QPaintEvent*) {
             p.setPen(QPen(th.accentHover, 2));
             p.setBrush(th.bg);
             p.drawEllipse(q, 4.5, 4.5);
+            const bool processed = m_main.meta.contains("y_label");   // normalised or a derivative: small numbers
             const QString t = QStringLiteral("%1 cm⁻¹   %2 %3").arg(m_main.x[best], 0, 'f', 1)
-                                  .arg(m_main.y[best], 0, 'f', m_main.ordinate == kSingleChannel ? 5 : 3).arg(m_main.ordinate);
+                                  .arg(m_main.y[best], 0, processed ? 'g' : 'f', processed ? 4 : m_main.ordinate == kSingleChannel ? 5 : 3)
+                                  .arg(processed ? m_main.meta["y_label"].toString() : m_main.ordinate);
             p.setFont(Theme::mono(12));
             p.setPen(th.text);
             p.drawText(QRectF(r.left(), r.top() - 26, r.width(), 22), Qt::AlignRight | Qt::AlignVCenter, t);
