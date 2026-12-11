@@ -54,7 +54,8 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   propagated noise); FT options `FtOptions` (ft.h: ZFF 1/2/4/8, apodization; defaults byte-identical) in Session
   (`set zero_filling/apodization`, `state.calculation`, `applyFt` recomputes from kept `.0` bytes; never sent).
   0.8.2: zero_filling/apodization in methods (Session `method_save/load`, `matches_settings`; .xpm ZFF, APF B3 → bh3,
-  other APF codes left out); derivative labels dA/d(cm⁻¹); `test_ft` also checks ZFF 4/8 and prints the other windows.
+  other APF codes left out); derivative labels dA/d(cm⁻¹); `test_ft` also checks ZFF 4/8 and prints the other windows. Review fixes
+  ("0.8.1 review"): result keeps its background (`m_resultBg*`), `Run::ft`, single-sided window at ZPD, `m_measured`.
   Plan: `notes/selene-eos-plan.md`; private notes `../vendor-private/selene-eos-20261209/`. Next: maps (move + measure grid), camera µm-per-pixel calibration (click to move).
 - Every program has an offline simulator and an About naming C. André Ohlin, Umeå University.
 - No scrolling: the window fits at 1536x864 (125 %) as in LibreUVVis: permanent right panel (measure buttons, sample,
