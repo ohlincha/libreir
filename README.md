@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.8.1](https://github.com/ohlincha/libreir/releases/latest)** (10 December 2026, zero filling and apodization; fixes to processing from two code reviews): installers for Windows, macOS and Linux.
+**Latest release: [0.8.2](https://github.com/ohlincha/libreir/releases/latest)** (11 December 2026, zero filling and apodization in methods; fixes from two code reviews): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -22,6 +22,12 @@ keep the current choice). An experiment file's zero filling is taken over, and i
 Blackman-Harris 3-term; other apodizations are listed as left out. The derivative axis reads dA/d(cm⁻¹) and
 d²A/d(cm⁻¹)². Checked against spectrometer files recorded on Harry: zero filling 2, 4 and 8 with Blackman-Harris
 3-term match the instrument's own single channels to 6e-5 of full scale (RMS).
+
+Also fixed after two code reviews: a measured result keeps its own background when the calculation or A/%T changes
+(a newer background no longer replaces it); the live view uses the chosen calculation; single-sided interferograms are
+apodized around their zero path difference; a flat zero spectrum no longer stops the plot; missing values stay missing
+in JCAMP-DX files; smoothing is skipped on unevenly spaced wavenumbers; the Compare peak list is one table. The scan range
+must now be at least four times the resolution.
 
 ## New in 0.8.1: zero filling and apodization
 
