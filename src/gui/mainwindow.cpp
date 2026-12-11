@@ -2084,6 +2084,7 @@ void MainWindow::rebuildCompareChips() {
 void MainWindow::showSpectra() {
     const Theme& th = Theme::current();
     m_cmpBar->setVisible(m_tabs->currentIndex() == 2);
+    m_readout->setToolTip({});   // (Compare sets its own)
     if (m_tabs->currentIndex() == 2) {
         rebuildCompareChips();
         QVector<QVector<Peak>> cpk;
@@ -2547,11 +2548,12 @@ void MainWindow::buildProcessingMenu() {
         QString t;
         if (m_tabs->currentIndex() == 2) {
             QVector<QVector<Peak>> cpk;
-            const QVector<Spectrum> c = m_session.compared(&cpk);
-            t = "spectrum\tcm-1\tvalue\tS/N\n";
+            const QVector<Spectrum> c = m_session.compared(&cpk, nullptr, false);   // heights without the stacking offset
+            t = "spectrum\tcm-1\tvalue\tunit\tS/N\n";
             for (int i = 0; i < c.size(); ++i)
                 for (const Peak& k : cpk[i])
-                    t += QStringLiteral("%1\t%2\t%3\t%4\n").arg(c[i].title).arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5).arg(k.snr, 0, 'f', 1);
+                    t += QStringLiteral("%1\t%2\t%3\t%4\t%5\n").arg(c[i].title).arg(k.x, 0, 'f', 1).arg(k.y, 0, 'g', 5)
+                             .arg(c[i].meta.value("y_label").toString(c[i].ordinate)).arg(k.snr, 0, 'f', 1);
         } else {
             QVector<Peak> pk;
             const Spectrum s = m_session.shownProcessed(&pk);

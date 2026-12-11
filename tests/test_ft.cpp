@@ -24,9 +24,9 @@ private slots:
     }
 
     // zero filling and apodization (LibreIR's own FT): a single line at 1600 cm-1
-    static QVector<float> line(int len, double nu) {
+    static QVector<float> line(int len, double nu, int z = -1) {
         const double lwn = 15799.797586, dx = 1 / (2 * lwn);   // cm per point (half a laser fringe)
-        const int z = len / 2;
+        if (z < 0) z = len / 2;
         QVector<float> ifg(len);
         for (int i = 0; i < len; ++i)
             ifg[i] = float(std::exp(-std::pow((i - z) / (20.0 * len), 2)) * std::cos(2 * M_PI * nu * (i - z) * dx));
@@ -49,6 +49,33 @@ private slots:
         *x = s.x[m] + off * (s.x[m + 1] - s.x[m - 1]) / 2;
         *fwhm = std::abs(cross(1) - cross(-1));
     }
+    void singleSided() {   // the zero path difference near one end: the window is centred on it, for every window
+        const QVector<float> one = line(4000, 1601.3, 150), two = line(2 * 3849 + 1, 1601.3);
+        for (const QString& a : FtOptions::apodizations()) {
+            FtParams p;
+            p.sweeps = 1;
+            p.apodization = a;
+            Spectrum s1, s2;
+            QString e;
+            QVERIFY(singleChannel(one, p, &s1, &e));
+            QVERIFY(singleChannel(two, p, &s2, &e));
+            QCOMPARE(s1.meta["sweep"].toString(), QString("single-sided"));
+            QVERIFY(!s2.meta.contains("sweep"));
+            QCOMPARE(s1.meta["fft_points"].toInt(), s2.meta["fft_points"].toInt());
+            double x1, w1, x2, w2;
+            peak(s1, &x1, &w1);
+            peak(s2, &x2, &w2);
+            double h1 = 0, h2 = 0;
+            for (double y : s1.y) h1 = std::max(h1, y);
+            for (double y : s2.y) h2 = std::max(h2, y);
+            // the same line: position and height as from the double-sided sweep of the same path difference
+            QVERIFY2(std::abs(x1 - 1601.3) < 0.3, qPrintable(a + QString(" %1").arg(x1)));
+            // (the magnitude of a single-sided sweep: lines about 1.7 times wider, until a phase correction is added)
+            QVERIFY2(w1 / w2 < 2.3, qPrintable(a + QString(" %1 %2").arg(w1).arg(w2)));
+            QVERIFY2(std::abs(h1 / h2 - 1) < 0.15, qPrintable(a + QString(" %1 %2").arg(h1).arg(h2)));
+        }
+    }
+
     void zeroFillingAndApodization() {
         const QVector<float> ifg = line(4000, 1601.3);
         FtParams p;

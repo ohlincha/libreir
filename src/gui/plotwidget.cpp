@@ -166,7 +166,8 @@ void PlotWidget::rescale() {
     if (std::isfinite(y0)) {
         // flat: a little room around it (relative, so the tiny values of a normalised derivative keep their shape)
         if (y1 - y0 <= 1e-12 * std::max(std::abs(y0), std::abs(y1))) {
-            const double pad = std::max(std::max(std::abs(y0), std::abs(y1)) * 0.05, 1e-300);
+            const double big = std::max(std::abs(y0), std::abs(y1));
+            const double pad = big > 0 ? big * 0.05 : 1.0;   // all zero: a unit either side
             y0 -= pad;
             y1 += pad;
         }
@@ -203,7 +204,10 @@ void PlotWidget::paintEvent(QPaintEvent*) {
 
     // horizontal grid and y labels
     const double ys = niceStep(m_y1 - m_y0, 5);
-    for (double y = std::ceil(m_y0 / ys) * ys; y <= m_y1 + 1e-12; y += ys) {
+    // by index, with a bound: a step that the axis values cannot resolve must not loop forever
+    for (int k = 0; std::isfinite(ys) && ys > 0 && k < 100; ++k) {
+        const double y = (std::ceil(m_y0 / ys) + k) * ys;
+        if (y > m_y1 + ys * 1e-6) break;
         p.setPen(QPen(th.border, 1));
         p.drawLine(QPointF(r.left(), Y(y)), QPointF(r.right(), Y(y)));
         p.setPen(th.muted);
@@ -228,7 +232,9 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     p.setPen(th.muted);
     double last = NAN;
     last = std::ceil(m_x0 / xs) * xs;   // the unit goes on the lowest wavenumber, at the right end
-    for (double x = std::ceil(m_x0 / xs) * xs; x <= m_x1 + 1e-9; x += xs) {
+    for (int k = 0; std::isfinite(xs) && xs > 0 && k < 100; ++k) {
+        const double x = (std::ceil(m_x0 / xs) + k) * xs;
+        if (x > m_x1 + xs * 1e-6) break;
         QString t = QString::number(x, 'g', 6);
         Qt::Alignment al = Qt::AlignHCenter | Qt::AlignTop;
         QRectF tr(X(x) - 40, band.bottom() + 6, 80, 18);

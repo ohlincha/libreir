@@ -101,7 +101,21 @@ void Session::loadDefaults() {
         m_settings = m_driver ? m_driver->defaults() : ScanSettings();
         m_method = {};
     }
-    if (m_ft != FtOptions()) applyFt(FtOptions(), nullptr);
+    FtOptions ft;
+    QString ord;
+    {
+        QMutexLocker l(&m_mutex);
+        ft = m_ft;
+        ord = m_ordinate;
+    }
+    if (ft != FtOptions()) {
+        QString e;
+        if (m_busy || !applyFt(FtOptions(), ord, &e)) {   // not computed again: kept as they are, but not offered again
+            QMutexLocker l(&m_mutex);
+            clearKept();
+            m_ft = FtOptions();
+        }
+    }
     emit stateChanged();
 }
 
@@ -109,9 +123,8 @@ void Session::resetForNextUser() {
     {
         QMutexLocker l(&m_mutex);
         m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
-        m_bgFile.clear();
-        m_sampleFile.clear();
-        m_filePath.clear();
+        clearKept();
+        m_resultBg = Spectrum();
         m_cmp.clear();
         m_baseline = Baseline();
         m_processing = Processing();
@@ -125,11 +138,20 @@ void Session::resetForNextUser() {
     emit stateChanged();
 }
 
+void Session::clearKept() {
+    m_bgFile.clear();
+    m_sampleFile.clear();
+    m_resultBgFile.clear();
+    m_fileBytes.clear();
+    m_filePath.clear();
+}
+
 // A and %T into each other; anything else (single channel, processed) as it is
 static Spectrum toOrdinate(Spectrum s, const QString& ord) {
     if (s.ordinate == ord || (s.ordinate != kAbs && s.ordinate != kPercentT)) return s;
     for (double& y : s.y) y = ord == kPercentT ? 100.0 * std::pow(10.0, -y) : (y > 0 ? -std::log10(y / 100.0) : NAN);
     s.ordinate = ord;
+    s.meta.remove("y_label");   // a label read from a file ("A · smoothed") no longer fits
     return s;
 }
 
@@ -177,6 +199,10 @@ Baseline Session::baseline() const {
 Spectrum Session::background() const {
     QMutexLocker l(&m_mutex);
     return m_background;
+}
+Spectrum Session::result() const {
+    QMutexLocker l(&m_mutex);
+    return m_result;
 }
 Spectrum Session::sampleChannel() const {
     QMutexLocker l(&m_mutex);
@@ -267,7 +293,12 @@ QJsonObject Session::state() const {
         if (m_processing.peaks) {
             QVector<Peak> pk;
             bool picked = false;
-            process(correctBaseline(shownRawLocked(), m_baseline), m_processing, &pk, &picked);
+            const Spectrum raw = shownRawLocked();   // copied here, computed without the lock (the worker's updates wait otherwise)
+            const Baseline b = m_baseline;
+            const Processing pr = m_processing;
+            l.unlock();
+            process(correctBaseline(raw, b), pr, &pk, &picked);
+            l.relock();
             if (picked) proc["peak_list"] = peaksJson(pk);
         }
         o["processing"] = proc;
@@ -542,9 +573,17 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         drv->status(&st, e);
         QMutexLocker l(&m_mutex);
         m_choices = drv->choices();
-        if (drv->kind() != m_settingsKind) {   // another kind of bench: its own codes and defaults
+        const bool otherKind = drv->kind() != m_settingsKind;
+        if (otherKind) {   // another kind of bench: its own codes and defaults
             m_settings = drv->defaults();
             m_settingsKind = drv->kind();
+        }
+        if (otherKind || drv->kind() == "sally") {   // its spectra are not computed from the last bench's files
+            const QByteArray fb = m_fileBytes;
+            const QString fp = m_filePath;
+            clearKept();
+            m_fileBytes = fb;   // (an opened file stays)
+            m_filePath = fp;
         }
         m_driver = std::move(drv);
         m_simFault = QStringLiteral("none");
@@ -574,52 +613,62 @@ const QStringList& Session::adminSettings() {
 
 QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
     // A / %T may change any time; scan settings not while the bench works with them
-    if (m_busy && (r.size() > 2 || (r.size() == 2 && !r.contains("ordinate"))))
+    const bool ordinateOnly = r.size() == 2 && r.contains("ordinate");
+    if (m_busy && r.size() > 1 && !ordinateOnly)
         return err("busy with " + m_job + ": change the settings when it has finished");
-    FtOptions newFt;
-    bool ftChange = false;
-    if (r.contains("zero_filling") || r.contains("apodization")) {   // LibreIR's FT: not the bench's settings
-        FtOptions ft;
-        {
-            QMutexLocker l(&m_mutex);
-            ft = m_ft;
-        }
-        if (r.contains("zero_filling")) {
-            const QJsonValue v = r["zero_filling"];
-            const double z = v.isDouble() ? v.toDouble() : v.toString().toDouble();
-            if (z != 1 && z != 2 && z != 4 && z != 8) return err("zero_filling: 1, 2, 4 or 8");
-            ft.zeroFill = int(z);
-        }
-        if (r.contains("apodization")) {
-            const QString a = r["apodization"].toString();
-            if (!FtOptions::apodizations().contains(a)) return err("apodization: " + FtOptions::apodizations().join(", "));
-            ft.apodization = a;
-        }
-        if (ft != m_ft) {
-            if (m_busy) return err("busy with " + m_job + ": change the settings when it has finished");
-            newFt = ft;
-            ftChange = true;
-        }
-    }
-    ScanSettings s = ScanSettings::fromJson(r, m_settings);
-    if (restricted() && !adminValues) {   // the same values are fine (the window sends them all)
-        const QJsonObject now = m_settings.toJson(), want = s.toJson();
-        for (const QString& k : adminSettings())
-            if (want[k] != now[k]) return err(k + " is set by the administrator");
-    }
-    QString why;
-    if (m_driver ? !m_driver->validate(s, &why) : !harry::validate(s, &why)) return err(why);
+    // everything checked first; then the calculation (it may fail), then the rest kept together
+    FtOptions oldFt, ft;
+    QString ord;
     {
         QMutexLocker l(&m_mutex);
-        m_settings = s;
-        if (r.contains("ordinate")) {
-            const QString o = r["ordinate"].toString();
-            if (o != kAbs && o != kPercentT) return err("ordinate: A or %T");
-            m_ordinate = o;
-            if (!m_sampleSc.isEmpty() && !m_background.isEmpty()) {
+        oldFt = ft = m_ft;
+        ord = m_ordinate;
+    }
+    if (r.contains("zero_filling")) {   // LibreIR's FT: not the bench's settings
+        const QJsonValue v = r["zero_filling"];
+        const double z = v.isDouble() ? v.toDouble() : v.toString().toDouble();
+        if (z != 1 && z != 2 && z != 4 && z != 8) return err("zero_filling: 1, 2, 4 or 8");
+        ft.zeroFill = int(z);
+    }
+    if (r.contains("apodization")) {
+        const QString a = r["apodization"].toString();
+        if (!FtOptions::apodizations().contains(a)) return err("apodization: " + FtOptions::apodizations().join(", "));
+        ft.apodization = a;
+    }
+    if (r.contains("ordinate")) {
+        ord = r["ordinate"].toString();
+        if (ord != kAbs && ord != kPercentT) return err("ordinate: A or %T");
+    }
+    ScanSettings s, cur;
+    {
+        QMutexLocker l(&m_mutex);
+        cur = m_settings;
+        s = ScanSettings::fromJson(r, cur);
+    }
+    if (!ordinateOnly) {
+        if (restricted() && !adminValues) {   // the same values are fine (the window sends them all)
+            const QJsonObject now = cur.toJson(), want = s.toJson();
+            for (const QString& k : adminSettings())
+                if (want[k] != now[k]) return err(k + " is set by the administrator");
+        }
+        QString why;
+        if (m_driver ? !m_driver->validate(s, &why) : !harry::validate(s, &why)) return err(why);
+    }
+    if (ft != oldFt) {   // the spectra computed again from their interferograms
+        if (m_busy) return err("busy with " + m_job + ": change the settings when it has finished");
+        QString e;
+        if (!applyFt(ft, ord, &e)) return err(e);
+    }
+    {
+        QMutexLocker l(&m_mutex);
+        if (!ordinateOnly) m_settings = s;   // (an ordinate alone leaves the settings a running measurement uses)
+        if (ord != m_ordinate) {
+            m_ordinate = ord;
+            const Spectrum& bg = m_resultBg.isEmpty() ? m_background : m_resultBg;   // the result's own background
+            if (!m_sampleSc.isEmpty() && !bg.isEmpty()) {
                 Spectrum res;
                 QString e;
-                if (ratio(m_sampleSc, m_background, m_ordinate, &res, &e)) {
+                if (ratio(m_sampleSc, bg, m_ordinate, &res, &e)) {
                     res.title = m_result.title;
                     res.time = m_result.time;
                     res.meta = m_result.meta;
@@ -628,28 +677,33 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
             }
         }
     }
-    if (ftChange) {   // the spectra computed again from their interferograms
-        QString e;
-        if (!applyFt(newFt, &e)) return err(e);
-    }
     emit stateChanged();
     emit spectrumChanged();
-    return ok({{"settings", s.toJson()}, {"calculation", state()["calculation"]}, {"ordinate", m_ordinate}});
+    return ok({{"settings", s.toJson()}, {"calculation", state()["calculation"]}, {"ordinate", ord}});
 }
 
-bool Session::applyFt(const FtOptions& ft, QString* error) {
-    QByteArray bgFile, sampleFile;
-    double bl, bh, sl, sh;
-    QString path, ord;
+bool Session::applyFt(const FtOptions& ft, const QString& ord, QString* error) {
+    // one snapshot of what was kept
+    QByteArray bgFile, sampleFile, resBgFile, fileBytes;
+    double bl, bh, sl, sh, rl, rh;
+    QString path;
+    Spectrum bg, resBg, sample, result;
+    quint64 measured;
     {
         QMutexLocker l(&m_mutex);
         bgFile = m_bgFile;
         sampleFile = m_sampleFile;
-        bl = m_bgLow, bh = m_bgHigh, sl = m_sampleLow, sh = m_sampleHigh;
+        resBgFile = m_resultBgFile;
+        fileBytes = m_fileBytes;
+        bl = m_bgLow, bh = m_bgHigh, sl = m_sampleLow, sh = m_sampleHigh, rl = m_resultBgLow, rh = m_resultBgHigh;
         path = m_filePath;
-        ord = m_ordinate;
+        bg = m_background;
+        resBg = m_resultBg;
+        sample = m_sampleSc;
+        result = m_result;
+        measured = m_measured;
     }
-    // everything computed first, then kept together (background and sample on the same axis)
+    // everything computed first, then kept together
     auto again = [&](const QByteArray& file, double lo, double hi, const Spectrum& old, Spectrum* out) {
         Spectrum re;
         if (!harry::singleChannelFromFile(file, lo, hi, ft, &re, error)) return false;
@@ -659,44 +713,43 @@ bool Session::applyFt(const FtOptions& ft, QString* error) {
         for (auto it = re.meta.begin(); it != re.meta.end(); ++it) out->meta[it.key()] = it.value();
         return true;
     };
-    Spectrum bg, sample, result, file;
-    bool haveBg = false, haveSample = false, haveFile = false;
-    {
-        QMutexLocker l(&m_mutex);
-        bg = m_background;
-        sample = m_sampleSc;
-        result = m_result;
-    }
+    bool haveBg = false, haveResBg = false, haveSample = false, haveFile = false;
     if (!bgFile.isEmpty() && !bg.isEmpty()) {
         if (!again(bgFile, bl, bh, bg, &bg)) return false;
         haveBg = true;
     }
-    if (!sampleFile.isEmpty() && !sample.isEmpty()) {
+    if (!resBgFile.isEmpty() && !resBg.isEmpty()) {
+        if (resBgFile == bgFile && rl == bl && rh == bh && haveBg) resBg = bg;
+        else if (!again(resBgFile, rl, rh, resBg, &resBg)) return false;
+        haveResBg = true;
+    }
+    if (!sampleFile.isEmpty() && !sample.isEmpty() && haveResBg) {   // the result: its sample against its own background
         if (!again(sampleFile, sl, sh, sample, &sample)) return false;
+        Spectrum res;
+        if (!ratio(sample, resBg, ord, &res, error)) return false;
+        res.title = result.title;
+        res.time = result.time;
+        res.meta = result.meta;
+        for (const char* k : {"fft_points", "apodization", "zero_filling", "sweep"})
+            if (sample.meta.contains(k)) res.meta[k] = sample.meta[k];
+            else res.meta.remove(k);
+        result = res;
         haveSample = true;
     }
-    if (haveSample && !bg.isEmpty()) {
-        Spectrum res;
-        if (ratio(sample, bg, ord, &res, error)) {
-            res.title = result.title;
-            res.time = result.time;
-            res.meta = result.meta;
-            for (const char* k : {"fft_points", "apodization", "zero_filling"}) res.meta[k] = sample.meta[k];
-            result = res;
-        } else return false;
-    }
-    if (!path.isEmpty() && QFileInfo(path).isFile()) {   // a spectrometer file computed from its interferogram again
-        QString e;
-        Spectrum s;
-        if (readSpectrumFile(path, &s, &e, &ft)) {
-            file = s;
-            haveFile = true;
-        }
+    Spectrum file;
+    if (!fileBytes.isEmpty()) {   // a spectrometer file computed from its interferogram again (as it was read)
+        if (!specFileSpectrum(fileBytes, path, &file, error, &ft)) return false;
+        haveFile = true;
     }
     {
         QMutexLocker l(&m_mutex);
+        if (m_measured != measured) {
+            if (error) *error = "a measurement finished meanwhile: choose again";
+            return false;
+        }
         m_ft = ft;
         if (haveBg) m_background = bg;
+        if (haveResBg) m_resultBg = resBg;
         if (haveSample) {
             m_sampleSc = sample;
             m_result = result;
@@ -732,6 +785,11 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
     }
     raw.write(specFile);
     raw.close();
+    ScanSettings st;   // the run's settings (kept with the spectrum), not the window's
+    {
+        QMutexLocker l(&m_mutex);
+        st = sc.meta.contains("settings") ? ScanSettings::fromJson(sc.meta["settings"].toObject(), m_settings) : m_settings;
+    }
     const Spectrum& data = result.isEmpty() ? sc : result;
     if (!writeCsv(data, base + ".csv", error) || !writeJcamp(data, base + ".jdx", error)) return false;
     if (!result.isEmpty() && !writeCsv(sc, base + "_single_channel.csv", error)) return false;
@@ -746,9 +804,9 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
         if (!writeCsv(c, base + "_processed.csv", error)) return false;
     }
     QJsonObject side{{"name", name}, {"kind", kind}, {"time", data.time.toString(Qt::ISODate)}, {"operator", m_operator},
-                     {"instrument", m_identity}, {"settings", m_settings.toJson()}, {"meta", sc.meta},
+                     {"instrument", m_identity}, {"settings", st.toJson()}, {"meta", sc.meta},
                      {"software", "LibreIR " LIBREIR_VERSION}};
-    if (!result.isEmpty()) side["background"] = m_background.title;
+    if (!result.isEmpty()) side["background"] = result.meta["background"].toString();
     if (!result.isEmpty() && bl.isActive()) side["baseline"] = bl.toJson();
     if (!result.isEmpty() && pr.isActive()) side["processing"] = pr.toJson();
     QFile j(base + ".json");
@@ -760,8 +818,8 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
         if (fresh) log.write("time,name,kind,file,operator,resolution,scans,aperture_mm,background\n");
         log.write(QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9\n")
                       .arg(data.time.toString(Qt::ISODate), name, kind, name + ".csv", m_operator)
-                      .arg(m_settings.resolution).arg(sc.meta["scans"].toInt(m_settings.scans)).arg(m_settings.apertureUm / 1000.0)
-                      .arg(result.isEmpty() ? QString() : m_background.title).toUtf8());
+                      .arg(st.resolution).arg(sc.meta["scans"].toInt(st.scans)).arg(st.apertureUm / 1000.0)
+                      .arg(result.isEmpty() ? QString() : result.meta["background"].toString()).toUtf8());
     }
     if (row) *row = side;
     return true;
@@ -781,9 +839,15 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     const QString base = safeName(r["name"].toString(isBackground ? QStringLiteral("background") : m_sampleName));
     if (!isBackground) m_sampleName = base;
     const QString name = nextName(base);
-    const ScanSettings s = m_settings;
+    ScanSettings s;
+    FtOptions ft;
+    {
+        QMutexLocker l(&m_mutex);
+        s = m_settings;
+        ft = m_ft;   // the run's calculation, for its progress files and its result
+    }
     const QString base0 = base;
-    startJob(isBackground ? "background" : "measure", [this, s, name, base0, isBackground](QString* e) {
+    startJob(isBackground ? "background" : "measure", [this, s, ft, name, base0, isBackground](QString* e) {
         auto progress = [this](int done, int total, const BenchStatus& st) {
             {
                 QMutexLocker l(&m_mutex);
@@ -809,6 +873,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             run.sample = !isBackground;
             run.repLeft = runs - k;
             run.abort = &m_abort;
+            run.ft = ft;
             // repeats keep a fixed interval, start to start: the bench waits out the rest (DEL), as the vendor software does
             if (k > 0) run.del = int(std::max<qint64>(0, s.repeatDelay - repeatClock.elapsed() / 1000));
             repeatClock.restart();
@@ -824,30 +889,17 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                     res.meta["scans"] = n;
                     m_sampleSc = sc;
                     m_result = res;
+                    m_resultBg = m_background;
+                    m_sampleFile.clear();   // a preview: not computed again (the finished run replaces it)
+                    m_resultBgFile.clear();
                     m_shownKind = "sample";
                     QMetaObject::invokeMethod(this, [this] { emit spectrumChanged(); });
                 };
             QByteArray file;
             Spectrum sc;
             if (!m_driver->measure(s, run, progress, m_stop, &file, &sc, e)) return false;
-            if (m_driver->kind() != "sally") {   // LibreIR's FT: zero filling and apodization as chosen (Harry, Selene)
-                FtOptions ft;
-                {
-                    QMutexLocker l(&m_mutex);
-                    ft = m_ft;
-                }
-                if (!ft.isDefault()) {
-                    Spectrum re;
-                    if (!harry::singleChannelFromFile(file, s.low, s.high, ft, &re, e)) return false;
-                    for (auto it = re.meta.begin(); it != re.meta.end(); ++it) sc.meta[it.key()] = it.value();
-                    sc.x = re.x;
-                    sc.y = re.y;
-                }
-                QMutexLocker l(&m_mutex);
-                (isBackground ? m_bgFile : m_sampleFile) = file;
-                (isBackground ? m_bgLow : m_sampleLow) = s.low;
-                (isBackground ? m_bgHigh : m_sampleHigh) = s.high;
-            }
+            // (Harry, Selene: the driver computed it with the run's zero filling and apodization; Sally: its own)
+            const bool keepFile = m_driver->kind() != "sally";
             sc.title = runName;
             sc.time = QDateTime::currentDateTime();
             sc.meta["settings"] = s.toJson();
@@ -876,12 +928,24 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             QMetaObject::invokeMethod(this, [this, ev] { emit event(ev); });
             {
                 QMutexLocker l(&m_mutex);
+                // kept with their interferograms (to compute again with other calculation options), only now it succeeded
+                ++m_measured;
                 if (isBackground) {
                     m_background = sc;
+                    m_bgFile = keepFile ? file : QByteArray();
+                    m_bgLow = s.low;
+                    m_bgHigh = s.high;
                     m_shownKind = "background";
                 } else {
                     m_sampleSc = sc;
                     m_result = result;
+                    m_sampleFile = keepFile ? file : QByteArray();
+                    m_sampleLow = s.low;
+                    m_sampleHigh = s.high;
+                    m_resultBg = m_background;
+                    m_resultBgFile = m_bgFile;
+                    m_resultBgLow = m_bgLow;
+                    m_resultBgHigh = m_bgHigh;
                     m_shownKind = "sample";
                 }
             }
@@ -1099,11 +1163,18 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
         QMutexLocker l(&m_mutex);
         ft = m_ft;
     }
-    if (!readSpectrumFile(r["path"].toString(), &s, &e, &ft)) return err(e);
+    const QString path = r["path"].toString();
+    if (!readSpectrumFile(path, &s, &e, &ft)) return err(e);
+    QByteArray bytes;   // computed from its interferogram: kept as read, to compute again with other options
+    if (s.meta["source"].toString().startsWith("computed by LibreIR")) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) bytes = f.readAll();
+    }
     {
         QMutexLocker l(&m_mutex);
         m_file = s;
-        m_filePath = r["path"].toString();
+        m_filePath = path;
+        m_fileBytes = bytes;
         m_shownKind = "file";
     }
     emit spectrumChanged();
@@ -1150,6 +1221,25 @@ QJsonArray Session::peaksJson(const QVector<Peak>& pk) {
     return pl;
 }
 
+// the compared spectra's peaks: the comments first, then one table; each row with its own spectrum and height label
+// (their processing may differ: a derivative skipped on one), heights without the display offset
+static QByteArray comparedPeaksCsv(const QVector<Spectrum>& c, const QVector<QVector<Peak>>& pk) {
+    QByteArray b = "# LibreIR " LIBREIR_VERSION " peaks of the compared spectra\n";
+    auto field = [](QString t) { return t.replace(',', ' ').replace('\n', ' ').toUtf8(); };
+    for (int i = 0; i < c.size(); ++i)
+        b += "# " + field(c[i].title.isEmpty() ? QStringLiteral("spectrum %1").arg(i + 1) : c[i].title) + ": " +
+             c[i].meta["processing"].toString().toUtf8() + "\n";
+    b += "spectrum,wavenumber_cm-1,height,height_label,snr\n";
+    for (int i = 0; i < c.size(); ++i) {
+        const QByteArray t = field(c[i].title.isEmpty() ? QStringLiteral("spectrum %1").arg(i + 1) : c[i].title),
+                         l = field(c[i].meta.value("y_label").toString(c[i].ordinate));
+        for (const Peak& p : pk.value(i))
+            b += t + "," + QByteArray::number(p.x, 'f', 1) + "," + QByteArray::number(p.y, 'g', 6) + "," + l + "," +
+                 QByteArray::number(p.snr, 'f', 1) + "\n";
+    }
+    return b;
+}
+
 QJsonObject Session::cmdProcess(const QJsonObject& r) {
     Processing p = r["clear"].toBool() ? Processing() : processing();
     if (r["clear"].toBool()) p.snr = processing().snr;   // the threshold is kept for the next time
@@ -1165,14 +1255,12 @@ QJsonObject Session::cmdProcess(const QJsonObject& r) {
         const QString source = r["source"].toString("result");
         if (source == "compare") {
             QVector<QVector<Peak>> cpk;
-            const QVector<Spectrum> c = compared(&cpk, &p);
+            const QVector<Spectrum> c = compared(&cpk, &p, false);
             if (c.isEmpty()) return err("nothing to compare");
-            peakFile = "# LibreIR " LIBREIR_VERSION " peaks of the compared spectra\n";
-            for (int i = 0; i < c.size(); ++i) {
-                const QByteArray part = peaksCsv(cpk[i], c[i].meta.value("y_label").toString(c[i].ordinate), c[i].title);
-                peakFile += "# " + c[i].title.toUtf8() + ": " + c[i].meta["processing"].toString().toUtf8() + "\n";
-                peakFile += i == 0 ? part : part.mid(part.indexOf('\n') + 1);   // one header row
-            }
+            bool any = false;
+            for (const Spectrum& s : c) any = any || (s.meta.contains("peaks") && !s.meta["peaks"].toString().startsWith("not picked"));
+            if (!any) return err("no peaks are picked on the compared spectra");
+            peakFile = comparedPeaksCsv(c, cpk);
         } else if (source == "result") {
             Spectrum raw;
             Baseline b;
@@ -1213,7 +1301,7 @@ QJsonObject Session::cmdProcess(const QJsonObject& r) {
 }
 
 
-QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Processing* with) const {
+QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Processing* with, bool stacked) const {
     QVector<Spectrum> raw;
     QString ord;
     bool offset;
@@ -1236,7 +1324,7 @@ QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Process
             if (std::isfinite(y)) { lo = std::min(lo, y); hi = std::max(hi, y); }
         out << c;
     }
-    if (offset && out.size() > 1 && hi > lo) {   // stacked: the first at the bottom (A) or top (%T)
+    if (stacked && offset && out.size() > 1 && hi > lo) {   // stacked: the first at the bottom (A) or top (%T)
         const double step = 0.6 * (hi - lo);
         for (int i = 0; i < out.size(); ++i) {
             const double d = (ord == kPercentT ? -1 : 1) * step * i;

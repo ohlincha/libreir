@@ -173,6 +173,7 @@ public:
         int del = -1;          // DEL for this run (repeats: the rest of the interval); -1 the device delay
         Live live;             // progress files (DDM=1), as single channels
         const std::atomic_bool* abort = nullptr;   // the operator's Abort: BRK=1, no result
+        FtOptions ft;          // LibreIR's FT for the progress files and the result (never sent)
     };
     // One measurement (background or sample: the bench does the same; the vendor software keeps them apart). Returns the result
     // file's bytes (a spectrometer file) and the single channel computed from it. Stop: BRK=2, then the result of the scans

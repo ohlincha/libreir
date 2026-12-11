@@ -93,7 +93,7 @@ QByteArray toJcamp(const Spectrum& s) {
     }
     b += "##XYPOINTS=(XY..XY)\n";
     for (int i = 0; i < s.size(); ++i)
-        b += QByteArray::number(s.x[i], 'f', 4) + ", " + QByteArray::number(std::isfinite(s.y[i]) ? s.y[i] : 0, 'g', 8) + "\n";
+        b += QByteArray::number(s.x[i], 'f', 4) + ", " + (std::isfinite(s.y[i]) ? QByteArray::number(s.y[i], 'g', 8) : QByteArray("?")) + "\n";   // ?: not measured
     b += "##END=\n";
     return b;
 }
@@ -142,8 +142,14 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
 }
 
 bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
+    QFile in(path);
+    if (!in.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
+    return specFileSpectrum(in.readAll(), path, out, error, ft);
+}
+
+bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
     SpecFile f;
-    if (!readSpecFile(path, &f, error)) return false;
+    if (!parseSpecFile(bytes, &f, error)) return false;
     Spectrum s;
     s.title = QFileInfo(path).fileName();
     auto fromBlock = [&](quint32 type, quint32 paramsType, const QString& ord) {
@@ -180,7 +186,8 @@ bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, co
         }
         const double lwn = f.param("LWN").toDouble();
         if (lwn > 0) p.laserWavenumber = lwn;
-        p.sweeps = f.param("AQM").toString().startsWith("DD") ? 2 : 1;
+        const QString aqm = f.param("AQM").toString();   // forward-backward modes: two sweeps (as the driver reads them)
+        p.sweeps = aqm.startsWith("DD") || aqm.startsWith("SD") ? 2 : 1;
         const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
         if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
         const double lfq = f.param("LFQ", specfile::kFt).toDouble(), hfq = f.param("HFQ", specfile::kFt).toDouble();

@@ -52,10 +52,13 @@ public:
     Spectrum shownProcessed(QVector<Peak>* peaks = nullptr, bool* picked = nullptr) const;
     // Compare: spectra side by side, each in the chosen ordinate (A or %T) with the baseline and processing applied, offset if asked
     // with: other processing settings than the current ones
-    QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr, const Processing* with = nullptr) const;
+    // stacked=false: without the display offset (peak lists: the heights as they are)
+    QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr, const Processing* with = nullptr,
+                               bool stacked = true) const;
     bool compareOffset() const { return m_cmpOffset; }
     Spectrum background() const;
     Spectrum sampleChannel() const;
+    Spectrum result() const;   // the last sample's result (A or %T), as measured
     void setSimTimeScale(double s) { m_simScale = s; }
     void setPollInterval(int ms) { m_pollMs = ms; }
     bool waitIdle(int timeoutMs);
@@ -161,11 +164,18 @@ private:
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
     // LibreIR's own FT (zero filling, apodization; never sent to the bench) and the measurement files it is applied to
     // again when they change: the last background and sample (Harry, Selene), and the spectrometer file opened
+    // (each kept with its spectrum, only after the measurement succeeded; the result keeps its own background, which may
+    // be older than the last one measured)
     FtOptions m_ft;
-    QByteArray m_bgFile, m_sampleFile;
-    double m_bgLow = 400, m_bgHigh = 4000, m_sampleLow = 400, m_sampleHigh = 4000;
+    QByteArray m_bgFile, m_sampleFile, m_resultBgFile;
+    double m_bgLow = 400, m_bgHigh = 4000, m_sampleLow = 400, m_sampleHigh = 4000, m_resultBgLow = 400, m_resultBgHigh = 4000;
+    Spectrum m_resultBg;   // the background the result was computed with
+    QByteArray m_fileBytes;   // the spectrometer file opened, as read then
     QString m_filePath;
-    bool applyFt(const FtOptions& ft, QString* error);   // recompute what was measured or opened (m_mutex not held)
+    quint64 m_measured = 0;   // counts kept measurements (applyFt keeps nothing if one finished meanwhile)
+    void clearKept();         // m_mutex held
+    // recompute what was measured or opened (m_mutex not held); ord: the ordinate of the result
+    bool applyFt(const FtOptions& ft, const QString& ord, QString* error);
     QString m_userSlug, m_vacSeen;
     bool m_admin = false, m_requireUser = false;
     QJsonObject m_method;   // the method loaded last: name, path, settings

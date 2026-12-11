@@ -454,6 +454,8 @@ bool validate(const ScanSettings& s, QString* why, M model) {
     if (s.minutes < 0 || s.minutes > 600 || (s.minutes > 0 && s.minutes < 0.1)) return no("minutes: 0.1 to 600 (0: count scans)");
     if (!inList("APT", QString::number(s.apertureUm))) return no(sel ? "aperture: one of the bench's (0.25 to 12 mm)" : "aperture: one of the bench's (0.25 to 8 mm)");
     if (s.low < 350 || s.high > 7900 || s.low >= s.high) return no("range: within 350 to 7900 cm-1, low below high");
+    // a few points at every zero filling (factor 1: about one point per resolution)
+    if (s.high - s.low < 4 * s.resolution) return no("range: at least 4 times the resolution wide");
     if (!inList("SRC", QString::number(s.source))) return no(sel ? "source: 101 MIR" : "source: 103 MIR, 101 MIR left, 200 right input, 0 off");
     if (!inList("LPF", s.lowPass)) return no(sel ? "low-pass filter: 10.0 or 40.0 (open) kHz" : "low-pass filter: 5.00, 10.0, 20.0, 40.0 or 80.0 (open) kHz");
     if (!inList("HPF", QString::number(s.highPass))) return no("high-pass filter: 1 on or 0 open");
@@ -868,7 +870,7 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
                 SpecFile f;
                 int n = 0;
                 QString e;
-                if (fileToSingleChannel(pf, s, false, &live, &f, &n, &e)) run.live(live, n);
+                if (fileToSingleChannel(pf, s, false, &live, &f, &n, &e, run.ft)) run.live(live, n);
             }
         }
         if (st.state == "IDL" && st.resultFile.startsWith('w') && st.resultFile != before.resultFile) break;
@@ -881,7 +883,7 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
     QString type;
     if (!req("/" + st.resultFile, file, error, 30000, &type)) return false;
     SpecFile f;
-    if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error)) return false;
+    if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error, run.ft)) return false;
     const int done = f.param("NSS", specfile::kAcquisition).toInt();
     sc->meta["result_file"] = st.resultFile;
     sc->meta["resolution"] = s.resolution;

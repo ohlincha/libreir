@@ -51,18 +51,21 @@ QString FtOptions::apodizationName(const QString& c) {
     return c;
 }
 
+// the window at x in [0, 1] (0.5: the zero path difference)
+static double windowAt(const QString& c, double x) {
+    if (c == "bh3") return 0.42323 - 0.49755 * std::cos(2 * M_PI * x) + 0.07922 * std::cos(4 * M_PI * x);
+    if (c == "bh4")
+        return 0.35875 - 0.48829 * std::cos(2 * M_PI * x) + 0.14128 * std::cos(4 * M_PI * x) - 0.01168 * std::cos(6 * M_PI * x);
+    if (c == "happ-genzel") return 0.54 - 0.46 * std::cos(2 * M_PI * x);
+    if (c == "triangular") return 1 - std::abs(2 * x - 1);
+    return 1;
+}
+
 QVector<double> apodization(int n, const QString& c) {
     if (c == "bh3") return blackmanHarris3(n);
     if (!FtOptions::apodizations().contains(c)) return {};
     QVector<double> w(n);
-    for (int i = 0; i < n; ++i) {
-        const double x = n > 1 ? double(i) / (n - 1) : 0.5;
-        if (c == "bh4")
-            w[i] = 0.35875 - 0.48829 * std::cos(2 * M_PI * x) + 0.14128 * std::cos(4 * M_PI * x) - 0.01168 * std::cos(6 * M_PI * x);
-        else if (c == "happ-genzel") w[i] = 0.54 - 0.46 * std::cos(2 * M_PI * x);
-        else if (c == "triangular") w[i] = 1 - std::abs(2 * x - 1);
-        else w[i] = 1;
-    }
+    for (int i = 0; i < n; ++i) w[i] = windowAt(c, n > 1 ? double(i) / (n - 1) : 0.5);
     return w;
 }
 
@@ -85,7 +88,15 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         if (error) *error = QStringLiteral("zero filling: 1, 2, 4 or 8 (not %1)").arg(p.zeroFill);
         return false;
     }
-    const int N = p.zeroFill == 1 ? nextPow2(len) / 2 : nextPow2(len) * (p.zeroFill / 2);
+    // where the zero path difference is (the largest point of the first sweep): near the middle, a double-sided sweep
+    // (the window over the whole sweep, as before: the vendor software's results); near an end, a single-sided one
+    // (the window centred on it, as wide as its longer side; the transform sized for that side mirrored)
+    int z0 = 0;
+    for (int i = 0; i < len; ++i)
+        if (std::abs(ifg[i]) > std::abs(ifg[z0])) z0 = i;
+    const bool oneSided = std::abs(z0 - (len - 1) / 2.0) > len / 4.0;
+    const int half = std::max(z0, len - 1 - z0), span = oneSided ? 2 * half + 1 : len;
+    const int N = p.zeroFill == 1 ? nextPow2(span) / 2 : nextPow2(span) * (p.zeroFill / 2);
     const double dnu = 2 * p.laserWavenumber / N;
     // The vendor software's range for LFQ 400 / HFQ 4000 at 4 cm-1: 399.24 to 3996.24 (the grid points floor(400/d) .. floor(4000/d)-1)
     const int kLow = std::max(1, int(std::floor(p.low / dnu))), kHigh = std::min(N / 2, int(std::floor(p.high / dnu)) - 1);
@@ -94,7 +105,7 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         return false;
     }
     QVector<double> sum(N / 2 + 1, 0.0);
-    const QVector<double> win = apodization(len, p.apodization);
+    QVector<double> win = apodization(len, p.apodization);
     if (win.isEmpty()) {
         if (error) *error = "unknown apodization " + p.apodization;
         return false;
@@ -108,6 +119,10 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
             if (std::abs(h[i]) > std::abs(h[z])) z = i;
         }
         mean /= len;
+        if (oneSided) {   // each sweep's own zero path difference (a backward sweep has it at the other end)
+            const int hs = std::max(1, std::max(z, len - 1 - z));
+            for (int i = 0; i < len; ++i) win[i] = windowAt(p.apodization, std::clamp(0.5 + (i - z) / (2.0 * hs), 0.0, 1.0));
+        }
         // the whole sweep, apodized, zero-filled, ZPD rotated to 0
         QVector<cplx> a(N, cplx(0));
         // (+=: with fewer transform points than the sweep (ZFF=1) the sweep wraps around; otherwise each point once)
@@ -117,7 +132,8 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         // does on the recorded files, and it cannot flip sign on a 180-degree phase jump (as Mertz did on one file).
         for (int k = 0; k <= N / 2; ++k) sum[k] += std::abs(a[k]);
     }
-    const double scale = 0.0625 * p.csf * 2.0 / sweeps;   // The vendor software's single-channel units (empirical, see the header)
+    // (a single-sided sweep holds half of the symmetric interferogram: its magnitude is about half)
+    const double scale = 0.0625 * p.csf * 2.0 / sweeps * (oneSided ? 2.0 : 1.0);   // The vendor software's single-channel units (empirical, see the header)
     Spectrum s;
     s.ordinate = kSingleChannel;
     for (int k = kHigh; k >= kLow; --k) {
@@ -130,6 +146,7 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     s.meta["apodization"] = FtOptions::apodizationName(p.apodization);
     s.meta["zero_filling"] = p.zeroFill;
     s.meta["phase_correction"] = "power spectrum (magnitude)";
+    if (oneSided) s.meta["sweep"] = "single-sided";
     *out = s;
     return true;
 }
