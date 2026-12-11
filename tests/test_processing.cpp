@@ -390,7 +390,19 @@ private slots:
             QFile cf(dir.path() + "/cmp.csv");
             QVERIFY(cf.open(QIODevice::ReadOnly));
             const QByteArray ct = cf.readAll();
-            QVERIFY(ct.contains("spectrum,wavenumber_cm-1,") && ct.count('\n') >= 2 * pl.size() + 2);
+            QVERIFY(ct.contains("spectrum,wavenumber_cm-1,height,height_label,snr\n") && ct.count('\n') >= 2 * pl.size() + 2);
+            // the comments come before the table: nothing after the header row starts with #
+            QVERIFY(!ct.mid(ct.indexOf("spectrum,wavenumber")).contains("\n#"));
+        }
+        {   // stacked in the window: the peak heights as they are
+            s.handle({{"cmd", "compare"}, {"offset", true}});
+            QVector<QVector<Peak>> st, flat;
+            s.compared(&st);
+            s.compared(&flat, nullptr, false);
+            QVERIFY(!st[1].isEmpty());
+            QVERIFY(st[1][0].y != flat[1][0].y);
+            QCOMPARE(flat[1][0].y, flat[0][0].y);
+            s.handle({{"cmd", "compare"}, {"offset", false}});
         }
         // a measurement while processing is on: also _processed.csv
         s.handle({{"cmd", "measure"}, {"name", "film"}});
@@ -406,6 +418,89 @@ private slots:
         QCOMPARE(s.shown().y, s.shownRaw().y);
         QVERIFY(!s.state()["processing"].toObject().contains("peak_list"));
     }
+    void reviewOf081() {   // the 0.8.1 review: regions, offsets, short parts, missing values in JCAMP
+        Spectrum a = bands({{1600, 0.5, 15}});   // 4000..400
+        Processing r;
+        r.normalise = "region";
+        r.regionLo = 3995;   // 3 points measured, but only 5 of 1005 cm-1
+        r.regionHi = 5000;
+        QVERIFY(process(a, r).meta["processing"].toString().contains("too few measured points"));
+        // an offset is applied when the derivative is not (uneven wavenumbers)
+        Spectrum u = a;
+        u.x[100] += 0.7;
+        Processing o;
+        o.normalise = "offset";
+        o.regionLo = 3000;
+        o.regionHi = 3500;
+        o.derivative = 1;
+        const Spectrum uo = process(u, o);
+        QVERIFY2(uo.meta["processing"].toString().contains("offset: mean"), qPrintable(uo.meta["processing"].toString()));
+        QVERIFY(uo.meta["processing"].toString().contains("derivative not applied"));
+        // smoothing on uneven wavenumbers: skipped with the reason
+        Processing sm;
+        sm.smooth = 9;
+        QVERIFY(process(u, sm).meta["processing"].toString().contains("smoothing skipped: wavenumbers not evenly spaced"));
+        // a part too short for the smoothing is noise as measured: no peaks invented there
+        Spectrum nz = bands({{1600, 0.5, 15}}, 0.01);
+        for (int i = 1700; i < 1760; ++i) nz.y[i] = NAN;   // leaves 41 points at the end (window 51)
+        Processing pk;
+        pk.smooth = 51;
+        pk.peaks = true;
+        QVector<Peak> found;
+        process(nz, pk, &found);
+        for (const Peak& k : found) QVERIFY2(k.x > 1000, qPrintable(QString::number(k.x)));
+        // a derivative's missing values stay missing in JCAMP
+        Spectrum g = bands({{1600, 0.5, 15}});
+        for (int i = 900; i < 905; ++i) g.y[i] = NAN;
+        Processing d;
+        d.derivative = 2;
+        const Spectrum dg = process(g, d);
+        QTemporaryDir dir;
+        QString e;
+        QVERIFY(saveSpectrumFile(dg, dir.path() + "/d.jdx", &e));
+        Spectrum back;
+        QVERIFY2(readSpectrumFile(dir.path() + "/d.jdx", &back, &e), qPrintable(e));
+        QCOMPARE(back.size(), dg.size());
+        int nans = 0;
+        for (double y : back.y) nans += std::isnan(y);
+        QVERIFY(nans >= 5);
+    }
+
+    void resultKeepsItsBackground() {   // a newer background does not become the earlier result's
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setSimTimeScale(0.02);
+        s.setPollInterval(0);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "sim"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(20000));
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        const QString bg1 = s.background().title;
+        s.handle({{"cmd", "sim"}, {"sample", true}});
+        s.handle({{"cmd", "measure"}, {"name", "film"}});
+        QVERIFY(s.waitIdle(30000));
+        const Spectrum r1 = s.shown();
+        s.handle({{"cmd", "sim"}, {"sample", false}});
+        QVERIFY(s.handle({{"cmd", "set"}, {"resolution", 2}})["ok"].toBool());   // another axis
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY(s.background().title != bg1);
+        QJsonObject r = s.handle({{"cmd", "set"}, {"zero_filling", 4}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        const Spectrum r4 = s.result();
+        QCOMPARE(r4.meta["background"].toString(), bg1);
+        QVERIFY2(std::abs(r4.size() - 2.0 * r1.size()) <= 2, qPrintable(QString("%1 %2").arg(r4.size()).arg(r1.size())));
+        double x1, y1, x4, y4;
+        QVERIFY(strongestBand(r1, &x1, &y1, 650, 750) && strongestBand(r4, &x4, &y4, 650, 750));
+        QVERIFY2(std::abs(y1 - y4) < 0.1 * y1, qPrintable(QString("%1 %2").arg(y1).arg(y4)));
+        // %T of the result: against its own background too
+        QVERIFY(s.handle({{"cmd", "set"}, {"ordinate", "%T"}})["ok"].toBool());
+        QCOMPARE(s.result().size(), r4.size());
+        // a failed set changes nothing
+        QVERIFY(!s.handle({{"cmd", "set"}, {"scans", 20}, {"ordinate", "x"}})["ok"].toBool());
+        QVERIFY(s.state()["settings"].toObject()["scans"].toInt() != 20);
+    }
+
     void zeroFillingAndApodization() {   // LibreIR's FT settings: the result computed again, nothing measured again
         QTemporaryDir dir;
         Session s(dir.path());

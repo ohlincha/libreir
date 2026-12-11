@@ -422,7 +422,8 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
     bool smoothed = false;
     QString smoothStep;
     if (p.smooth > 0) {
-        if (longest < p.smooth) smoothStep = QStringLiteral("smoothing skipped (fewer than %1 points)").arg(p.smooth);
+        if (!even) smoothStep = "smoothing skipped: wavenumbers not evenly spaced";   // the filter fits point numbers
+        else if (longest < p.smooth) smoothStep = QStringLiteral("smoothing skipped (fewer than %1 points)").arg(p.smooth);
         else {
             bool shortParts = false;
             v = bySegment(s.y, p.smooth, p.order, 0, &shortParts);
@@ -433,6 +434,8 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
         }
         if (!deriv) steps << smoothStep;   // with a derivative, the smoothing is its own window (below)
     }
+    const int derivW = p.smooth > 0 ? p.smooth : 9;
+    const bool willDerive = deriv && even && longest >= derivW;   // (the derivative below is taken)
     // 2. normalisation y' = a y + b (absorbance only), from measured points only
     double a = 1, b = 0;
     QString normLabel, normColumn;
@@ -468,11 +471,14 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
         } else if (p.normalise == "region" || p.normalise == "offset") {
             int measured = 0, all = 0;
             regionPoints(&measured, &all);
-            if (measured < 3 || measured < 0.8 * all) why = "too few measured points from " + region;
+            double covered = 0;   // the measured width inside the region: at least 80 % of it
+            area(s.x, v, missing, p.regionLo, p.regionHi, &covered);
+            if (measured < 3 || measured < 0.8 * all || covered < 0.8 * (p.regionHi - p.regionLo))
+                why = "too few measured points from " + region;
             else if (p.normalise == "region") {
                 const double ar = area(s.x, v, missing, p.regionLo, p.regionHi);
                 if (ar > 0) a = 1 / ar; else why = "no positive area from " + region;
-            } else if (deriv) {
+            } else if (willDerive) {
                 why = "no effect on a derivative";
             } else {
                 double sum = 0;
@@ -505,7 +511,7 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
     bool derived = false;
     // 3. derivative: one Savitzky-Golay step from the data (smoothing included), scaled as normalised
     if (deriv) {
-        const int w = p.smooth > 0 ? p.smooth : 9, ord = std::max(p.order, p.derivative);
+        const int w = derivW, ord = std::max(p.order, p.derivative);
         if (!even) steps << QStringLiteral("%1 derivative not applied: wavenumbers not evenly spaced").arg(p.derivative == 1 ? "1st" : "2nd");
         else if (longest < w) steps << QStringLiteral("%1 derivative not applied: fewer than %2 points").arg(p.derivative == 1 ? "1st" : "2nd").arg(w);
         else {
@@ -545,8 +551,11 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
             QVector<Peak> pk;
             for (const Segment& g : segs) {
                 if (g.size() < 7) continue;
-                pk += sig::pickPeaks(s.x.mid(g.from, g.size()), v.mid(g.from, g.size()), p.snr, minima, sigma,
-                                     !(smoothed || derived));
+                if (derived && g.size() < derivW) continue;   // no derivative there (no values)
+                // a part too short for the smoothing stayed as measured: its own noise, and the picker's smoothing
+                const bool raw = !derived && (!smoothed || g.size() < p.smooth);
+                pk += sig::pickPeaks(s.x.mid(g.from, g.size()), v.mid(g.from, g.size()), p.snr, minima,
+                                     raw ? std::abs(a) * sigma0 : sigma, raw && even);
             }
             std::sort(pk.begin(), pk.end(), [](const Peak& l, const Peak& r) { return l.x > r.x; });
             QStringList xs;

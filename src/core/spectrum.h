@@ -40,6 +40,8 @@ bool readCsv(const QString& path, Spectrum* out, QString* error);
 // A spectrometer file: its absorbance if the vendor software computed one, else the spectrum LibreIR computes from its interferogram.
 // ft: zero filling and apodization when the spectrum is computed from the interferogram (default: the defaults).
 bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, const FtOptions* ft = nullptr);
+// the same from the file's bytes (path: its name, for the title and messages)
+bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* out, QString* error, const FtOptions* ft = nullptr);
 // JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as the vendor software exports.
 bool readJcamp(const QString& path, Spectrum* out, QString* error);
 bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error);
