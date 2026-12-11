@@ -109,6 +109,16 @@ bool experimentToMethod(const QByteArray& bytes, const QString& name, const Choi
         if (harry::validate(t, &why) && !(it.key() == "low" && s["low"].toDouble() >= s["high"].toDouble())) kept[it.key()] = it.value();
         else left << QStringLiteral("%1 %2").arg(it.key(), it.value().toVariant().toString());
     }
+    // LibreIR's calculation: zero filling as a number; the apodization only for the code seen in the files (B3)
+    if (has("ZFF")) {
+        const int z = int(std::lround(str("ZFF").toDouble()));
+        if (z == 1 || z == 2 || z == 4 || z == 8) kept["zero_filling"] = z;
+        else left << "zero filling " + str("ZFF");
+    }
+    if (has("APF")) {
+        if (str("APF").toUpper() == "B3") kept["apodization"] = "bh3";
+        else left << "apodization " + str("APF");
+    }
     m->name = name;
     m->settings = kept;
     const QString sample = str("NAM");

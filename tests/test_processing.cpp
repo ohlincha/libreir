@@ -85,7 +85,7 @@ private slots:
         const double expect = 0.5 * std::sqrt(2.0) / 15 * std::exp(-0.5), got = valueAt(d1, 1600 - 15 / std::sqrt(2.0));
         QVERIFY2(std::abs(got - 0.0247059407) < 1e-8, qPrintable(QString::number(got, 'g', 10)));
         QVERIFY(got < expect && got > 0.85 * expect);
-        QCOMPARE(d1.meta["y_label"].toString(), QString("dA/dν̃"));
+        QCOMPARE(d1.meta["y_label"].toString(), QString("dA/d(cm⁻¹)"));
         p.derivative = 2;
         p.peaks = true;
         QVector<Peak> pk;
@@ -312,7 +312,7 @@ private slots:
             Spectrum r;
             QVERIFY2(readSpectrumFile(dir.path() + ext, &r, &e), qPrintable(e));
             QCOMPARE(r.ordinate, kProcessed);
-            QCOMPARE(r.meta["y_label"].toString(), QString("dA/dν̃"));
+            QCOMPARE(r.meta["y_label"].toString(), QString("dA/d(cm⁻¹)"));
             QVERIFY(r.meta["processing"].toString().contains("1st derivative"));
             QCOMPARE(process(r, p).y, r.y);   // never processed again
         }
@@ -399,7 +399,7 @@ private slots:
         // 2nd derivative; then clear
         r = s.handle({{"cmd", "process"}, {"derivative", 2}});
         QVERIFY(r["ok"].toBool());
-        QCOMPARE(s.shown().meta["y_label"].toString(), QString("d²A/dν̃² · area-normalised"));
+        QCOMPARE(s.shown().meta["y_label"].toString(), QString("d²A/d(cm⁻¹)² · area-normalised"));
         QVERIFY(!s.handle({{"cmd", "process"}, {"derivative", 3}})["ok"].toBool());
         r = s.handle({{"cmd", "process"}, {"clear", true}});
         QVERIFY(r["ok"].toBool());

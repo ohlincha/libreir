@@ -309,7 +309,9 @@ QJsonObject Session::state() const {
     if (!m_method.isEmpty())
         o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
                                   {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
-                                                           m_settings.toJson()}};
+                                                           m_settings.toJson() &&
+                                                       m_method["settings"].toObject()["zero_filling"].toInt(2) == m_ft.zeroFill &&
+                                                       m_method["settings"].toObject()["apodization"].toString("bh3") == m_ft.apodization}};
     o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint}};
     {
         QJsonObject h = health::evaluate(m_driver ? m_driver->kind() : QString(), m_connected && m_driver,
@@ -1351,6 +1353,8 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
         {
             QMutexLocker l(&m_mutex);
             m.settings = m_settings.toJson();
+            m.settings["zero_filling"] = m_ft.zeroFill;   // LibreIR's calculation: the user's to choose
+            m.settings["apodization"] = m_ft.apodization;
         }
         const bool labSave = r["lab"].toBool() || (r.contains("path") && inLab(r["path"].toString()));
         if (!m_admin && !labSave)   // a user's own method: the user's settings only
@@ -1368,7 +1372,10 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
         {
             QMutexLocker l(&m_mutex);
             m_method = toJson(m);
-            m_method["settings"] = m_settings.toJson();
+            QJsonObject now = m_settings.toJson();   // the calculation included
+            now["zero_filling"] = m_ft.zeroFill;
+            now["apodization"] = m_ft.apodization;
+            m_method["settings"] = now;
         }
         emit event({{"kind", "method"}, {"action", "saved"}, {"name", m.name}, {"path", m.path}});
         emit stateChanged();
@@ -1446,7 +1453,10 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
     {
         QMutexLocker l(&m_mutex);
         m_method = toJson(m);
-        m_method["settings"] = m_settings.toJson();   // as applied (anything missing from the file: as before)
+        QJsonObject applied = m_settings.toJson();   // as applied (anything missing from the file: as before)
+        applied["zero_filling"] = m_ft.zeroFill;
+        applied["apodization"] = m_ft.apodization;
+        m_method["settings"] = applied;
     }
     emit event({{"kind", "method"}, {"action", "loaded"}, {"name", m.name}, {"path", m.path}});
     emit stateChanged();

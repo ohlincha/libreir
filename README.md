@@ -15,6 +15,14 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
 
+## New in 0.8.2: the calculation in methods
+
+Zero filling and apodization are saved in user and lab methods and set again when a method is loaded (older methods
+keep the current choice). An experiment file's zero filling is taken over, and its apodization when it is
+Blackman-Harris 3-term; other apodizations are listed as left out. The derivative axis reads dA/d(cm⁻¹) and
+d²A/d(cm⁻¹)². Checked against spectrometer files recorded on Harry: zero filling 2, 4 and 8 with Blackman-Harris
+3-term match the instrument's own single channels to 6e-5 of full scale (RMS).
+
 ## New in 0.8.1: zero filling and apodization
 
 LibreIR computes the spectrum from the interferogram itself, so *Advanced settings → Calculation* now offers the zero

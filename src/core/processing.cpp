@@ -518,7 +518,7 @@ Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaksOut
                          .arg(p.derivative == 1 ? "1st" : "2nd").arg(w).arg(ord)
                          .arg((p.smooth > 0 ? QStringLiteral(" (the smoothing, in one step)") : QString()) +
                               (shortParts ? QStringLiteral("; none in parts shorter than that") : QString()));
-            label = p.derivative == 1 ? QStringLiteral("dA/dν̃") : QStringLiteral("d²A/dν̃²");
+            label = p.derivative == 1 ? QStringLiteral("dA/d(cm⁻¹)") : QStringLiteral("d²A/d(cm⁻¹)²");
             column = p.derivative == 1 ? "d_absorbance_per_cm-1" : "d2_absorbance_per_cm-2";
             arbitrary = true;
             derived = true;
