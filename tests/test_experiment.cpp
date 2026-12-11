@@ -58,8 +58,24 @@ private slots:
         QCOMPARE(s["low"].toDouble(), 550.0);
         QCOMPARE(s["high"].toDouble(), 4000.0);
         QVERIFY(m.note.contains("demo_acetone"));
+        QVERIFY(!s.contains("zero_filling") && !s.contains("apodization"));   // not in this file: LibreIR's defaults
         QString why;
         QVERIFY2(harry::validate(ScanSettings::fromJson(s, ScanSettings()), &why), qPrintable(why));
+    }
+
+    void calculation() {   // ZFF and APF: B3 (the only code seen in the files) is LibreIR's bh3; others left out
+        Method m;
+        QStringList left;
+        QString e;
+        QVERIFY(experimentToMethod(xpm({{"NSS", 16}, {"RES", 4.0}}, {}, {{"ZFF", "4"}, {"APF", "B3"}}, "x"), "a",
+                                   harry::allowedChoices(), &m, &left, &e));
+        QVERIFY2(left.isEmpty(), qPrintable(left.join(", ")));
+        QCOMPARE(m.settings["zero_filling"].toInt(), 4);
+        QCOMPARE(m.settings["apodization"].toString(), QString("bh3"));
+        QVERIFY(experimentToMethod(xpm({{"NSS", 16}, {"RES", 4.0}}, {}, {{"ZFF", "16"}, {"APF", "NG"}}, "x"), "b",
+                                   harry::allowedChoices(), &m, &left, &e));
+        QVERIFY(!m.settings.contains("zero_filling") && !m.settings.contains("apodization"));
+        QCOMPARE(left, QStringList({"zero filling 16", "apodization NG"}));
     }
 
     void otherInstrumentLeftOut() {   // Sally's DTGS.XPM: another bench's detector, aperture, velocity

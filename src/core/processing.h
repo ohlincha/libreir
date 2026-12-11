@@ -55,7 +55,7 @@ struct Peak {
 };
 
 // s processed (title and metadata kept): meta["processing"] the steps applied, as text (baseline included; a step
-// that could not be applied says why), meta["y_label"] for the plot ("A · area-normalised", "d²A/dν̃²"),
+// that could not be applied says why), meta["y_label"] for the plot ("A · area-normalised", "d²A/d(cm⁻¹)²"),
 // meta["y_column"] for CSV; with peaks, meta["peaks"] (text). peaks: those found, by decreasing wavenumber;
 // picked: whether peaks were searched for (false on a 1st derivative, a single channel ...).
 Spectrum process(const Spectrum& s, const Processing& p, QVector<Peak>* peaks = nullptr, bool* picked = nullptr);

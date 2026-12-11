@@ -160,6 +160,39 @@ private slots:
                 const double rms = std::sqrt(se / s.size()) / maxv;
                 qInfo().noquote() << QFileInfo(path).fileName() << QString::number(ifgType, 16) << "rms" << rms << "max" << me / maxv;
                 QVERIFY2(rms < 5e-4 && me / maxv < 3e-3, qPrintable(QStringLiteral("%1: rms %2").arg(path).arg(rms)));
+                // the other calculations against the same result: ZFF 4 and 8 on the shared points (every 2nd / 4th)
+                // must agree as closely; other windows show how far they move the single channel (information)
+                QStringList other;
+                for (int z : {4, 8}) {
+                    FtParams q = p;
+                    q.zeroFill = z;
+                    Spectrum t;
+                    QVERIFY2(singleChannel(*ifg, q, &t, &e), qPrintable(e));
+                    double sz = 0;
+                    int nz = 0;
+                    for (int i = 0; i < s.size(); ++i) {
+                        const double xi = s.x[i];
+                        const int j = int(std::lround((t.x.first() - xi) / (t.x.first() - t.x[1])));
+                        if (j < 0 || j >= t.size() || std::abs(t.x[j] - xi) > 1e-6) continue;
+                        sz += std::pow(t.y[j] - (*sc)[i], 2);
+                        ++nz;
+                    }
+                    QVERIFY(nz > s.size() / 2);
+                    const double rz = std::sqrt(sz / nz) / maxv;
+                    other << QStringLiteral("ZFF%1 %2").arg(z).arg(rz, 0, 'g', 3);
+                    QVERIFY2(rz < 5e-4, qPrintable(QStringLiteral("%1 ZFF %2: rms %3").arg(path).arg(z).arg(rz)));
+                }
+                for (const QString& a : FtOptions::apodizations()) {
+                    if (a == "bh3") continue;
+                    FtParams q = p;
+                    q.apodization = a;
+                    Spectrum t;
+                    QVERIFY2(singleChannel(*ifg, q, &t, &e), qPrintable(e));
+                    double sa = 0;
+                    for (int i = 0; i < s.size(); ++i) sa += std::pow(t.y[i] - (*sc)[i], 2);
+                    other << QStringLiteral("%1 %2").arg(a).arg(std::sqrt(sa / s.size()) / maxv, 0, 'g', 3);
+                }
+                qInfo().noquote() << "   " << f.param("APF").toString() << "ZFF" << f.param("ZFF").toString() << "|" << other.join(", ");
             }
         }
     }

@@ -137,6 +137,8 @@ private slots:
         QCOMPARE(m.note, QString("thin films, 4 mm"));
         QJsonObject userWant = want;   // a user's method: the user's settings only
         for (const QString& k : Session::adminSettings()) userWant.remove(k);
+        userWant["zero_filling"] = 2;   // and the calculation
+        userWant["apodization"] = "bh3";
         QCOMPARE(m.settings, userWant);
         // back to the defaults, then load it
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 10}, {"aperture_mm", 8}, {"low", 400}, {"high", 4000},
@@ -169,6 +171,46 @@ private slots:
         QVERIFY(list[1].toObject()["lab"].toBool());
         QVERIFY(s.handle({{"cmd", "method_load"}, {"name", "KBr pellet"}})["ok"].toBool());
         QVERIFY(s.state()["method"].toObject()["lab"].toBool());
+    }
+
+    void methodsKeepCalculation() {   // zero filling and apodization: saved in and loaded from user and lab methods
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setUser("Anna Berg", "anna-berg", false);
+        QJsonObject r = s.handle({{"cmd", "set"}, {"zero_filling", 4}, {"apodization", "happ-genzel"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QVERIFY(s.handle({{"cmd", "method_save"}, {"name", "Fine"}})["ok"].toBool());
+        Method m;
+        QString e;
+        QVERIFY(readMethod(dir.path() + "/anna-berg/methods/fine.json", &m, &e));
+        QCOMPARE(m.settings["zero_filling"].toInt(), 4);
+        QCOMPARE(m.settings["apodization"].toString(), QString("happ-genzel"));
+        QVERIFY(s.state()["method"].toObject()["matches_settings"].toBool());
+        s.handle({{"cmd", "set"}, {"zero_filling", 2}, {"apodization", "bh3"}});
+        QVERIFY(!s.state()["method"].toObject()["matches_settings"].toBool());
+        r = s.handle({{"cmd", "method_load"}, {"name", "Fine"}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QCOMPARE(s.state()["calculation"].toObject()["zero_filling"].toInt(), 4);
+        QCOMPARE(s.state()["calculation"].toObject()["apodization"].toString(), QString("happ-genzel"));
+        QVERIFY(s.state()["method"].toObject()["matches_settings"].toBool());
+        // a lab method
+        s.setUser("Admin", "admin", true);
+        s.handle({{"cmd", "set"}, {"zero_filling", 8}, {"apodization", "boxcar"}});
+        QVERIFY(s.handle({{"cmd", "method_save"}, {"name", "Lab fine"}, {"lab", true}})["ok"].toBool());
+        s.setUser("Anna Berg", "anna-berg", false);
+        s.handle({{"cmd", "set"}, {"zero_filling", 2}, {"apodization", "bh3"}});
+        QVERIFY(s.handle({{"cmd", "method_load"}, {"name", "Lab fine"}})["ok"].toBool());
+        QCOMPARE(s.state()["calculation"].toObject()["zero_filling"].toInt(), 8);
+        QCOMPARE(s.state()["calculation"].toObject()["apodization"].toString(), QString("boxcar"));
+        // an older method without them: the calculation stays as it is; a bad value is refused
+        m.settings.remove("zero_filling");
+        m.settings.remove("apodization");
+        QVERIFY(saveMethod(dir.path() + "/old.json", m, &e));
+        QVERIFY(s.handle({{"cmd", "method_load"}, {"path", dir.path() + "/old.json"}})["ok"].toBool());
+        QCOMPARE(s.state()["calculation"].toObject()["zero_filling"].toInt(), 8);
+        m.settings["zero_filling"] = 3;
+        QVERIFY(saveMethod(dir.path() + "/bad.json", m, &e));
+        QVERIFY(!s.handle({{"cmd", "method_load"}, {"path", dir.path() + "/bad.json"}})["ok"].toBool());
     }
 
     void adminSettings() {
