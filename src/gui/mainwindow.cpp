@@ -21,6 +21,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QSignalBlocker>
+#include <QFile>
 #include <QTextBrowser>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -1132,6 +1133,11 @@ void MainWindow::buildMenus() {
     m_userMenus << settings;
 
     auto* help = menuBar()->addMenu("&Help");
+    help->addAction("Instructions", QKeySequence::HelpContents, this, [this] { showHelp("instructions", "Instructions"); })
+        ->setObjectName("instructionsHelp");
+    help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); })
+        ->setObjectName("methodsHelp");
+    help->addSeparator();
     help->addAction("Network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
     help->addAction("Selene test…", this, &MainWindow::seleneTestDialog);
     help->addAction("About LibreIR", this, [this] {
@@ -1272,6 +1278,34 @@ void MainWindow::healthDialog() {   // not modal: Stop and the rest of the windo
     m_healthDlg->show();
     m_healthDlg->raise();
     m_healthDlg->activateWindow();
+}
+
+// Help ▸ Instructions / Methods and references: resources/help/<page>.html in a window of its own (one per page)
+void MainWindow::showHelp(const QString& page, const QString& title) {
+    if (QDialog* open = m_help.value(page)) {
+        open->show();
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    QFile f(QStringLiteral(":/help/%1.html").arg(page));
+    if (!f.open(QIODevice::ReadOnly)) return;
+    auto* d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setObjectName("help-" + page);
+    d->setWindowTitle(title);
+    m_help[page] = d;
+    auto* l = new QVBoxLayout(d);
+    auto* b = new QTextBrowser;
+    b->setObjectName("helpText");
+    b->setOpenExternalLinks(true);
+    b->setHtml(QString::fromUtf8(f.readAll()));
+    l->addWidget(b, 1);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    l->addWidget(bb);
+    d->resize(760, std::min(780, int(height() * 0.95)));
+    d->show();
 }
 
 void MainWindow::showNetworkHelp() {
