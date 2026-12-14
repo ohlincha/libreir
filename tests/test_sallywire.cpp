@@ -5,6 +5,7 @@
 
 #include <QtTest>
 #include <cmath>
+#include <functional>
 
 using namespace ir;
 using namespace ir::sally;
@@ -321,6 +322,118 @@ private slots:
         QVERIFY2(e.contains("no data"), qPrintable(e));
         sim->setScanCut(100);
         QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+    }
+
+    void gainsWithoutAList() {   // Sally's own set-up file has no gain list: the built-in one, codes as recorded
+        BoardFiles f;
+        f.options = QByteArray(kSally).replace("[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@\nENABLED=1\n", "");
+        QVERIFY(!f.options.contains("SGN"));
+        auto w = std::make_unique<WireSimulator>(0.0, 15798.0);
+        WireSimulator* sim = w.get();
+        SallyWireBench b(std::move(w), f, nullptr);
+        QCOMPARE(b.choices().value("GNS").size(), 9);   // automatic, x1 ... x128
+        ScanSettings s = b.defaults();
+        QCOMPARE(s.gainSample, 8);
+        QString e;
+        QVERIFY2(b.connectBench(nullptr, &e), qPrintable(e));
+        std::atomic_bool stop{false};
+        QVERIFY2(b.checkSignal(s, {}, stop, 1, &e), qPrintable(e));
+        QCOMPARE(sim->settings().value("GNS"), QString("3"));   // x8, as recorded
+        s.gainSample = 16;
+        Bench::Run run;
+        run.sample = true;
+        s.scans = 1;
+        Spectrum sc;
+        QVERIFY2(b.measure(s, run, {}, stop, nullptr, &sc, &e), qPrintable(e));
+        QCOMPARE(sim->settings().value("GNS"), QString("4"));   // x16, as recorded
+    }
+
+    // today's whole recorded session (2026-12-14, the link sniffer): the same settings in the same order must give
+    // exactly the commands the vendor software sent (the simulator passes its self-test at once: TST twice, not 4x)
+    void replayRecordedSession() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        QCOMPARE(sim->commands(), (QStringList{"CHK501=0", "VSN"}));
+        std::atomic_bool stop{false};
+        int from = 2;
+        auto next = [&]() {
+            const QStringList c = sim->commands().mid(from);
+            from = int(sim->commands().size());
+            return c.join(' ');
+        };
+        const ScanSettings d = b->defaults();
+        auto run = [&](bool sample, const std::function<void(ScanSettings&)>& change, int scans = 8) {
+            ScanSettings s = d;
+            s.scans = scans;
+            s.samplePosition = 1;
+            change(s);
+            Bench::Run r;
+            r.sample = sample;
+            Spectrum sc;
+            QVERIFY2(b->measure(s, r, {}, stop, nullptr, &sc, &e), qPrintable(e));
+        };
+        ScanSettings cs = d;
+        cs.samplePosition = 1;
+        QVERIFY2(b->checkSignal(cs, {}, stop, 3, &e), qPrintable(e));
+        QCOMPARE(next(), QString("TST TST APT=15 CHN=1 DTC=1 LPF=1 SRC=0 VEL=6 GNS=3 SGP=0 SGW=0 XAS=2 SAS=7096 SNR=1 SCM=4 "
+                                 "GNS=3 SGP=0 SGW=0 RDY SCL=2000 TBW"));
+        run(false, [](ScanSettings&) {});
+        QCOMPARE(next(), QString("TST TST SGP=3467 SGW=175 SAS=4542 SNR=0 SCM=3 SGP=3467 SGW=175 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(true, [](ScanSettings&) {});
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(false, [](ScanSettings& s) { s.resolution = 16; });
+        QCOMPARE(next(), QString("TST TST SGP=801 SAS=7208 SNR=0 SGP=801 SGW=175 RDY SCL=1777 TBW"));
+        run(true, [](ScanSettings& s) { s.resolution = 16; });
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY TBW"));
+        run(false, [](ScanSettings& s) { s.velocity = "5.0"; });
+        QCOMPARE(next(), QString("TST TST VEL=4 SGP=3467 SAS=4542 SNR=0 SGP=3467 SGW=175 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(true, [](ScanSettings& s) { s.velocity = "5.0"; });
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(false, [](ScanSettings&) {});
+        QCOMPARE(next(), QString("TST TST VEL=6 SNR=0 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(true, [](ScanSettings&) {}, 16);
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(false, [](ScanSettings& s) { s.apertureUm = 6000; });
+        QCOMPARE(next(), QString("TST TST APT=10 SNR=0 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(true, [](ScanSettings& s) { s.apertureUm = 6000; });
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(false, [](ScanSettings&) {});
+        QCOMPARE(next(), QString("TST TST APT=15 SNR=0 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(true, [](ScanSettings& s) { s.gainSample = 16; });
+        QCOMPARE(next(), QString("TST TST GNS=4 SNR=1 GNS=4 RDY SCL=7109 TBW LSO SCL=2000"));
+        run(false, [](ScanSettings&) {});
+        QCOMPARE(next(), QString("TST TST GNS=3 SNR=0 GNS=3 RDY SCL=7109 TBW LSO SCL=2000"));
+        // a 16-scan sample stopped after 9 scans: four pairs, a lone forward scan, E0, then the normal end
+        const QByteArray before = sim->bytesSent();
+        {
+            ScanSettings s = d;
+            s.scans = 16;
+            s.samplePosition = 1;
+            Bench::Run r;
+            r.sample = true;
+            Spectrum sc;
+            QVERIFY2(b->measure(s, r, [&](int done, int, const BenchStatus&) { if (done == 9) stop = true; }, stop, nullptr, &sc, &e), qPrintable(e));
+            stop = false;
+            QCOMPARE(sc.meta["scans"].toInt(), 9);
+        }
+        QCOMPARE(next(), QString("TST TST SNR=1 RDY SCL=7109 TBW LSO SCL=2000"));
+        QCOMPARE(sim->bytesSent().mid(before.size()), QByteArray("\xe0\x78\xe0\x78\xe0\x78\xe0\x78\xe0\x78\xe0", 11));
+        // aborted (position 2): the same end, nothing kept
+        {
+            ScanSettings s = d;
+            s.scans = 16;
+            s.samplePosition = 2;
+            std::atomic_bool abort{false};
+            Bench::Run r;
+            r.sample = true;
+            r.abort = &abort;
+            Spectrum sc;
+            QVERIFY(!b->measure(s, r, [&](int done, int, const BenchStatus&) { if (done == 9) abort = true; }, stop, nullptr, &sc, &e));
+            QCOMPARE(e, QString("aborted"));
+        }
+        QCOMPARE(next(), QString("TST TST SNR=2 RDY SCL=7109 TBW LSO SCL=2000"));
     }
 
     void automaticGain() {   // one 2000-fringe scan at gain 1 first, then the run at the gain found
