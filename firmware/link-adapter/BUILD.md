@@ -36,7 +36,7 @@ g50 is free.
 
 Flash `libreir_link-pico2.uf2` (link adapter 0.3 or later): hold BOOTSEL while plugging in and copy the file to the
 RP2350 drive. If the Pico still runs the link sniffer, its port opened at 1200 baud also restarts it into flash
-mode. The adapter answers `V` with its name; LibreIR shows it under Connect.
+mode. The adapter answers `V` with its name (LibreIR's driver for it is not written yet).
 
 ## 4. Bench test without the bench
 
