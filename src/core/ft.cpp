@@ -91,9 +91,20 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     // where the zero path difference is (the largest point of the first sweep): near the middle, a double-sided sweep
     // (the window over the whole sweep, as before: the vendor software's results); near an end, a single-sided one
     // (the window centred on it, as wide as its longer side; the transform sized for that side mirrored)
-    int z0 = 0;
-    for (int i = 0; i < len; ++i)
-        if (std::abs(ifg[i]) > std::abs(ifg[z0])) z0 = i;
+    // the largest point of a sweep, near its nominal ZPD if one is given
+    auto peakOf = [&](const float* h, int nominal) {
+        int lo = 0, hi = len - 1;
+        if (nominal >= 0) {
+            lo = std::clamp(nominal - p.zpdSearch, 0, len - 1);
+            hi = std::clamp(nominal + p.zpdSearch, 0, len - 1);
+        }
+        int z = lo;
+        for (int i = lo; i <= hi; ++i)
+            if (std::abs(h[i]) > std::abs(h[z])) z = i;
+        return z;
+    };
+    auto nominalOf = [&](int sweep) { return p.zpd < 0 ? -1 : (sweep % 2 == 0 ? std::min(p.zpd, len - 1) : std::max(0, len - 1 - p.zpd)); };
+    const int z0 = p.zpd >= 0 ? std::min(p.zpd, len - 1) : peakOf(ifg.constData(), -1);
     const bool oneSided = std::abs(z0 - (len - 1) / 2.0) > len / 4.0;
     const int half = std::max(z0, len - 1 - z0), span = oneSided ? 2 * half + 1 : len;
     const int N = p.zeroFill == 1 ? nextPow2(span) / 2 : nextPow2(span) * (p.zeroFill / 2);
@@ -112,12 +123,9 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     }
     for (int s = 0; s < sweeps; ++s) {
         const float* h = ifg.constData() + s * len;
-        int z = 0;
+        const int z = peakOf(h, nominalOf(s));
         double mean = 0;
-        for (int i = 0; i < len; ++i) {
-            mean += h[i];
-            if (std::abs(h[i]) > std::abs(h[z])) z = i;
-        }
+        for (int i = 0; i < len; ++i) mean += h[i];
         mean /= len;
         if (oneSided) {   // each sweep's own zero path difference (a backward sweep has it at the other end)
             const int hs = std::max(1, std::max(z, len - 1 - z));

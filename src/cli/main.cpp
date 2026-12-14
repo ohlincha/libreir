@@ -192,7 +192,9 @@ int main(int argc, char** argv) {
     s.setPollInterval(0);
     if (args.contains("time_scale")) s.setSimTimeScale(args["time_scale"].toDouble(1));
     if (args.contains("host") && cmd != "connect") {
-        QJsonObject r = s.handle({{"cmd", "connect"}, {"host", args["host"].toString()}});
+        QJsonObject c{{"cmd", "connect"}, {"host", args["host"].toString()}};
+        if (args.contains("files")) c["files"] = args["files"];   // Sally's set-up folder
+        QJsonObject r = s.handle(c);
         if (!r["ok"].toBool()) return fail(r["error"].toString());
         s.waitIdle(60000);
         if (!s.isConnected()) return fail("connect: " + s.state()["last_error"].toString());

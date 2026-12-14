@@ -5,8 +5,10 @@
 
 #include <QDateTime>
 #include <QJsonArray>
+#include <QMutexLocker>
 #include <QSerialPort>
 #include <QSerialPortInfo>
+#include <QSet>
 #include <QThread>
 #include <QtEndian>
 #include <algorithm>
@@ -21,7 +23,7 @@ bool fail(QString* e, const QString& m) {
 }
 QByteArray le16(int v) {
     QByteArray b(2, 0);
-    qToLittleEndian<quint16>(quint16(v), b.data());
+    qToLittleEndian<quint16>(quint16(std::clamp(v, 0, 65535)), b.data());
     return b;
 }
 QByteArray le32(quint32 v) {
@@ -56,12 +58,14 @@ bool AdapterWire::open(QString* error) {
     if (!m_port->open(QIODevice::ReadWrite)) return fail(error, QStringLiteral("Cannot open %1: %2").arg(m_name, m_port->errorString()));
     m_port->setDataTerminalReady(true);
     m_port->clear();
+    m_lost = false;
     QByteArray v;
     int st = 0;
     if (!frame('V', {}, 2000, -1, &v, &st, error) || !QString::fromLatin1(v).contains("link adapter"))
         return fail(error, QStringLiteral("No link adapter answers on %1 (flash it with the LibreIR link adapter firmware).").arg(m_name));
     m_version = QString::fromLatin1(v);
     if (!frame('L', QByteArray(1, 0), 2000, 0, nullptr, &st, error)) return false;   // listen to the cable, not to itself
+    if (st != 0) return fail(error, QStringLiteral("The link adapter refused to leave its loopback test."));
     return true;
 }
 
@@ -80,22 +84,32 @@ bool AdapterWire::readExactly(int n, QByteArray* out, int timeoutMs) {
     return true;
 }
 
-// one frame: the answer letter is the command's in lower case, then the status (for 'V' the text's length);
-// replyLen: bytes after a status 0 (-1: 'V')
-bool AdapterWire::frame(char cmd, const QByteArray& payload, int timeoutMs, int replyLen, QByteArray* reply, int* status,
+bool AdapterWire::frame(char cmd, const QByteArray& payload, int hostWaitMs, int replyLen, QByteArray* reply, int* status,
                         QString* error) {
-    if (!m_port || !m_port->isOpen()) return fail(error, QStringLiteral("The link adapter is not open."));
+    if (!m_port || !m_port->isOpen() || m_lost)
+        return fail(error, QStringLiteral("The link adapter is not open (connect again)."));
     QByteArray f(1, cmd);
     f += le16(int(payload.size()));
     f += payload;
-    if (m_port->write(f) != f.size() || !m_port->waitForBytesWritten(2000))
-        return fail(error, QStringLiteral("Cannot write to the link adapter."));
+    if (m_port->write(f) != f.size()) return fail(error, QStringLiteral("Cannot write to the link adapter."));
+    QElapsedTimer w;
+    w.start();
+    while (m_port->bytesToWrite() > 0) {   // all of it out before waiting for the answer
+        if (w.elapsed() > 3000 || !m_port->waitForBytesWritten(int(3000 - w.elapsed())))
+            return fail(error, QStringLiteral("Cannot write to the link adapter."));
+    }
+    // an answer that does not come whole leaves the USB stream out of step: nothing more until reopened
+    auto lostIt = [&]() {
+        m_lost = true;
+        m_port->close();
+        return fail(error, QStringLiteral("The link adapter stopped answering (unplug it, plug it in and connect again)."));
+    };
     QByteArray head;
-    if (!readExactly(2, &head, timeoutMs + 2000)) return fail(error, QStringLiteral("The link adapter does not answer."));
-    if (head[0] != char(cmd | 0x20)) return fail(error, QStringLiteral("Unexpected answer from the link adapter."));
+    if (!readExactly(2, &head, hostWaitMs)) return lostIt();
+    if (head[0] != char(cmd | 0x20)) return lostIt();
     if (replyLen < 0) {
         QByteArray t;
-        if (!readExactly(quint8(head[1]), &t, 1000)) return fail(error, QStringLiteral("The link adapter does not answer."));
+        if (!readExactly(quint8(head[1]), &t, 1000)) return lostIt();
         if (reply) *reply = t;
         *status = 0;
         return true;
@@ -103,7 +117,7 @@ bool AdapterWire::frame(char cmd, const QByteArray& payload, int timeoutMs, int 
     *status = quint8(head[1]);
     if (*status == 0 && replyLen > 0) {
         QByteArray b;
-        if (!readExactly(replyLen, &b, timeoutMs + 2000)) return fail(error, QStringLiteral("The link adapter does not answer."));
+        if (!readExactly(replyLen, &b, 5000)) return lostIt();
         if (reply) *reply = b;
     }
     return true;
@@ -111,24 +125,43 @@ bool AdapterWire::frame(char cmd, const QByteArray& payload, int timeoutMs, int 
 
 bool AdapterWire::send(const QByteArray& bytes, QString* error) {
     for (int o = 0; o < bytes.size(); o += 4096) {   // the adapter takes at most 4096 bytes per write
+        const QByteArray part = bytes.mid(o, 4096);
         int st = 0;
-        if (!frame('W', bytes.mid(o, 4096), 1000, 0, nullptr, &st, error)) return false;
+        // each byte acknowledged within 200 ms or the write ends with status 1
+        if (!frame('W', part, 3000 + int(part.size()), 0, nullptr, &st, error)) return false;
         if (st == 1) return fail(error, QStringLiteral("Sally did not acknowledge a byte (is the bench on, the cable in?)."));
         if (st != 0) return fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
     }
     return true;
 }
 
-bool AdapterWire::receive(int n, QByteArray* out, int timeoutMs, QString* error) {
+bool AdapterWire::receive(int n, QByteArray* out, int timeoutMs, QString* error, bool* timedOut) {
     out->clear();
+    if (timedOut) *timedOut = false;
     while (out->size() < n) {   // the adapter sends at most 16384 bytes per answer
         const int part = qMin(n - int(out->size()), 16384);
-        QByteArray b;
-        int st = 0;
-        if (!frame('R', le32(quint32(part)) + le16(qMin(timeoutMs, 65535)), timeoutMs, part, &b, &st, error)) return false;
-        if (st == 1) return fail(error, QStringLiteral("Sally sent fewer bytes than expected."));
-        if (st != 0) return fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
-        *out += b;
+        // the adapter's wait (at most 65535 ms) runs from the last byte; bytes that came stay waiting if not enough
+        // came, so a longer wait is several reads; the host allows for the stream (Sally: >= 40 kB/s) on top
+        int left = std::max(0, timeoutMs);
+        for (;;) {
+            const int t = std::min(left, 60000);
+            QByteArray b;
+            int st = 0;
+            if (!frame('R', le32(quint32(part)) + le16(t), t + part / 20 + 3000, part, &b, &st, error)) return false;
+            if (st == 0) {
+                *out += b;
+                break;
+            }
+            if (st == 1 && left > t) {
+                left -= t;
+                continue;
+            }
+            if (st == 1) {
+                if (timedOut) *timedOut = true;
+                return fail(error, QStringLiteral("Sally sent fewer bytes than expected."));
+            }
+            return fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
+        }
     }
     return true;
 }
@@ -136,20 +169,22 @@ bool AdapterWire::receive(int n, QByteArray* out, int timeoutMs, QString* error)
 bool AdapterWire::waiting(int* n, QString* error) {
     QByteArray r;
     int st = 0;
-    if (!frame('A', {}, 1000, 4, &r, &st, error) || st != 0) return fail(error, QStringLiteral("The link adapter does not answer."));
+    if (!frame('A', {}, 2000, 4, &r, &st, error)) return false;
+    if (st != 0) return fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
     *n = int(qFromLittleEndian<quint32>(r.constData()));
     return true;
 }
 
 bool AdapterWire::clear(QString* error) {
     int st = 0;
-    return frame('X', {}, 1000, 0, nullptr, &st, error) && (st == 0 || fail(error, QStringLiteral("The link adapter reported an error.")));
+    if (!frame('X', {}, 2000, 0, nullptr, &st, error)) return false;
+    return st == 0 || fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
 }
 
 bool AdapterWire::pinVolts(int pin, double* volts, QString* error) {
     QByteArray r;
     int st = 0;
-    if (!frame('G', QByteArray(1, char(pin)), 1000, 2, &r, &st, error)) return false;
+    if (!frame('G', QByteArray(1, char(pin)), 2000, 2, &r, &st, error)) return false;
     if (st != 0) return fail(error, QStringLiteral("The link adapter cannot read pin %1.").arg(pin));
     *volts = qFromLittleEndian<quint16>(r.constData()) / 1000.0;
     return true;
@@ -158,14 +193,15 @@ bool AdapterWire::pinVolts(int pin, double* volts, QString* error) {
 bool AdapterWire::errorCounts(quint32 counts[4], QString* error) {
     QByteArray r;
     int st = 0;
-    if (!frame('E', {}, 1000, 16, &r, &st, error) || st != 0) return fail(error, QStringLiteral("The link adapter does not answer."));
+    if (!frame('E', {}, 2000, 16, &r, &st, error)) return false;
+    if (st != 0) return fail(error, QStringLiteral("The link adapter reported an error (%1).").arg(st));
     for (int i = 0; i < 4; ++i) counts[i] = qFromLittleEndian<quint32>(r.constData() + 4 * i);
     return true;
 }
 
 // ======================================================================= the simulated bench
 
-WireSimulator::WireSimulator(double timeScale, double laser) : m_scale(timeScale > 0 ? timeScale : 1.0), m_laser(laser) {
+WireSimulator::WireSimulator(double timeScale, double laser) : m_scale(timeScale >= 0 ? timeScale : 1.0), m_laser(laser) {
     m_clock.start();
 }
 
@@ -186,18 +222,29 @@ bool WireSimulator::send(const QByteArray& bytes, QString*) {
             }
             continue;
         }
+        if (c != 0xc8 && c != 0xa8) m_sent.append(char(c));   // the command framing left out
+        if (m_pendingE0) {   // E0 at the end of the last write: 78 now makes it a start
+            m_pendingE0 = false;
+            if (c == 0x78) {
+                startScans();
+                continue;
+            }
+        }
         switch (c) {
         case 0xc8: m_inCommand = true; m_cmd.clear(); break;
-        case 0xa8: queue(m_pendingReply, 1); m_pendingReply.clear(); break;
+        case 0xa8: queue(m_pendingReply, 6.0 * m_pendingReply.size()); m_pendingReply.clear(); break;
         case 0x88: queue("1\r", 0.1); break;
         case 0xd8: queue(QByteArray(1, char(0xd8)), 0.1); break;
         case 0xb0: queue("TC VSN 1.86\r\r", 0.1); break;
         case 0xe0:
+            // stop scanning: what has not arrived yet does not come
+            while (!m_chunks.empty() && m_chunks.back().readyMs > now()) m_chunks.pop_back();
             if (i + 1 < bytes.size() && quint8(bytes[i + 1]) == 0x78) {
+                m_sent.append(char(0x78));
                 ++i;
                 startScans();
-            } else {   // stop scanning: what has not arrived yet does not come
-                while (!m_chunks.empty() && m_chunks.back().readyMs > now()) m_chunks.pop_back();
+            } else if (i + 1 == bytes.size()) {
+                m_pendingE0 = true;
             }
             break;
         default: break;   // B3 and anything else: acknowledged, nothing more
@@ -207,13 +254,15 @@ bool WireSimulator::send(const QByteArray& bytes, QString*) {
 }
 
 void WireSimulator::command(const QString& text) {
+    static const QSet<QString> kSettings = {"APT", "CHN", "DTC", "LPF", "SRC", "VEL", "GNS", "SGP", "SGW", "XAS",
+                                            "SAS", "SNR", "SCM", "SCL", "CHK501"};
     m_commands << text;
     double ms = 2;   // as recorded: VSN/TST ~2 ms, mechanical settings seconds
-    QByteArray answer;
+    QByteArray answer, status = "00";
     const QString key = text.section('=', 0, 0), value = text.section('=', 1);
-    if (text.contains('=')) {
+    if (text.contains('=') && kSettings.contains(key)) {
         const bool changed = m_params.value(key) != value;
-        if (key == "APT" && changed) ms = 7000;
+        if (key == "APT" && changed) ms = 8700;
         else if (key == "CHN" && changed) ms = 4000;
         else if (key == "DTC" && changed) ms = 20000;
         else if (key == "SRC" && changed) ms = 1400;
@@ -228,30 +277,32 @@ void WireSimulator::command(const QString& text) {
         answer = "RDY1";
     } else if (text == "LSO") {
         answer = "LSO0";
+    } else if (text == "TBW") {
+    } else {
+        status = "01";   // not a command the bench was seen to take
     }
     queue(QByteArray(1, 0), ms);
-    m_pendingReply = "STA\r00\r" + (answer.isEmpty() ? QByteArray() : "ANS\r" + answer + "\r");
+    m_pendingReply = "STA\r" + status + "\r" + (answer.isEmpty() ? QByteArray() : "ANS\r" + answer + "\r");
 }
 
-// one scan: a centreburst where the scan start puts it, the source's band shape (and a sample's bands), noise
+// one scan: a centreburst where the scan start puts it, the source's band shape (and a sample's bands), the gain, the
+// gain switch (x8 outside its window), noise
 QByteArray WireSimulator::scan(bool backward) {
-    const bool full = m_params.value("XAS", "2") == "2";
-    const int k = full ? 2 : 1;
-    const int values = m_params.value("SCL", "2000").toInt() * k;
-    const int base = m_base;
-    const int zpd = std::clamp((base - m_params.value("SAS", QString::number(base - 1001)).toInt()) * k, 0, values - 1);
-    const QString key = QStringLiteral("%1/%2/%3/%4").arg(values).arg(k).arg(zpd).arg(m_sample);
+    const int values = m_params.value("SCL", "2000").toInt() * 2;
+    const int zpd = std::clamp((m_base - m_params.value("SAS", QString::number(m_base - 1001)).toInt()) * 2, 0, values - 1);
+    const bool sample = m_sample;
+    const QString key = QStringLiteral("%1/%2/%3").arg(values).arg(zpd).arg(sample);
     if (!m_ifgCache.contains(key)) {
         int n = 1024;
         while (n < 2 * values) n *= 2;
         QVector<cplx> a(n);
-        const double dnu = k * m_laser / n;   // cm-1 per bin
+        const double dnu = 2 * m_laser / n;   // cm-1 per bin (two values per laser fringe)
         for (int j = 1; j < n / 2; ++j) {
             const double nu = j * dnu;
             if (nu < 450 || nu > 5000) continue;
             double b = std::exp(-std::pow((nu - 1900) / 1400, 2)) * (1 - std::exp(-(nu - 450) / 150));
             b *= 1 - 0.25 * std::exp(-std::pow((nu - 2350) / 12, 2));   // CO2
-            if (m_sample)
+            if (sample)
                 for (auto [c, w, d] : {std::tuple{2920.0, 15.0, 0.6}, {2850.0, 12.0, 0.5}, {1730.0, 10.0, 0.7},
                                        {1450.0, 12.0, 0.4}, {1100.0, 25.0, 0.5}})
                     b *= 1 - d * std::exp(-std::pow((nu - c) / w, 2));
@@ -269,28 +320,33 @@ QByteArray WireSimulator::scan(bool backward) {
     }
     const QVector<float>& ifg = m_ifgCache[key];
     const double gain = std::pow(2.0, m_params.value("GNS", "3").toInt());
+    const int ws = m_params.value("SGP", "0").toInt() * 2, ww = m_params.value("SGW", "0").toInt() * 2;
     QByteArray out(2 * ifg.size(), 0);
     for (int i = 0; i < ifg.size(); ++i) {
+        const int at = backward ? int(ifg.size()) - 1 - i : i;   // the position along the scan
+        const double sw = ww > 0 && (at < ws || at >= ws + ww) ? 8.0 : 1.0;
         m_noise = m_noise * 1664525u + 1013904223u;
         const double noise = (double((m_noise >> 8) & 0xffff) / 65536.0 - 0.5) * 24;
-        const int v = int(std::clamp(std::lround(ifg[backward ? ifg.size() - 1 - i : i] * 1500 * gain + noise), -32768L, 32767L));
-        qToLittleEndian<qint16>(qint16(v), out.data() + 2 * i);
+        const long v = std::lround((ifg[at] * 1500 * gain + noise / 8) * sw);
+        qToLittleEndian<qint16>(qint16(std::clamp(v, -32768L, 32767L)), out.data() + 2 * i);
     }
     return out;
 }
 
 void WireSimulator::startScans() {
     const bool both = m_params.value("SCM") == "3";   // forward-backward: a forward and a backward scan
-    const int values = m_params.value("SCL", "2000").toInt() * (m_params.value("XAS", "2") == "2" ? 2 : 1);
+    const int fringes = m_params.value("SCL", "2000").toInt();
     const double kHz = QMap<QString, double>{{"4", 5}, {"5", 7.5}, {"6", 10}, {"7", 20}, {"8", 40}}.value(m_params.value("VEL", "6"), 10);
-    const double scanMs = values / (2 * kHz);   // two values per laser fringe; kHz fringes per millisecond
+    const double scanMs = fringes / kHz;   // kHz laser fringes per millisecond
     ++m_scansStarted;
     queue(scan(false), 145 + scanMs);
     if (both) queue(scan(true), 150 + scanMs);
+    if (m_stray) queue(QByteArray(1, char(0xff)), 1);   // after the scans of this start
 }
 
-bool WireSimulator::receive(int n, QByteArray* out, int timeoutMs, QString* error) {
+bool WireSimulator::receive(int n, QByteArray* out, int timeoutMs, QString* error, bool* timedOut) {
     out->clear();
+    if (timedOut) *timedOut = false;
     QElapsedTimer t;
     t.start();
     for (;;) {
@@ -300,7 +356,20 @@ bool WireSimulator::receive(int n, QByteArray* out, int timeoutMs, QString* erro
             ready += int(c.bytes.size());
         }
         if (ready >= n) break;
-        if (t.elapsed() > qint64(timeoutMs) + 50) return fail(error, QStringLiteral("Sally sent fewer bytes than expected."));
+        // the wait runs from the last byte: a chunk still on its way counts as coming (its bytes stream in)
+        int coming = 0;
+        bool streaming = false;
+        for (const Chunk& c : m_chunks) {
+            coming += int(c.bytes.size());
+            if (coming >= n) {
+                streaming = true;
+                break;
+            }
+        }
+        if (!streaming && t.elapsed() > qint64(timeoutMs) + 50) {
+            if (timedOut) *timedOut = true;
+            return fail(error, QStringLiteral("Sally sent fewer bytes than expected."));
+        }
         QThread::msleep(1);
     }
     while (out->size() < n) {
@@ -357,8 +426,7 @@ ScanSettings SallyWireBench::defaults() const {
     s.low = 400;
     s.high = 4000;
     s.wantedHigh = 8000;
-    const QString x8 = code("GNS", "8").isEmpty() ? QString() : QStringLiteral("8");
-    s.gainSample = s.gainBackground = x8.isEmpty() ? 1 : 8;
+    s.gainSample = s.gainBackground = code("GNS", "8").isEmpty() ? 1 : 8;
     if (!code("LPF", "1").isEmpty()) s.lowPass = "1";
     s.gainSwitch = true;
     s.gainSwitchWidth = 350;
@@ -369,6 +437,8 @@ ScanSettings SallyWireBench::defaults() const {
 bool SallyWireBench::validate(const ScanSettings& s, QString* why) const {
     if (!SallyBench::validate(s, why)) return false;
     if (s.gainSample < 0 || s.gainBackground < 0) return fail(why, QStringLiteral("gain: choose a fixed gain (automatic gain is not available on Sally yet)"));
+    if (s.acquisition != "DD") return fail(why, QStringLiteral("acquisition: double sided, forward-backward (the only mode available on Sally yet)"));
+    if (!fullLaser(s)) return fail(why, QStringLiteral("high limit: above %1 cm-1 (the full laser range, the only one available on Sally yet)").arg(laserFor(1) / 2, 0, 'f', 0));
     return true;
 }
 
@@ -383,21 +453,27 @@ void SallyWireBench::setSimSample(bool in) {
 
 void SallyWireBench::setSimFault(const QString& f) {
     if (!m_wire->isSimulated()) return;
+    QMutexLocker l(&m_healthMx);
+    m_simFault = f;
     m_simFaultText = f == "warning" ? QStringLiteral("Scanner in adjust mode") : f == "error" ? QStringLiteral("Laser A missing") : QString();
 }
 
 QJsonObject SallyWireBench::healthReport() const {
+    QMutexLocker l(&m_healthMx);
     QStringList faults = m_answers;
     if (!m_simFaultText.isEmpty()) faults << m_simFaultText;
-    return {{"faults", QJsonArray::fromStringList(faults)}, {"checked", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    return {{"faults", QJsonArray::fromStringList(faults)},
+            {"checked", m_checked.isValid() ? m_checked.toString(Qt::ISODate) : QString()}};
 }
 
 bool SallyWireBench::checkHealth(QString* error) {
     if (!m_started) return fail(error, QStringLiteral("Sally is not connected."));
     QString a;
     if (!command("TST", &a, error)) return false;
+    QMutexLocker l(&m_healthMx);
     m_answers.clear();
     if (a != "TST0") m_answers << QStringLiteral("Self-test: %1").arg(a);
+    m_checked = QDateTime::currentDateTime();
     return true;
 }
 
@@ -407,20 +483,38 @@ bool SallyWireBench::status(BenchStatus* st, QString*) {
     return true;
 }
 
+void SallyWireBench::lost(const QString& why) {
+    m_started = false;
+    m_sent.clear();
+    if (m_log) m_log->error("Sally: " + why + " (connect again)");
+}
+
+int SallyWireBench::switchFactor() const {
+    for (const Choice& c : m_choices.value("GSG"))
+        if (c.name.trimmed().compare("ON", Qt::CaseInsensitive) == 0 && c.code.toInt() > 1) return c.code.toInt();
+    return 8;   // Sally's set-up file: OFF = 1, ON = 8
+}
+
+// bytes the bench sent that nobody asked for: taken and logged, with a bounded wait for quiet
 bool SallyWireBench::drain(int quietMs, QString* error) {
-    QElapsedTimer quiet;
+    QElapsedTimer quiet, all;
     quiet.start();
+    all.start();
+    int dropped = 0;
     while (quiet.elapsed() < quietMs) {
+        if (all.elapsed() > 5000) return fail(error, QStringLiteral("Sally keeps sending (the scans do not stop)."));
         int n = 0;
         if (!m_wire->waiting(&n, error)) return false;
         if (n > 0) {
             QByteArray junk;
-            if (!m_wire->receive(n, &junk, 200, error)) return false;
+            if (!m_wire->receive(n, &junk, 500, error)) return false;
+            dropped += n;
             quiet.restart();
         } else {
             QThread::msleep(m_wire->isSimulated() ? 1 : 5);
         }
     }
+    if (dropped && m_log) m_log->note(QStringLiteral("Sally: %1 byte(s) after the scans dropped").arg(dropped));
     return true;
 }
 
@@ -430,40 +524,51 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     if (!m_wire->waiting(&stray, error)) return false;
     if (stray > 0) {
         QByteArray junk;
-        if (!m_wire->receive(stray, &junk, 200, error)) return false;
+        if (!m_wire->receive(stray, &junk, 500, error)) return false;
         if (m_log) m_log->note(QStringLiteral("Sally: %1 stray byte(s) before %2 dropped").arg(stray).arg(text));
     }
     if (m_log) m_log->data("out", text.toLatin1());
     if (!m_wire->send("\xc8" + text.toLatin1() + "\r", error)) return false;
     QByteArray done;
-    if (!m_wire->receive(1, &done, waitMs, error) || done != QByteArray(1, 0))
-        return fail(error, QStringLiteral("Sally did not finish %1 in time.").arg(text));
+    bool late = false;
+    if (!m_wire->receive(1, &done, waitMs, error, &late))
+        return late ? fail(error, QStringLiteral("Sally did not finish %1 in time.").arg(text)) : false;
+    if (done != QByteArray(1, 0))
+        return fail(error, QStringLiteral("Sally answered %1 with 0x%2 instead of done.").arg(text).arg(quint8(done[0]), 2, 16, QChar('0')));
     if (!m_wire->send("\xa8", error)) return false;
-    // the reply: lines ended by 0D, a character every 6 ms at worst
-    QList<QByteArray> lines;
-    QByteArray line;
-    for (;;) {
-        QByteArray c;
-        const bool more = lines.size() >= 2 ? m_wire->receive(1, &c, 120, nullptr) : m_wire->receive(1, &c, 2000, error);
-        if (!more) {
-            if (lines.size() >= 2) break;   // STA and its status: no ANS
-            return fail(error, QStringLiteral("Sally's answer to %1 is incomplete.").arg(text));
+    // the reply: STA 0D status 0D [ANS 0D reply 0D], a character every ~6 ms at worst; first is the first byte
+    QElapsedTimer all;
+    all.start();
+    auto line = [&](QByteArray first, QByteArray* out) {
+        QByteArray l = first;
+        if (l == "\r") return *out = QByteArray(), true;
+        for (;;) {
+            QByteArray c;
+            if (!m_wire->receive(1, &c, 1000, error)) return fail(error, QStringLiteral("Sally's answer to %1 is incomplete.").arg(text));
+            if (c[0] == '\r') break;
+            l += c;
+            if (l.size() > 128 || all.elapsed() > 10000) return fail(error, QStringLiteral("Sally's answer to %1 is not one it gives.").arg(text));
         }
-        if (c[0] == '\r') {
-            lines << line;
-            line.clear();
-            if (lines.size() >= 4) break;
-        } else {
-            line += c;
-        }
+        *out = l;
+        return true;
+    };
+    QByteArray sta, status, ans, reply;
+    if (!line({}, &sta) || !line({}, &status)) return false;
+    if (sta != "STA") return fail(error, QStringLiteral("Unexpected answer from Sally to %1.").arg(text));
+    QByteArray next;
+    bool none = false;
+    if (m_wire->receive(1, &next, m_wire->isSimulated() ? 5 : 150, nullptr, &none)) {   // an ANS follows
+        if (!line(next, &ans) || ans != "ANS" || !line({}, &reply))
+            return fail(error, QStringLiteral("Unexpected answer from Sally to %1.").arg(text));
+    } else if (!none) {
+        return fail(error, QStringLiteral("The link to Sally failed during the answer to %1.").arg(text));
     }
-    if (m_log) m_log->data("in", lines.join('|'));
-    if (lines.value(0) != "STA") return fail(error, QStringLiteral("Unexpected answer from Sally to %1.").arg(text));
-    const QString status = QString::fromLatin1(lines.value(1));
-    if (lines.size() >= 4 && lines[2] == "ANS" && answer) *answer = QString::fromLatin1(lines[3]);
+    if (m_log) m_log->data("in", "STA|" + status + (ans.isEmpty() ? QByteArray() : "|ANS|" + reply));
+    if (answer) *answer = QString::fromLatin1(reply);
     if (status != "00") {
-        m_answers << QStringLiteral("%1: status %2").arg(text, status);
-        return fail(error, QStringLiteral("Sally refused %1 (status %2).").arg(text, status));
+        QMutexLocker l(&m_healthMx);
+        m_answers << QStringLiteral("%1: status %2").arg(text, QString::fromLatin1(status));
+        return fail(error, QStringLiteral("Sally refused %1 (status %2).").arg(text, QString::fromLatin1(status)));
     }
     return true;
 }
@@ -471,22 +576,22 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
 bool SallyWireBench::startUp(QString* error) {
     // as the vendor software at its start (recorded 2026-12-14): B3; 88 -> "1"; D8 -> D8; E0; B0 -> "TC VSN ..."
     auto pause = [this](int ms) { QThread::msleep(m_wire->isSimulated() ? 1 : ms); };
-    auto expect = [&](const QByteArray& send, const QByteArray& want, int n) {
-        QByteArray got;
+    auto expect = [&](const QByteArray& send, const QByteArray& want) {
         if (!m_wire->send(send, error)) return false;
-        if (n == 0) return true;
-        if (!m_wire->receive(n, &got, 2000, error) || !got.startsWith(want))
+        if (want.isEmpty()) return true;
+        QByteArray got;
+        if (!m_wire->receive(int(want.size()), &got, 2000, error) || got != want)
             return fail(error, QStringLiteral("Sally's start-up answer differs from the expected one."));
         return true;
     };
     if (!m_wire->clear(error)) return false;
-    if (!expect("\xb3", {}, 0)) return false;
+    if (!expect("\xb3", {})) return false;
     pause(300);
-    if (!expect("\x88", "1\r", 2)) return false;
+    if (!expect("\x88", "1\r")) return false;
     pause(200);
-    if (!expect("\xd8", "\xd8", 1)) return false;
+    if (!expect("\xd8", "\xd8")) return false;
     pause(100);
-    if (!expect("\xe0", {}, 0)) return false;
+    if (!expect("\xe0", {})) return false;
     pause(100);
     if (!m_wire->send("\xb0", error)) return false;
     QByteArray v;
@@ -497,18 +602,21 @@ bool SallyWireBench::startUp(QString* error) {
     }
     m_benchVersion = QString::fromLatin1(v.trimmed());
     if (m_log) m_log->note("Sally: " + m_benchVersion);
-    return command("CHK501=0", &m_check, error);
+    if (!command("CHK501=0", &m_check, error)) return false;
+    return !m_check.isEmpty() || fail(error, QStringLiteral("Sally gave no check answer."));
 }
 
 bool SallyWireBench::connectBench(QJsonObject* identity, QString* error) {
+    m_started = false;
+    m_sent.clear();
     double pin8 = 0;
     if (!m_wire->pinVolts(8, &pin8, error)) return false;
     if (pin8 < 3.0) return fail(error, QStringLiteral("Sally seems to be off (no voltage on the cable). Switch the bench on."));
     if (!startUp(error)) return false;
     QString vsn;
     if (!command("VSN", &vsn, error)) return false;
+    if (vsn.isEmpty()) return fail(error, QStringLiteral("Sally gave no version."));
     m_started = true;
-    m_sent.clear();
     if (identity) *identity = {{"instrument", "Sally"}, {"version", vsn}, {"link", m_wire->describe()}, {"check", m_check}};
     return true;
 }
@@ -517,6 +625,7 @@ bool SallyWireBench::tst(QString* error) {
     int good = 0;
     QElapsedTimer t;
     t.start();
+    QString last;
     while (good < 2) {   // the vendor software: TST until TST0, then once more
         QString a;
         if (!command("TST", &a, error)) return false;
@@ -524,18 +633,21 @@ bool SallyWireBench::tst(QString* error) {
             ++good;
             continue;
         }
+        if (!a.startsWith("TST")) return fail(error, QStringLiteral("Unexpected self-test answer from Sally: %1").arg(a));
         good = 0;
-        if (t.elapsed() > 60000) return fail(error, QStringLiteral("Sally stays busy (self-test %1).").arg(a));
+        last = a;
+        if (t.elapsed() > 60000) {
+            QMutexLocker l(&m_healthMx);
+            m_answers << QStringLiteral("Self-test: %1").arg(a);
+            return fail(error, QStringLiteral("Sally stays busy (self-test %1).").arg(a));
+        }
         QThread::msleep(m_wire->isSimulated() ? 1 : 400);
     }
     return true;
 }
 
 QVector<QPair<QString, QString>> SallyWireBench::setup(const ScanSettings& s, bool sample, int gainCode) const {
-    const bool twoSided = s.acquisition.startsWith('D');
-    const bool full = fullLaser(s);
-    const int k = full ? 2 : 1;
-    const Geometry g = geometry(s.resolution, s.phaseResolution, twoSided, laserFor(1), m_laser.startBase(), full,
+    const Geometry g = geometry(s.resolution, s.phaseResolution, true, laserFor(1), m_laser.startBase(), true,
                                 s.gainSwitch ? s.gainSwitchWidth : 0);
     QVector<QPair<QString, QString>> out = {
         {"APT", code("APT", QString::number(s.apertureUm))},
@@ -545,9 +657,9 @@ QVector<QPair<QString, QString>> SallyWireBench::setup(const ScanSettings& s, bo
         {"SRC", code("SRC", QString::number(s.source))},
         {"VEL", code("VEL", s.velocity)},
         {"GNS", QString::number(gainCode)},
-        {"SGP", QString::number(g.switchStart / k)},
-        {"SGW", QString::number(g.switchWidth / k)},
-        {"XAS", full ? "2" : "4"},
+        {"SGP", QString::number(g.switchStart / 2)},
+        {"SGW", QString::number(g.switchWidth / 2)},
+        {"XAS", "2"},
         {"SAS", QString::number(g.start)}};
     if (hasChanger()) out.push_back({"SNR", QString::number(sample ? s.samplePosition : s.backgroundPosition)});
     out.push_back({"SCM", QString::number(modeWord(s.acquisition))});
@@ -556,12 +668,11 @@ QVector<QPair<QString, QString>> SallyWireBench::setup(const ScanSettings& s, bo
 }
 
 QVector<QPair<QString, QString>> SallyWireBench::checkSetup(const ScanSettings& s) const {
-    // as recorded: the measurement's optics, full laser, no gain switch, the scan start 1001 fringes before the peak,
-    // single direction, 2000 fringes
-    QVector<QPair<QString, QString>> out = setup(s, true, s.gainSample >= 0 ? code("GNS", QString::number(s.gainSample)).toInt() : 0);
+    // as recorded: the measurement's optics and low pass, the sample's gain and position, no gain switch, the scan
+    // start 1001 fringes before the peak, single direction (SCM 4), 2000 fringes
+    QVector<QPair<QString, QString>> out = setup(s, true, code("GNS", QString::number(s.gainSample)).toInt());
     for (auto& [key, value] : out) {
         if (key == "SGP" || key == "SGW") value = "0";
-        else if (key == "XAS") value = "2";
         else if (key == "SAS") value = QString::number(m_laser.startBase() - 1001);
         else if (key == "SCM") value = "4";
         else if (key == "SCL") value = "2000";
@@ -569,83 +680,119 @@ QVector<QPair<QString, QString>> SallyWireBench::checkSetup(const ScanSettings& 
     return out;
 }
 
-int SallyWireBench::valuesPerScan(const QMap<QString, QString>& sent) const {
-    return sent.value("SCL").toInt() * (sent.value("XAS") == "2" ? 2 : 1);
-}
-
-double SallyWireBench::valueRate(const QString& velocity) const {
-    const double kHz = velocity.toDouble();
-    return 2 * (kHz > 0 ? kHz : 10) * 1000;   // two values per laser fringe
-}
-
-bool SallyWireBench::sendSettings(const QVector<QPair<QString, QString>>& list, bool force, QString* error) {
-    for (const auto& [key, value] : list) {
-        if (value.isEmpty()) return fail(error, QStringLiteral("Sally has no code for this %1 setting.").arg(key));
-        if (!force && m_sent.value(key) == value) continue;
-        QString a;
-        if (!command(key + "=" + value, &a, error, 90000)) return false;
-        m_sent[key] = value;
-    }
+bool SallyWireBench::put(const QString& key, const QString& value, QString* error) {
+    if (value.isEmpty()) return fail(error, QStringLiteral("Sally has no code for this %1 setting.").arg(key));
+    m_sent.remove(key);   // not known until confirmed
+    if (!command(key + "=" + value, nullptr, error, 90000)) return false;
+    m_sent[key] = value;
     return true;
 }
 
-// the vendor software's order (recorded): the settings that changed, then the changer's position (always), the
-// acquisition mode if it changed, for a background the gain switch again, then RDY, the scan length if it changed,
-// and TBW
-static bool prepare(SallyWireBench* b, const QVector<QPair<QString, QString>>& want, bool background,
-                    QMap<QString, QString>* sent, const std::function<bool(const QVector<QPair<QString, QString>>&, bool)>& put,
-                    const std::function<bool(const QString&, QString*)>& cmd) {
-    Q_UNUSED(b);
-    QVector<QPair<QString, QString>> first, position, mode, sw, length;
-    for (const auto& p : want) {
-        if (p.first == "SNR") position << p;
-        else if (p.first == "SCM") mode << p;
-        else if (p.first == "SCL") length << p;
-        else first << p;
-        if (p.first == "SGP" || p.first == "SGW") sw << p;
+// the vendor software's order (recorded): the settings that changed, the changer's position (always), the mode if it
+// changed, the gain and the gain switch's window again if they were sent, RDY, the scan length if the bench has
+// another, TBW
+bool SallyWireBench::prepare(const QVector<QPair<QString, QString>>& want, QString* error) {
+    QSet<QString> sent;
+    QString position, mode, length;
+    for (const auto& [key, value] : want) {
+        if (key == "SNR") position = value;
+        else if (key == "SCM") mode = value;
+        else if (key == "SCL") length = value;
+        else if (m_sent.value(key) != value) {
+            if (!put(key, value, error)) return false;
+            sent.insert(key);
+        }
     }
-    if (!put(first, false) || !put(position, true) || !put(mode, false)) return false;
-    if (background && !position.isEmpty() && !put(sw, true)) return false;
+    auto wanted = [&](const QString& k) {
+        for (const auto& p : want)
+            if (p.first == k) return p.second;
+        return QString();
+    };
+    if (!position.isEmpty() && !put("SNR", position, error)) return false;
+    if (!mode.isEmpty() && m_sent.value("SCM") != mode && !put("SCM", mode, error)) return false;
+    if (sent.contains("GNS") && !put("GNS", wanted("GNS"), error)) return false;
+    if ((sent.contains("SGP") || sent.contains("SGW")) && (!put("SGP", wanted("SGP"), error) || !put("SGW", wanted("SGW"), error)))
+        return false;
     QString rdy;
-    if (!cmd("RDY", &rdy)) return false;
-    if (rdy != "RDY1") return false;
-    if (!put(length, false)) return false;
-    QString tbw;
-    Q_UNUSED(sent);
-    return cmd("TBW", &tbw);
+    if (!command("RDY", &rdy, error)) return false;
+    if (rdy != "RDY1") return fail(error, QStringLiteral("Sally is not ready to measure (%1).").arg(rdy));
+    if (!length.isEmpty() && m_sent.value("SCL") != length && !put("SCL", length, error)) return false;
+    return command("TBW", nullptr, error);
+}
+
+// E0 78, after taking any byte that came since the last scan (a 0xff was once recorded there): the bench is quiet
+// between scans, so nothing of a scan can be taken here
+static bool startScans(Wire* wire, TrafficLog* log, QString* error) {
+    int n = 0;
+    if (!wire->waiting(&n, error)) return false;
+    if (n > 0) {
+        QByteArray junk;
+        if (!wire->receive(n, &junk, 500, error)) return false;
+        if (log) log->note(QStringLiteral("Sally: %1 stray byte(s) between scans dropped").arg(n));
+    }
+    return wire->send(QByteArray("\xe0\x78", 2), error);
 }
 
 bool SallyWireBench::readScan(int values, QVector<qint16>* out, int timeoutMs, QString* error) {
     QByteArray b;
-    if (!m_wire->receive(2 * values, &b, timeoutMs, error)) return false;
+    bool late = false;
+    if (!m_wire->receive(2 * values, &b, timeoutMs, error, &late))
+        return late ? fail(error, QStringLiteral("Sally's scan did not come whole (%1 values expected).").arg(values)) : false;
     out->resize(values);
     for (int i = 0; i < values; ++i) (*out)[i] = qFromLittleEndian<qint16>(b.constData() + 2 * i);
     return true;
 }
 
-bool SallyWireBench::endScans(QString* error) {
-    if (!m_wire->send("\xe0", error) || !drain(m_wire->isSimulated() ? 5 : 100, error)) return false;
+bool SallyWireBench::endScans(bool longScans, QString* error) {
+    // recorded: E0 ~12 ms after the last scan; after scans longer than 2000 fringes LSO (-> LSO0) and SCL=2000
+    QThread::msleep(m_wire->isSimulated() ? 1 : 12);
+    if (!m_wire->send("\xe0", error)) return false;
+    QThread::msleep(m_wire->isSimulated() ? 1 : 100);
+    if (!drain(m_wire->isSimulated() ? 5 : 50, error)) return false;
+    if (!longScans) return true;
     QString lso;
     if (!command("LSO", &lso, error)) return false;
-    if (!command("SCL=2000", nullptr, error)) return false;
-    m_sent["SCL"] = "2000";
-    return true;
+    if (lso != "LSO0") return fail(error, QStringLiteral("Sally did not end the scans (%1).").arg(lso));
+    return put("SCL", "2000", error);
 }
 
-bool SallyWireBench::transform(const QVector<double>& forward, const QVector<double>& backward, double laser, bool fullLaser,
-                               const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error) {
+double SallyWireBench::undoGainSwitch(QVector<double>* sweep, int start, int width, double factor) {
+    const int n = int(sweep->size()), m = 8;
+    if (width < 4 * m || start < m || start + width + m > n || factor <= 1) return 0;
+    auto rms = [&](int from) {
+        double s = 0;
+        for (int i = from; i < from + m; ++i) s += (*sweep)[i] * (*sweep)[i];
+        return std::sqrt(s / m) + 1e-9;
+    };
+    const double inside = rms(start) + rms(start + width - m), outside = rms(start - m) + rms(start + width);
+    const double ratio = outside / inside, threshold = std::sqrt(factor);
+    if (ratio > threshold) {   // the wings amplified: bring them down
+        for (int i = 0; i < n; ++i)
+            if (i < start || i >= start + width) (*sweep)[i] /= factor;
+    } else if (ratio < 1 / threshold) {   // the window amplified: bring it down
+        for (int i = start; i < start + width; ++i) (*sweep)[i] /= factor;
+    } else {
+        return 0;
+    }
+    return ratio;
+}
+
+bool SallyWireBench::transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int zpd,
+                               double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error) {
+    if (!backward.isEmpty() && backward.size() != forward.size()) return fail(error, "the forward and backward scans differ in length");
     QVector<float> ifg;
     ifg.reserve(forward.size() + backward.size());
     for (double v : forward) ifg << float(v);
     for (double v : backward) ifg << float(v);
     FtParams p;
-    p.laserWavenumber = fullLaser ? laser : laser / 2;   // point spacing: half a fringe with both zero crossings
+    p.laserWavenumber = laser;   // two values per laser fringe: the spacing is half a fringe
     p.sweeps = backward.isEmpty() ? 1 : 2;
     p.zeroFill = ft.zeroFill;
     p.apodization = ft.apodization;
     p.low = s.low;
     p.high = s.high;
-    p.csf = 1.0 / 32768;   // the raw values as a fraction of the converter's full scale
+    p.zpd = zpd;
+    p.csf = 1.0 / (32768.0 * std::max(1e-9, gain));   // the raw values as a fraction of full scale, per unit of gain
     if (!singleChannel(ifg, p, out, error)) return false;
     out->meta["instrument"] = "Sally";
     return true;
@@ -655,44 +802,55 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
                              QByteArray* specFile, Spectrum* sc, QString* error) {
     if (specFile) specFile->clear();   // no spectrometer file: LibreIR computes the spectrum itself
     if (!m_started) return fail(error, QStringLiteral("Sally is not connected."));
-    m_answers.clear();
+    {
+        QMutexLocker l(&m_healthMx);
+        m_answers.clear();
+    }
     QString why;
     if (!validate(s, &why)) return fail(error, why);
     const int gain = run.sample ? s.gainSample : s.gainBackground;
     const QString gainCode = code("GNS", QString::number(gain));
-    if (gain < 0 || gainCode.isEmpty()) return fail(error, QStringLiteral("Choose a fixed gain for Sally."));
+    if (gainCode.isEmpty()) return fail(error, QStringLiteral("Choose a fixed gain for Sally."));
     if (!tst(error)) return false;
-    const auto want = setup(s, run.sample, gainCode.toInt());
-    auto put = [&](const QVector<QPair<QString, QString>>& l, bool force) { return sendSettings(l, force, error); };
-    auto cmd = [&](const QString& t, QString* a) { return command(t, a, error); };
-    if (!prepare(this, want, !run.sample, &m_sent, put, cmd)) {
-        if (error && error->isEmpty()) *error = QStringLiteral("Sally is not ready to measure.");
+    if (!prepare(setup(s, run.sample, gainCode.toInt()), error)) {
+        m_sent.clear();   // not known which settings took: all of them again next time
+        QString ignore;
+        drain(50, &ignore);
         return false;
     }
-    const bool full = fullLaser(s);
-    const int values = valuesPerScan(m_sent);
-    const int perStart = s.acquisition.endsWith('D') ? 2 : 1;   // forward-backward: two scans per E0 78
-    const double rate = valueRate(s.velocity) / (full ? 1 : 2);
-    const int timeoutMs = 10000 + int(1000.0 * values / rate);
-    QVector<double> fwd(values, 0.0), bwd(perStart == 2 ? values : 0, 0.0);
+    const int values = 2 * m_sent.value("SCL").toInt();
+    const bool longScans = m_sent.value("SCL").toInt() > 2000;
+    const int zpd = 2 * (m_laser.startBase() - m_sent.value("SAS").toInt());
+    const int switchStart = 2 * m_sent.value("SGP").toInt(), switchWidth = 2 * m_sent.value("SGW").toInt();
+    const int gapMs = 5000;   // a scan's values come every 50-100 us; the first ~0.15 s after the start
+    auto cancelled = [&] { return stop || (run.abort && *run.abort); };
+    // every way out once the bench may be scanning: E0 (and LSO, SCL=2000), and a failure there means connect again
+    auto finish = [&](QString* e) {
+        QString why2;
+        if (!endScans(longScans, &why2)) {
+            lost(why2);
+            if (e) *e = QStringLiteral("%1 Sally may still be scanning: connect again.").arg(why2);
+            return false;
+        }
+        return true;
+    };
+    QVector<double> fwd(values, 0.0), bwd(values, 0.0);
     int nf = 0, nb = 0, done = 0;
-    bool aborted = false;
     auto mean = [](const QVector<double>& sum, int n) {
         QVector<double> m(sum);
         for (double& v : m) v /= std::max(1, n);
         return m;
     };
-    while (done < s.scans) {
-        if (stop || (run.abort && *run.abort)) {
-            aborted = run.abort && *run.abort;
-            break;
+    while (done < s.scans && !cancelled()) {
+        if (!startScans(m_wire.get(), m_log, error)) {
+            finish(nullptr);
+            return false;
         }
-        if (!m_wire->clear(error) || !m_wire->send(QByteArray("\xe0\x78", 2), error)) return false;
-        for (int i = 0; i < perStart && done < s.scans; ++i) {
+        for (int i = 0; i < 2 && done < s.scans; ++i) {   // forward, then backward; E0 after a lone forward scan (recorded)
             QVector<qint16> scan;
-            if (!readScan(values, &scan, timeoutMs, error)) {
-                QString ignore;
-                endScans(&ignore);
+            if (!readScan(values, &scan, gapMs, error)) {
+                QString more;
+                if (!finish(&more) && error) *error += " " + more;
                 return false;
             }
             QVector<double>& sum = i == 0 ? fwd : bwd;
@@ -706,48 +864,66 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
                 st.restScans = s.scans - done;
                 progress(done, s.scans, st);
             }
+            if (cancelled()) break;
         }
-        if (run.live && done < s.scans) {
+        if (run.live && done < s.scans && !cancelled()) {
+            QVector<double> f = mean(fwd, nf), b = nb ? mean(bwd, nb) : QVector<double>();
             Spectrum live;
             QString ignore;
-            if (transform(mean(fwd, nf), nb ? mean(bwd, nb) : QVector<double>(), laserFor(1), full, s, run.ft, &live, &ignore))
-                run.live(live, done);
+            if (transform(f, b, laserFor(1), zpd, gain, s, run.ft, &live, &ignore)) run.live(live, done);
         }
     }
-    if (!endScans(error)) return false;
-    if (aborted) return fail(error, QStringLiteral("aborted"));
+    if (!finish(error)) return false;
+    if (run.abort && *run.abort) return fail(error, QStringLiteral("aborted"));
     if (done == 0) return fail(error, QStringLiteral("stopped"));
-    if (!transform(mean(fwd, nf), nb ? mean(bwd, nb) : QVector<double>(), laserFor(1), full, s, run.ft, sc, error)) return false;
+    QVector<double> f = mean(fwd, nf), b = nb ? mean(bwd, nb) : QVector<double>();
+    double step = 0;
+    if (switchWidth > 0) {   // the backward scan runs the other way: its window is mirrored
+        step = undoGainSwitch(&f, switchStart, switchWidth, switchFactor());
+        if (nb) undoGainSwitch(&b, values - switchStart - switchWidth, switchWidth, switchFactor());
+        if (m_log) m_log->note(QStringLiteral("Sally: gain switch step %1").arg(step, 0, 'f', 2));
+    }
+    if (!transform(f, b, laserFor(1), zpd, gain, s, run.ft, sc, error)) return false;
     sc->title = run.sample ? QStringLiteral("Sample") : QStringLiteral("Background");
     sc->time = QDateTime::currentDateTime();
     sc->meta["scans"] = done;
     sc->meta["gain"] = gain;
+    if (switchWidth > 0) sc->meta["gain_switch_step"] = step;
     return true;
 }
 
 bool SallyWireBench::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
                                  QString* error) {
     if (!m_started) return fail(error, QStringLiteral("Sally is not connected."));
-    m_answers.clear();
+    {
+        QMutexLocker l(&m_healthMx);
+        m_answers.clear();
+    }
+    QString why;
+    if (!validate(s, &why)) return fail(error, why);
     if (!tst(error)) return false;
-    auto put = [&](const QVector<QPair<QString, QString>>& l, bool force) { return sendSettings(l, force, error); };
-    auto cmd = [&](const QString& t, QString* a) { return command(t, a, error); };
-    if (!prepare(this, checkSetup(s), false, &m_sent, put, cmd)) {
-        if (error && error->isEmpty()) *error = QStringLiteral("Sally is not ready.");
+    if (!prepare(checkSetup(s), error)) {
+        m_sent.clear();
+        QString ignore;
+        drain(50, &ignore);
         return false;
     }
-    const int values = valuesPerScan(m_sent);
-    const int timeoutMs = 10000 + int(1000.0 * values / valueRate(s.velocity));
+    const int values = 2 * m_sent.value("SCL").toInt();
+    const int zpd = 2 * (m_laser.startBase() - m_sent.value("SAS").toInt());
+    const double gain = s.gainSample;
     ScanSettings range = s;
     range.low = 400;
     range.high = std::min(7500.0, laserFor(1) - 1);
+    auto pause = [&](int ms) {   // in steps, so Stop is seen
+        for (int t = 0; t < ms && !stop; t += 10) QThread::msleep(m_wire->isSimulated() ? 0 : 10);
+    };
+    bool good = true;
     for (int n = 0; !stop && (count <= 0 || n < count); ++n) {
         // as recorded: E0 78, one scan, E0 ~12 ms later, the next E0 78 0.2 s after that
-        if (!m_wire->clear(error) || !m_wire->send(QByteArray("\xe0\x78", 2), error)) return false;
         QVector<qint16> scan;
-        if (!readScan(values, &scan, timeoutMs, error)) return false;
+        if (!(good = startScans(m_wire.get(), m_log, error) && readScan(values, &scan, 5000, error))) break;
         QThread::msleep(m_wire->isSimulated() ? 1 : 12);
-        if (!m_wire->send("\xe0", error)) return false;
+        if (!(good = m_wire->send("\xe0", error))) break;
         QVector<double> ifg(values);
         int at = 0;
         for (int j = 0; j < values; ++j) {
@@ -755,12 +931,18 @@ bool SallyWireBench::checkSignal(const ScanSettings& s, const Preview& preview, 
             if (std::abs(scan[j]) > std::abs(scan[at])) at = j;
         }
         Spectrum sc;
-        if (!transform(ifg, {}, laserFor(1), true, range, FtOptions(), &sc, error)) return false;
+        if (!(good = transform(ifg, {}, laserFor(1), zpd, gain, range, FtOptions(), &sc, error))) break;
         sc.title = "Check signal";
         if (preview) preview(sc, std::abs(scan[at]), at);
-        QThread::msleep(m_wire->isSimulated() ? 1 : 200);
+        pause(200);
     }
-    return true;
+    // leaving: E0 once more (recorded), the bench quiet before anything else
+    QString why2;
+    if (!m_wire->send("\xe0", &why2) || !drain(m_wire->isSimulated() ? 5 : 100, &why2)) {
+        lost(why2);
+        return fail(error, (good ? QString() : (error ? *error + " " : QString())) + why2);
+    }
+    return good;
 }
 
 }  // namespace ir

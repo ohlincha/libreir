@@ -46,6 +46,11 @@ struct FtParams {
     int phasePoints = 1024;                  // around ZPD (the vendor software's PHR 32 cm-1 on Harry)
     double low = 400, high = 4000;           // output range, cm-1
     double csf = 1.0;                        // the interferogram block's scale factor (CSF: 0.2 at 10 scans, 0.1 at 20)
+    // where the zero path difference should be in the first sweep (from the scan geometry; later sweeps alternate
+    // forward/backward, so the backward one's is mirrored): the largest point is looked for only within zpdSearch
+    // points of it, and the sidedness follows from it, so noise cannot change the transform. -1: the largest point.
+    int zpd = -1;
+    int zpdSearch = 64;
 };
 
 // The single channel (ordinate "SC") from an interferogram, over [low, high] cm-1, highest wavenumber first (as
