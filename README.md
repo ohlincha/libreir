@@ -5,7 +5,7 @@ now: see *New in 0.5.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.8.2](https://github.com/ohlincha/libreir/releases/latest)** (11 December 2026, zero filling and apodization in methods; fixes from two code reviews): installers for Windows, macOS and Linux.
+**Latest release: [0.8.3](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026, Help → Instructions and Help → Methods and references: how each number is calculated, when to trust it, and checked references): installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the

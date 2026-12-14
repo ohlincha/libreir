@@ -9,6 +9,7 @@
 #include "core/users.h"
 
 #include <QMainWindow>
+#include <QMap>
 #include <QPointer>
 #include <QSettings>
 
@@ -58,6 +59,7 @@ private:
     QWidget* buildLeftPanel();
     QWidget* buildCentre();
     void buildMenus();
+    void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
     void showNetworkHelp();
     void showPage(QWidget* page);   // the sign-in page or the main page
     void healthDialog();   // Diagnostics: the bench's health, one tab per part
@@ -178,4 +180,5 @@ private:
     // log
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;
+    QMap<QString, QPointer<QDialog>> m_help;        // open help windows by page
 };
