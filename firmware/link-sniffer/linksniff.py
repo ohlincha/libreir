@@ -15,7 +15,7 @@ mark, 0xFF the end: value 1 if records could not be sent), value.
 Decoding (made for a bench that takes text commands and streams 16-bit values): on each wire, bytes closer than
 STREAM_GAP_US to each other form a burst. A burst of exactly two bytes is one little-endian signed 16-bit value; other
 bytes are shown as text (when the message has a carriage return) or hex. A stream run ends where either wire sends
-other bytes, at a loss, or after a gap of more than RUN_GAP_US.
+other bytes, at a loss, or after a gap of more than RUN_GAP_US; a text message ends when the other wire speaks or after TEXT_GAP_US.
 """
 import os
 import struct
@@ -25,6 +25,7 @@ import time
 REC = 6
 STREAM_GAP_US = 4        # the two bytes of a value: 1.1 us apart on the wire, 0-2 us in the timestamps (self-test: 592 607 pairs)
 RUN_GAP_US = 5000
+TEXT_GAP_US = 50000     # one message: a slow command's reply comes a character every ~6 ms
 
 
 class Clock:
@@ -125,7 +126,10 @@ class Decoder:
         for o in (0, 1):
             if self.run[o] and self.run[o][-1][0] <= b[0][0]:
                 self.end_run(o)
-        if self.text[w] and b[0][0] - self.text[w][-1][0] > RUN_GAP_US:
+        o = 1 - w
+        if self.text[w] and self.text[o] and self.text[o][-1][0] > self.text[w][-1][0]:
+            self.flush_texts()           # the other wire spoke since: a new turn of the dialogue
+        if self.text[w] and b[0][0] - self.text[w][-1][0] > TEXT_GAP_US:
             self.flush_text(w)
         self.text[w].extend(b)
 
@@ -171,7 +175,7 @@ class Decoder:
         self.close_bursts(now)
         items = []
         for w in (0, 1):
-            if self.text[w] and now - self.text[w][-1][0] > RUN_GAP_US:
+            if self.text[w] and now - self.text[w][-1][0] > TEXT_GAP_US:
                 items.append((self.text[w][0][0], 1, w))
             r = self.run[w]
             # a run ends after a quiet RUN_GAP_US, unless a burst still open on its wire may continue it
@@ -298,16 +302,16 @@ def selftest(port, seconds=10):
         if b != (a + 1) & 0xFFFF:
             bad.append("value %d followed by %d" % (a, b))
             break
-    want = {"A": "A <e0><c8>TST|<a8>", "B": "B <00>STA|00|ANS|TST0|"}
+    want = {"A": {"A <e0><c8>TST|", "A a8"}, "B": {"B 00", "B STA|00|ANS|TST0|"}}   # two turns each per scan
     lines = [" ".join(x.split()[1:]) for x in texts if x[:1] == " "]
     msgs = [x for x in lines if "stream" not in x]
     odd = [x for x in msgs if x[:2] not in ("A ", "B ")]      # losses, broken bytes
     for wire in "AB":
         m = [x for x in msgs if x.startswith(wire + " ")]
         inner = m[1:-1]                  # the first and last may be cut by the start and stop
-        odd += [x for x in inner if x != want[wire]]
+        odd += [x for x in inner if x not in want[wire]]
         scans = len(vals) // 2000
-        if len(inner) < scans - 2:
+        if len(inner) < 2 * scans - 4:
             bad.append("%d %s messages for %d scans" % (len(inner), wire, scans))
     scans = len(vals) // 2000
     a, b, aa, ab, lost, broken = dec.counts
