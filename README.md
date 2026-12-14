@@ -5,7 +5,7 @@ link adapter (see *New in 0.9.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.8.4](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026): Signed out after a while without input? Sign in again and the settings and the background are as you left them. 0.8.3: Help → Instructions and Help → Methods and references. Installers for Windows, macOS and Linux.
+**Latest release: [0.9.0](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026): Sally through the new USB link adapter (no interface card needed; untested on Sally itself). Installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -25,7 +25,8 @@ Sally's cable into the adapter, choose *Sally* and *Connect*: LibreIR finds the 
   of it measuring on Sally), reads the raw interferograms, co-adds the forward and backward scans and computes the
   spectrum on the PC, as for Harry.
 - Background, sample, Check Signal, Stop (keeps the scans so far) and Abort work as on Harry. Gain: a fixed gain
-  (automatic gain is not offered yet). The bench's own self-test answer is shown in the status dot.
+  (automatic gain is not offered yet); background and sample may use different gains. Double-sided forward-backward
+  scans over the full laser range only (the modes the original software was seen using on Sally). The bench's own self-test answer is shown in the status dot.
 - No interface card, its board files or the old PC are needed any more; Sally's set-up file is still read for the
   lists and the laser.
 - Untested on Sally itself: the adapter has passed its own loopback tests; the first contact with the bench is next.

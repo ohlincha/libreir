@@ -6,17 +6,21 @@
 //   start-up   B3; 88 -> "1"; D8 -> D8; E0; B0 -> "TC VSN ..."; then the command CHK501=0
 //   command    C8 text 0D; the bench's 00 once done (up to ~20 s for mechanical ones); A8;
 //              then STA 0D status 0D [ANS 0D reply 0D]
-//   scans      after RDY, SCL=n and TBW: E0 78 starts scanning (forward-backward modes: two scans per E0 78), E0
-//              stops; each scan is SCL (half laser: one value per fringe) or 2 SCL (full laser) signed 16-bit values
-//   the end    E0, LSO, SCL=2000
+//   a run      TST until TST0 twice; the settings that changed; SNR (the changer); SCM if changed; GNS / SGP+SGW again
+//              if they were sent; RDY; SCL if the bench has another; TBW
+//   scans      E0 78 starts scanning (forward-backward: a forward and a backward scan per E0 78), E0 stops; each scan
+//              is 2 SCL signed 16-bit values (full laser: two values per fringe)
+//   the end    E0; after scans longer than 2000 fringes LSO and SCL=2000
 //
-// Only commands and values the vendor software was seen to send. Settings and their codes come from the owner's
-// set-up file, as for the board protocol (SallyBench, whose lists, codes and geometry this class reuses).
+// Only commands, values and sequences the vendor software was seen to send: forward-backward double-sided
+// measurements and single-direction Check Signal, full laser. Settings and their codes come from the owner's set-up
+// file, as for the board protocol (SallyBench, whose lists, codes and geometry this class reuses).
 #include "core/sallybench.h"
 
 #include <QElapsedTimer>
 #include <QMap>
 #include <QVector>
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -31,11 +35,11 @@ class Wire {
 public:
     virtual ~Wire() = default;
     virtual bool send(const QByteArray& bytes, QString* error) = 0;   // each byte acknowledged by the bench
-    // n bytes from the bench; false if they do not all come (timeoutMs after the last byte); the bytes that did come
-    // stay waiting
-    virtual bool receive(int n, QByteArray* out, int timeoutMs, QString* error) = 0;
+    // n bytes from the bench, each within timeoutMs of the one before; false if they do not all come (timedOut set
+    // then; else the link itself failed). The bytes taken before a failure are lost.
+    virtual bool receive(int n, QByteArray* out, int timeoutMs, QString* error, bool* timedOut = nullptr) = 0;
     virtual bool waiting(int* n, QString* error) = 0;   // bytes received and not yet taken
-    virtual bool clear(QString* error) = 0;             // forget the bytes waiting
+    virtual bool clear(QString* error) = 0;             // forget the bytes waiting (and the adapter's error counts)
     virtual bool pinVolts(int pin, double* volts, QString* error) = 0;   // cable pin 8 or 9 (adapter only)
     virtual QString describe() const = 0;
     virtual bool isSimulated() const = 0;
@@ -48,7 +52,7 @@ public:
     ~AdapterWire() override;
     bool open(QString* error);   // the port, then the adapter's name and version
     bool send(const QByteArray& bytes, QString* error) override;
-    bool receive(int n, QByteArray* out, int timeoutMs, QString* error) override;
+    bool receive(int n, QByteArray* out, int timeoutMs, QString* error, bool* timedOut = nullptr) override;
     bool waiting(int* n, QString* error) override;
     bool clear(QString* error) override;
     bool pinVolts(int pin, double* volts, QString* error) override;
@@ -58,30 +62,35 @@ public:
     static QStringList adapters();                         // USB serial ports
 
 private:
-    bool frame(char cmd, const QByteArray& payload, int timeoutMs, int replyLen, QByteArray* reply, int* status,
+    // one frame; hostWaitMs: how long the answer may take; replyLen: bytes after a status 0 (-1: 'V')
+    bool frame(char cmd, const QByteArray& payload, int hostWaitMs, int replyLen, QByteArray* reply, int* status,
                QString* error);
     bool readExactly(int n, QByteArray* out, int timeoutMs);
     QString m_name, m_version;
     std::unique_ptr<QSerialPort> m_port;
+    bool m_lost = false;   // an answer did not come whole: the USB stream is out of step until reopened
 };
 
-// A simulated bench on the wire: the recorded dialogue, and interferograms with a centreburst (a sample's bands when
-// the simulated sample is in). Times scaled by timeScale (1 = real time).
+// A simulated bench on the wire: the recorded dialogue (unknown commands refused), and interferograms with a
+// centreburst (a sample's bands when the simulated sample is in), the gain and the gain switch applied. Times scaled
+// by timeScale (1 = real time, 0 = at once).
 class WireSimulator : public Wire {
 public:
     explicit WireSimulator(double timeScale = 1.0, double laser = 15798.0);
     bool send(const QByteArray& bytes, QString* error) override;
-    bool receive(int n, QByteArray* out, int timeoutMs, QString* error) override;
+    bool receive(int n, QByteArray* out, int timeoutMs, QString* error, bool* timedOut = nullptr) override;
     bool waiting(int* n, QString* error) override;
     bool clear(QString* error) override;
     bool pinVolts(int pin, double* volts, QString* error) override;
     QString describe() const override { return QStringLiteral("simulated bench"); }
     bool isSimulated() const override { return true; }
     void setSample(bool in) { m_sample = in; }
-    void setStartBase(int base) { m_base = base; }   // the set-up file's (ABP + 1) / 2: where scans put the centreburst
     bool sampleIn() const { return m_sample; }
+    void setStartBase(int base) { m_base = base; }   // the set-up file's (ABP + 1) / 2: where scans put the centreburst
+    void setStray(bool on) { m_stray = on; }         // a 0xff after each scan's end (as once recorded)
     QMap<QString, QString> settings() const { return m_params; }   // what the bench was told (tests)
     QStringList commands() const { return m_commands; }            // every command text, in order (tests)
+    QByteArray bytesSent() const { return m_sent; }                // every byte outside commands and their C8/A8 (tests)
     int scansStarted() const { return m_scansStarted; }
 
 private:
@@ -98,12 +107,13 @@ private:
     double m_laser;
     QElapsedTimer m_clock;
     std::deque<Chunk> m_chunks;
-    QByteArray m_cmd;
-    bool m_inCommand = false;
+    QByteArray m_cmd, m_sent;
+    bool m_inCommand = false, m_pendingE0 = false;
     QByteArray m_pendingReply;
     QMap<QString, QString> m_params;
     QStringList m_commands;
-    bool m_sample = false;
+    std::atomic_bool m_sample{false};
+    bool m_stray = false;
     int m_base = 8097;
     int m_scansStarted = 0;
     quint32 m_noise = 12345;
@@ -127,37 +137,42 @@ public:
     // Sally's own experiment (the lab's): double sided forward-backward, 4 cm-1, phase resolution 32, 8 scans,
     // 4000-400 cm-1, high limit 8000, fixed gain x8, low pass 16 kHz, gain switch with a 350-point window
     ScanSettings defaults() const override;
-    bool validate(const ScanSettings& s, QString* why) const override;   // also: a fixed gain (no automatic gain yet)
+    // also: forward-backward double sided, full laser and a fixed gain (the only ones seen on the wire)
+    bool validate(const ScanSettings& s, QString* why) const override;
     bool simSampleIn() const override;
     void setSimSample(bool in) override;
     QJsonObject healthReport() const override;
     bool checkHealth(QString* error) override;
     void setSimFault(const QString& f) override;   // simulator: the old board's fault texts, for the health display
 
-    // one text command; answer: the reply after ANS (empty if none); status: the bench's status after STA ("00" ok)
-    bool command(const QString& text, QString* answer, QString* error, int waitMs = 60000);
-    // what a measurement sends as named settings, in the vendor software's order (public for the tests)
+    // what a run sends as named settings (public for the tests): the whole set; prepare() sends what changed
     QVector<QPair<QString, QString>> setup(const ScanSettings& s, bool sample, int gainCode) const;
     QVector<QPair<QString, QString>> checkSetup(const ScanSettings& s) const;
-    int valuesPerScan(const QMap<QString, QString>& sent) const;   // from SCL and XAS
-    // the single channel from co-added forward and backward sweeps (backward empty: one sweep)
-    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, bool fullLaser,
-                          const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
+    // the single channel from co-added forward and backward sweeps (backward empty: one sweep); zpd: the forward
+    // sweep's nominal zero path difference (-1: its largest point); gain: the amplifier's factor, divided out
+    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int zpd,
+                          double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
+    // the gain switch: where a sweep's values jump by about the factor at the window's edges, the values outside
+    // it are divided by the factor (the direction is checked on the data; returns the ratio found, 0 if none)
+    static double undoGainSwitch(QVector<double>* sweep, int windowStart, int windowWidth, double factor);
 
 private:
+    bool command(const QString& text, QString* answer, QString* error, int waitMs = 60000);
     bool startUp(QString* error);
     bool tst(QString* error);   // TST until it answers TST0 twice in a row, as the vendor software
-    bool sendSettings(const QVector<QPair<QString, QString>>& list, bool force, QString* error);
+    bool prepare(const QVector<QPair<QString, QString>>& want, QString* error);
+    bool put(const QString& key, const QString& value, QString* error);
     bool readScan(int values, QVector<qint16>* out, int timeoutMs, QString* error);
-    bool endScans(QString* error);   // E0, LSO, SCL=2000
+    bool endScans(bool longScans, QString* error);   // E0; LSO and SCL=2000 after scans longer than 2000 fringes
     bool drain(int quietMs, QString* error);
-    double valueRate(const QString& velocityCode) const;   // values per second at this velocity (full laser)
+    void lost(const QString& why);   // the bench's state is not known any more: connect again
+    int switchFactor() const;
     std::unique_ptr<sally::Wire> m_wire;
-    QMap<QString, QString> m_sent;   // the bench's settings as last sent
+    QMap<QString, QString> m_sent;   // the bench's settings as last confirmed
     QString m_benchVersion, m_check;
-    QStringList m_answers;           // the last run's TST answers and command statuses that were not 00
+    QStringList m_answers;           // guarded by m_healthMx: self-test answers and refused settings
+    QString m_simFaultText;          // guarded by m_healthMx
     bool m_started = false;
-    QString m_simFaultText;
 };
 
 }  // namespace ir

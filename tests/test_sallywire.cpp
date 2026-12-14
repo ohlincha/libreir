@@ -114,7 +114,9 @@ private slots:
         QStringList order;
         for (int i = at; i < c.size(); ++i) order << c[i].section('=', 0, 0);
         QCOMPARE(order.mid(0, 11), (QStringList{"APT", "CHN", "DTC", "LPF", "SRC", "VEL", "GNS", "SGP", "SGW", "XAS", "SAS"}));
-        QCOMPARE(order.mid(11), (QStringList{"SNR", "SCM", "SGP", "SGW", "RDY", "SCL", "TBW", "LSO", "SCL"}));
+        // then the position, the mode, the gain and the gain switch again (they were sent), as recorded
+        QCOMPARE(order.mid(11), (QStringList{"SNR", "SCM", "GNS", "SGP", "SGW", "RDY", "SCL", "TBW", "LSO", "SCL"}));
+        QVERIFY2(std::abs(bg.meta["gain_switch_step"].toDouble() - 8) < 1.5, qPrintable(QString::number(bg.meta["gain_switch_step"].toDouble())));
         QCOMPARE(sim->settings().value("SCL"), QString("2000"));
         QVERIFY(bg.size() > 100);
         QCOMPARE(bg.ordinate, kSingleChannel);
@@ -193,6 +195,105 @@ private slots:
         }, stop, nullptr, &sc, &e), qPrintable(e));
         QCOMPARE(lastDone, 4);
         QCOMPARE(sc.meta["scans"].toInt(), 4);
+    }
+
+    void sampleGainDiffers() {   // a sample at x16 against a background at x8: the gain divided out (recorded: GNS=4 then)
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 2;
+        s.samplePosition = 1;
+        s.gainSample = 16;
+        std::atomic_bool stop{false};
+        Spectrum bg, smp, a;
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &bg, &e), qPrintable(e));
+        Bench::Run run;
+        run.sample = true;
+        const int before = int(sim->commands().size());
+        QVERIFY2(b->measure(s, run, {}, stop, nullptr, &smp, &e), qPrintable(e));
+        QCOMPARE(sim->commands().mid(before, 4), (QStringList{"TST", "TST", "GNS=4", "SNR=1"}));
+        QCOMPARE(sim->commands().value(before + 4), QString("GNS=4"));   // again after the position, as recorded
+        QVERIFY2(ratio(smp, bg, kAbs, &a, &e), qPrintable(e));
+        int at = 0;
+        for (int i = 0; i < a.size(); ++i)
+            if (std::abs(a.x[i] - 2100) < std::abs(a.x[at] - 2100)) at = i;
+        QVERIFY2(std::abs(a.y[at]) < 0.05, qPrintable(QString::number(a.y[at])));
+    }
+
+    void strayBytesBetweenScans() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        sim->setStray(true);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 6;
+        std::atomic_bool stop{false};
+        Spectrum sc;
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+        QVERIFY2(b->checkSignal(s, {}, stop, 2, &e), qPrintable(e));
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+    }
+
+    void abortDuringLastPair() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 4;
+        std::atomic_bool stop{false}, abort{false};
+        Bench::Run run;
+        run.abort = &abort;
+        Spectrum sc;
+        QVERIFY(!b->measure(s, run, [&](int d, int, const BenchStatus&) { if (d == 3) abort = true; }, stop, nullptr, &sc, &e));
+        QCOMPARE(e, QString("aborted"));
+        QVERIFY(sc.isEmpty());
+        QCOMPARE(sim->commands().mid(sim->commands().size() - 2), (QStringList{"LSO", "SCL=2000"}));
+        QVERIFY(sim->bytesSent().endsWith(QByteArray("\xe0\x78\xe0", 3)));   // stopped after the forward scan
+        abort = false;   // and the bench works on
+        QVERIFY2(b->measure(s, run, {}, stop, nullptr, &sc, &e), qPrintable(e));
+    }
+
+    void checkSignalEnds() {   // recorded: E0 after each scan, E0 once more, no LSO (2000 fringes)
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        std::atomic_bool stop{false};
+        QVERIFY2(b->checkSignal(b->defaults(), {}, stop, 2, &e), qPrintable(e));
+        QVERIFY(sim->bytesSent().endsWith(QByteArray("\xe0\x78\xe0\xe0\x78\xe0\xe0", 7)));
+        QVERIFY(!sim->commands().contains("LSO"));
+        QCOMPARE(sim->commands().last(), QString("TBW"));
+        // a measurement afterwards: the changed settings, then SCL (the bench has 2000)
+        ScanSettings s = b->defaults();
+        s.scans = 2;
+        Spectrum sc;
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+    }
+
+    void onlyRecordedModes() {
+        auto b = bench();
+        ScanSettings s = b->defaults();
+        QString why;
+        s.acquisition = "SN";
+        QVERIFY(!b->validate(s, &why));
+        s = b->defaults();
+        s.wantedHigh = 4000;   // half laser: never seen on the wire
+        QVERIFY(!b->validate(s, &why));
+    }
+
+    void gainSwitchUndone() {
+        QVector<double> v(1000, 1.0);
+        for (int i = 0; i < 1000; ++i) v[i] = (i < 400 || i >= 600) ? 8.0 * std::sin(i * 0.7) : std::sin(i * 0.7) * 1.1;
+        const double r = SallyWireBench::undoGainSwitch(&v, 400, 200, 8);
+        QVERIFY2(r > 5, qPrintable(QString::number(r)));
+        QVERIFY(std::abs(v[100] - std::sin(100 * 0.7)) < 1e-9);
+        QVector<double> flat(1000);
+        for (int i = 0; i < 1000; ++i) flat[i] = std::sin(i * 0.7);
+        QCOMPARE(SallyWireBench::undoGainSwitch(&flat, 400, 200, 8), 0.0);   // no step: left alone
     }
 };
 
