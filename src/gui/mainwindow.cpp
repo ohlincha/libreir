@@ -1424,8 +1424,7 @@ void MainWindow::connectDialog() {
         run({{"cmd", "connect"}, {"host", inst}});
         return;
     }
-    if (inst == "sally") {   // the board's files from the instrument's original software, then the link
-        if (m_session.sallyFiles().isEmpty() && !instrumentFilesDialog()) return;
+    if (inst == "sally") {   // the link adapter; Sally's lists are built in (a set-up folder, if chosen, is read instead)
         run({{"cmd", "connect"}, {"host", "sally"}});
         return;
     }

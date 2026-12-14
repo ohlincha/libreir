@@ -694,31 +694,36 @@ void SallyBench::setSimFault(const QString& f) {
 }
 
 // ---- making one
+// Sally's own lists, as offered on the bench (apertures, beamsplitter, beam path, detectors, gain switch, low-pass
+// filter, sample changer, source, velocities) and its laser: LibreIR's built-in description of Sally, so that no file
+// from the instrument's PC is needed. A set-up folder, when given, is read instead (tests/test_sallywire.cpp compares
+// the two when the instrument's file is at hand: LIBREIR_SALLY_NTA).
+QByteArray sallyBuiltInOptions() {
+    return "[APT]\nVALUES=*!0=0.25mm@*!1=0.5 mm@*!2=1.0 mm@*!3=1.5 mm@*!4=2.0 mm@*!5=2.5 mm@*!6=3.0 mm@*!7=3.5 mm@*!8=4 mm@"
+           "*!9=5 mm@*!10=6 mm@*!11=7 mm@*!12=8 mm@*!13=9 mm@*!14=10 mm@*!15=12 mm@\nENABLED=1\n"
+           "[BMS]\nVALUES=*!-1=KBr@\nENABLED=1\n"
+           "[CHN]\nVALUES=*!0=Closed@*!1=Front@\nENABLED=1\n"
+           "[DTC]\nVALUES=*!0=Test Ramp@*!1=DTGS@\nENABLED=1\n"
+           "[GSG]\nVALUES=*!1=OFF@*!8=ON@\nENABLED=1\n"
+           "[LPF]\nVALUES=*!0=Open@*!1=1 ; 16 KHz@\nENABLED=1\n"
+           "[SNR]\nVALUES=*!0=Background Position@*!1=1@*!2=2@*!3=3@*!4=4@*!5=5@*!6=6@*!7=7@*!8=8@*!9=9@*!10=10@*!11=11@"
+           "*!12=12@*!13=13@*!14=14@*!15=15@\nENABLED=1\n"
+           "[SRC]\nVALUES=*!0=MIR-Source@\nENABLED=1\n"
+           "[VEL]\nVALUES=*!0=0 ;  1.6 KHz@*!1=1 ;  2.2 KHz@*!2=2 ;  3.0 KHz@*!3=3 ;  4.0 KHz@*!4=4 ;  5.0 KHz@*!5=5 ;  7.5 KHz@"
+           "*!6=6 ; 10.0 KHz@*!7=7 ; 20.0 KHz@*!8=8 ; 40.0 KHz@*!9=9 ; 60.0 KHz@*!10=10 ; 80.0 KHz@*!11=11 ; 100.0 KHz@"
+           "*!12=12 ; 130.0 KHz@*!13=13 ; 140.0 KHz@*!14=14 ; 150.0 KHz@*!15=15 ; 160.0 KHz@\nENABLED=1\n"
+           "[INSTRUMENT]\nLWN=15798.0\nABP=16193\n";
+}
+
 std::unique_ptr<Bench> makeSallyBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& folder, QString* error) {
     const bool sim = host.endsWith("-sim", Qt::CaseInsensitive);
     BoardFiles files;
     QString why;
-    if (!readBoardFiles(folder, QStringLiteral("Ifs66vs"), &files, &why, 84, true)) {
-        if (!sim) {
-            if (error) *error = folder.isEmpty() ? QStringLiteral("Sally needs its set-up file: choose its folder first.") : why;
-            return nullptr;
-        }
-        // the simulator without the owner's files: stand-ins of the same shape, and LibreIR's own lists
+    if (folder.isEmpty() || !readBoardFiles(folder, QStringLiteral("Ifs66vs"), &files, &why, 84, true)) {
+        if (!folder.isEmpty() && log) log->note("Sally: no set-up file in " + folder + " (" + why + "): LibreIR's own lists");
         files = BoardFiles();
-        files.folder = QStringLiteral("(simulated)");
-        files.bootName = QStringLiteral("simulated");
-        files.boot = QByteArray(200, '\x37');
-        files.firmware.insert(QStringLiteral("simulated"), "1\r\nUIB2.09\r\nsimulated\r\n:00000001FF\r\n");
-        files.options =
-            "[APT]\nVALUES=*!0=0.25mm@*!1=0.5 mm@*!2=1.0 mm@*!3=1.5 mm@*!4=2.0 mm@*!5=2.5 mm@*!6=3.0 mm@*!7=3.5 mm@*!8=4 mm@"
-            "*!9=5 mm@*!10=6 mm@*!11=7 mm@*!12=8 mm@*!13=9 mm@*!14=10 mm@*!15=12 mm@\nENABLED=1\n"
-            "[DTC]\nVALUES=*!0=Test signal@*!1=DTGS@\nENABLED=1\n"
-            "[SRC]\nVALUES=*!0=MIR@\nENABLED=1\n"
-            "[VEL]\nVALUES=*!4=4 ;  5.0 KHz@*!5=5 ;  7.5 KHz@*!6=6 ; 10.0 KHz@*!7=7 ; 20.0 KHz@*!8=8 ; 40.0 KHz@\nENABLED=1\n"
-            "[LPF]\nVALUES=*!0=Open@*!1=16 kHz@\nENABLED=1\n"
-            "[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@*!5=32@*!6=64@*!7=128@\nENABLED=1\n"
-            "[SNR]\nVALUES=*!0=Background Position @*!1=1@*!2=2@*!3=3@*!4=4@*!5=5@*!6=6@*!7=7@*!8=8@*!9=9@*!10=10@*!11=11@*!12=12@*!13=13@*!14=14@*!15=15@\nENABLED=1\n"
-            "[INSTRUMENT]\nLWN=15798.0\nABP=15907\n";
+        files.folder = QStringLiteral("(built in)");
+        files.options = sallyBuiltInOptions();
     }
     // the link adapter, version 2 (firmware/link-adapter): LibreIR speaks the bench's own dialogue (sallywire.h)
     std::unique_ptr<Wire> wire;

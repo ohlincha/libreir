@@ -91,6 +91,7 @@ protected:   // shared with SallyWireBench (sallywire.h): the lists and codes fr
     TrafficLog* m_log;
 };
 
+QByteArray sallyBuiltInOptions();   // Sally's lists and laser, built in (no file from the instrument's PC needed)
 std::unique_ptr<Bench> makeSallyBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& files,
                                       QString* error);
 
