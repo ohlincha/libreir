@@ -48,16 +48,16 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6)"
+#define VERSION "LibreIR link adapter 0.6.1 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.1)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
 #define GP_S0 18
 #define GP_A 2                                  // sniffer: wire A (cable pin 1), wire B is GP_RX (pin 2)
-#define SYS_KHZ 80000u                          // adapter: PIO dividers 1 (RX) and 4 (TX); at 160 MHz (dividers 2, 8)
-                                                // the cable lost ~1 bit in 10000 (12-15 bench test)
-#define SNIFF_KHZ 160000u                       // sniffer: its proven clock (8 PIO cycles per bit at 20 Mbit/s)
+#define SNIFF_KHZ 160000u                       // the PLL, set once before USB; the sniffer runs at it (its proven clock)
+#define SYS_DIV 2u                              // adapter: clk_sys = 160 / 2 = 80 MHz, PIO dividers 1 (RX) and 4 (TX);
+                                                // at 160 MHz (dividers 2, 8) the cable lost ~1 bit in 10000 (12-15)
 #define BITRATE 10000000u
 #define ACK_TIMEOUT_US 200000u
 #define READ_MAX 16384u
@@ -212,7 +212,7 @@ static void chip_off(void) { gpio_set_dir(GP_OE, GPIO_IN); chip_is_on = false; }
 
 // ---------------------------------------------------------------- sniffer (the link-sniffer firmware's capture)
 #define REC 6
-#define NREC (NRX / REC)
+#define NREC 32768u                      // a power of two, so the 32-bit counters wrap cleanly (fits in rxbuf)
 #define T_MARK 0x80
 #define T_END 0xFF
 static uint8_t* const ring = rxbuf;
@@ -322,6 +322,12 @@ static void send_record(uint32_t t, uint8_t type, uint8_t value) {
 
 static void adapter_core1(void);
 static void rx_config(uint pin);
+// clk_sys from the same PLL, only its integer divider changes: glitch-free, and clk_sys never drops below the
+// 52.8 MHz that USB needs on the RP2350 (erratum E12), unlike set_sys_clock_khz while USB runs
+static void sys_div(uint32_t d) {
+    clocks_hw->clk[clk_sys].div = d << CLOCKS_CLK_SYS_DIV_INT_LSB;
+    clock_set_reported_hz(clk_sys, SNIFF_KHZ * 1000u / d);
+}
 static void tx_clock(void) { pio_sm_set_clkdiv(ptx, sm_tx, (float)clock_get_hz(clk_sys) / (2.0f * BITRATE)); }
 
 // adapter -> sniffer: driver off, the adapter's receiver stopped, core 1 restarted on the sniffer's loop. Only
@@ -331,7 +337,7 @@ static void to_sniff(void) {
     chip_off();
     pio_sm_set_enabled(prx, sm_rx, false);
     multicore_reset_core1();
-    set_sys_clock_khz(SNIFF_KHZ, true);
+    sys_div(1);
     tx_clock();
     running = false;
     parked = true;
@@ -346,8 +352,9 @@ static void to_sniff(void) {
 static void to_adapter(void) {
     if (!sniff_mode) return;
     multicore_reset_core1();
-    set_sys_clock_khz(SYS_KHZ, true);
+    sys_div(SYS_DIV);
     tx_clock();
+    pio_sm_clear_fifos(prx, sm_rx);             // nothing left over from before the recording
     rx_head = rx_tail = 0;
     tx_done = tx_req;
     pause_req = false;
@@ -402,11 +409,13 @@ static void stop_capture(void) {
 static void cmd_write(uint16_t len) {
     if (len > WRITE_MAX) { usb_skip(len); reply('w', 2, NULL, 0); return; }
     if (!usb_read(txbuf, len)) { reply('w', 2, NULL, 0); return; }   // a cut frame: nothing goes out
+    chip_on();                                  // a whole, valid frame: the driver on
     tx_len = len;
     __dmb();
     uint32_t seq = tx_req + 1;
     tx_req = seq;
-    while (tx_done != seq) tight_loop_contents();
+    while (tx_done != seq)
+        if (chip_is_on && !tud_cdc_connected()) chip_off();   // the port closed: nothing more leaves the board
     __dmb();
     reply('w', tx_status, NULL, 0);
 }
@@ -422,6 +431,7 @@ static void cmd_read(uint32_t n, uint16_t timeout_ms) {
         if (h >= n) break;
         if (h != have) { have = h; until = make_timeout_time_ms(timeout_ms); }   // timeout after the last byte
         else if (time_reached(until)) { reply('r', 1, NULL, 0); return; }
+        if (!tud_cdc_connected()) { chip_off(); return; }   // the port closed: driver off, no answer
         tight_loop_contents();
     }
     __dmb();
@@ -518,7 +528,8 @@ static void link_init(void) {
 }
 
 int main(void) {
-    set_sys_clock_khz(SYS_KHZ, true);
+    set_sys_clock_khz(SNIFF_KHZ, true);
+    sys_div(SYS_DIV);
     link_init();
     multicore_launch_core1(adapter_core1);      // drains the receiver from the moment it runs
     rx_config(GP_RX);
@@ -540,6 +551,7 @@ int main(void) {
     ssm[0] = pio_claim_unused_sm(spio, true);
     ssm[1] = pio_claim_unused_sm(spio, true);
 
+    uint32_t gone_since = 0;                    // recording: when the port was first seen closed (0: open)
     for (;;) {
         if (running) {                          // recording: only 'x' (stop) and 'o' (driver-off test)
             int c = getchar_timeout_us(0);
@@ -547,7 +559,11 @@ int main(void) {
                 stop_capture();
             } else if (c == 'o') {
                 for (int i = 0; i < 4; i++) pio_sm_put(ptx, sm_tx, 1u | ((uint32_t)(0xA0 + i) << 1));
+            } else if (!tud_cdc_connected()) {  // the recorder went away without 'x': stop after 0.5 s
+                if (!gone_since) gone_since = time_us_32() | 1;
+                else if (time_us_32() - gone_since > 500000) { stop_capture(); gone_since = 0; }
             } else {
+                gone_since = 0;
                 send_ring();
             }
             stdio_flush();
@@ -571,7 +587,6 @@ int main(void) {
         }
         if (c == 'B') { bitrate = 20000000; continue; }   // the sniffer's 20 Mbit/s (no adapter frame starts with B)
         if (sniff_mode) to_adapter();
-        if (c == 'W' || c == 'L') chip_on();
         uint8_t hdr[2];
         if (!usb_read(hdr, 2)) continue;
         uint16_t len = (uint16_t)(hdr[0] | hdr[1] << 8);
@@ -621,6 +636,7 @@ int main(void) {
                 break;
             }
             case 'L':
+                chip_on();                      // a whole, valid frame: the driver on
                 rx_switch(p[0] ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
                 reply('l', 0, NULL, 0);
                 break;
