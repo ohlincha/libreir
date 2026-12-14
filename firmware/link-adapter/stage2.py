@@ -49,7 +49,7 @@ def res(p1, p2, bands):
 
 
 ROWS = 22
-top, bot = y(1) - 1.6 * P, y(ROWS) + 0.9 * P
+top, bot = y(1) - 1.6 * P, y(ROWS) + 1.7 * P
 o.append(f'<rect x="{RAIL["-L"] - 0.9 * P}" y="{top}" width="{RAIL["+R"] - RAIL["-L"] + 1.8 * P}" height="{bot - top}" rx="8" fill="#f7f5ee" stroke="#b8b1a0"/>')
 for r, lab, col in (("-L", "−", "#1f6fd1"), ("+L", "+", "#d32f2f"), ("-R", "−", "#1f6fd1"), ("+R", "+", "#d32f2f")):
     xx = RAIL[r]
@@ -83,6 +83,12 @@ xx, yy = h("i1")
 o.append(f'<path d="M {xx} {yy} L {xx} {yy - 14} L {RAIL["-R"]} {yy - 14} L {RAIL["-R"]} {yy}" stroke="#888" stroke-width="2.2" fill="none"/>')
 o.append(f'<rect x="{(xx + RAIL["-R"]) / 2 - 7}" y="{yy - 23}" width="14" height="18" rx="5" fill="#f0c419" stroke="#8a6d1f"/>')
 t((xx + RAIL["-R"]) / 2 + 30, yy - 18, "100 nF", 10, "start")
+# the two sides' rails are separate on a breadboard: join them at the bottom
+for (l, r, col, yy) in (("-L", "-R", "#222", y(22)), ("+L", "+R", "#d32f2f", y(21))):
+    o.append(f'<path d="M {RAIL[l]} {yy} L {RAIL[l]} {yy + 0.5 * P} L {RAIL[r]} {yy + 0.5 * P} L {RAIL[r]} {yy}" stroke="{col}" stroke-width="3.2" fill="none"/>')
+    for xx in (RAIL[l], RAIL[r]):
+        o.append(f'<circle cx="{xx}" cy="{yy}" r="4" fill="{col}" stroke="#222"/>')
+t((x("e") + x("f")) / 2, y(22) + 1.25 * P, "join left and right rails: − to −, + to +", 11, weight="bold", fill="#d81b60")
 # 47 ohm b3 -> b10, output wire a10 -> main h48
 res(h("b3"), h("b10"), ["#f2c618", "#7b3fb0", "#222222"])
 t(x("b") + 14, y(7), "47 Ω", 10.5, "start", weight="bold")

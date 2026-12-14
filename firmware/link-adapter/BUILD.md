@@ -86,9 +86,10 @@ again and send `B3` once more.
 **Extra parts:** a half-size breadboard with power rails (the "small board"), a 74AHCT125N (DIP-14), a 1 kΩ
 (brown-black-red), a 47 Ω (yellow-violet-black; 33 Ω also does), a 100 nF, jumper wires.
 
-**Small board power, both steps:** a jumper from **i1** on the main board (Pico VBUS, 5 V) to the small board's **+
-rail**, and one from the main board's **left GND rail** to the small board's **− rail**. Beep: + rail to − rail is not
-a short.
+**Small board power, both steps:** a jumper from **i1** on the main board (Pico VBUS, 5 V) to the small board's left
+**+ rail**, and one from the main board's **left GND rail** to its left **− rail**. The left and right rails of a
+breadboard are **not** joined: add two jumpers across the bottom, left − to right −, left + to right +. Beep: + to −
+is not a short. Powered, black probe on the main board's GND rail: both + rails read ~5 V, both − rails 0 V.
 
 ![Stage 2 small board (drawing made by `stage2.py`)](stage2.svg)
 
