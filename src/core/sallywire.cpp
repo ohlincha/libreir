@@ -288,18 +288,19 @@ void WireSimulator::command(const QString& text) {
 // one scan: a centreburst where the scan start puts it, the source's band shape (and a sample's bands), the gain, the
 // gain switch (x8 outside its window), noise
 QByteArray WireSimulator::scan(bool backward) {
-    const int values = m_params.value("SCL", "2000").toInt() * 2;
-    const int zpd = std::clamp((m_base - m_params.value("SAS", QString::number(m_base - 1001)).toInt()) * 2, 0, values - 1);
+    const int k = m_params.value("XAS", "2") == "2" ? 2 : 1;   // values per laser fringe
+    const int values = m_params.value("SCL", "2000").toInt() * k;
+    const int zpd = std::clamp((m_base - m_params.value("SAS", QString::number(m_base - 1001)).toInt()) * k, 0, values - 1);
     const bool sample = m_sample;
-    const QString key = QStringLiteral("%1/%2/%3").arg(values).arg(zpd).arg(sample);
+    const QString key = QStringLiteral("%1/%2/%3/%4").arg(values).arg(zpd).arg(sample).arg(k);
     if (!m_ifgCache.contains(key)) {
         int n = 1024;
         while (n < 2 * values) n *= 2;
         QVector<cplx> a(n);
-        const double dnu = 2 * m_laser / n;   // cm-1 per bin (two values per laser fringe)
+        const double dnu = k * m_laser / n;   // cm-1 per bin
         for (int j = 1; j < n / 2; ++j) {
             const double nu = j * dnu;
-            if (nu < 450 || nu > 5000) continue;
+            if (nu < 450 || nu > 5000 || nu >= k * m_laser / 2) continue;
             double b = std::exp(-std::pow((nu - 1900) / 1400, 2)) * (1 - std::exp(-(nu - 450) / 150));
             b *= 1 - 0.25 * std::exp(-std::pow((nu - 2350) / 12, 2));   // CO2
             if (sample)
@@ -320,7 +321,7 @@ QByteArray WireSimulator::scan(bool backward) {
     }
     const QVector<float>& ifg = m_ifgCache[key];
     const double gain = std::pow(2.0, m_params.value("GNS", "3").toInt());
-    const int ws = m_params.value("SGP", "0").toInt() * 2, ww = m_params.value("SGW", "0").toInt() * 2;
+    const int ws = m_params.value("SGP", "0").toInt() * k, ww = m_params.value("SGW", "0").toInt() * k;
     QByteArray out(2 * ifg.size(), 0);
     for (int i = 0; i < ifg.size(); ++i) {
         const int at = backward ? int(ifg.size()) - 1 - i : i;   // the position along the scan
@@ -410,11 +411,6 @@ using namespace sally;
 SallyWireBench::SallyWireBench(std::unique_ptr<Wire> wire, const BoardFiles& files, TrafficLog* log)
     : SallyBench(std::make_unique<BoardSimulator>(), files, log), m_wire(std::move(wire)) {
     if (auto* sim = dynamic_cast<WireSimulator*>(m_wire.get())) sim->setStartBase(m_laser.startBase());
-    // no automatic gain offered: its search was never seen on the wire
-    if (m_choices.contains("GNS")) {
-        auto& g = m_choices["GNS"];
-        g.erase(std::remove_if(g.begin(), g.end(), [](const Choice& c) { return c.code.toInt() < 0; }), g.end());
-    }
 }
 
 ScanSettings SallyWireBench::defaults() const {
@@ -434,13 +430,7 @@ ScanSettings SallyWireBench::defaults() const {
     return s;
 }
 
-bool SallyWireBench::validate(const ScanSettings& s, QString* why) const {
-    if (!SallyBench::validate(s, why)) return false;
-    if (s.gainSample < 0 || s.gainBackground < 0) return fail(why, QStringLiteral("gain: choose a fixed gain (automatic gain is not available on Sally yet)"));
-    if (s.acquisition != "DD") return fail(why, QStringLiteral("acquisition: double sided, forward-backward (the only mode available on Sally yet)"));
-    if (!fullLaser(s)) return fail(why, QStringLiteral("high limit: above %1 cm-1 (the full laser range, the only one available on Sally yet)").arg(laserFor(1) / 2, 0, 'f', 0));
-    return true;
-}
+bool SallyWireBench::validate(const ScanSettings& s, QString* why) const { return SallyBench::validate(s, why); }
 
 bool SallyWireBench::simSampleIn() const {
     auto* sim = dynamic_cast<WireSimulator*>(m_wire.get());
@@ -647,8 +637,10 @@ bool SallyWireBench::tst(QString* error) {
 }
 
 QVector<QPair<QString, QString>> SallyWireBench::setup(const ScanSettings& s, bool sample, int gainCode) const {
-    const Geometry g = geometry(s.resolution, s.phaseResolution, true, laserFor(1), m_laser.startBase(), true,
-                                s.gainSwitch ? s.gainSwitchWidth : 0);
+    const bool full = fullLaser(s);
+    const int k = full ? 2 : 1;   // values per laser fringe
+    const Geometry g = geometry(s.resolution, s.phaseResolution, s.acquisition.startsWith('D'), laserFor(1),
+                                m_laser.startBase(), full, s.gainSwitch ? s.gainSwitchWidth : 0);
     QVector<QPair<QString, QString>> out = {
         {"APT", code("APT", QString::number(s.apertureUm))},
         {"CHN", "1"},
@@ -657,9 +649,9 @@ QVector<QPair<QString, QString>> SallyWireBench::setup(const ScanSettings& s, bo
         {"SRC", code("SRC", QString::number(s.source))},
         {"VEL", code("VEL", s.velocity)},
         {"GNS", QString::number(gainCode)},
-        {"SGP", QString::number(g.switchStart / 2)},
-        {"SGW", QString::number(g.switchWidth / 2)},
-        {"XAS", "2"},
+        {"SGP", QString::number(g.switchStart / k)},
+        {"SGW", QString::number(g.switchWidth / k)},
+        {"XAS", full ? "2" : "4"},
         {"SAS", QString::number(g.start)}};
     if (hasChanger()) out.push_back({"SNR", QString::number(sample ? s.samplePosition : s.backgroundPosition)});
     out.push_back({"SCM", QString::number(modeWord(s.acquisition))});
@@ -673,6 +665,7 @@ QVector<QPair<QString, QString>> SallyWireBench::checkSetup(const ScanSettings& 
     QVector<QPair<QString, QString>> out = setup(s, true, code("GNS", QString::number(s.gainSample)).toInt());
     for (auto& [key, value] : out) {
         if (key == "SGP" || key == "SGW") value = "0";
+        else if (key == "XAS") value = "2";
         else if (key == "SAS") value = QString::number(m_laser.startBase() - 1001);
         else if (key == "SCM") value = "4";
         else if (key == "SCL") value = "2000";
@@ -777,15 +770,15 @@ double SallyWireBench::undoGainSwitch(QVector<double>* sweep, int start, int wid
     return ratio;
 }
 
-bool SallyWireBench::transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int zpd,
-                               double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error) {
+bool SallyWireBench::transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int perFringe,
+                               int zpd, double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error) {
     if (!backward.isEmpty() && backward.size() != forward.size()) return fail(error, "the forward and backward scans differ in length");
     QVector<float> ifg;
     ifg.reserve(forward.size() + backward.size());
     for (double v : forward) ifg << float(v);
     for (double v : backward) ifg << float(v);
     FtParams p;
-    p.laserWavenumber = laser;   // two values per laser fringe: the spacing is half a fringe
+    p.laserWavenumber = perFringe == 2 ? laser : laser / 2;   // the FT takes points half a fringe apart: one per fringe is half the laser
     p.sweeps = backward.isEmpty() ? 1 : 2;
     p.zeroFill = ft.zeroFill;
     p.apodization = ft.apodization;
@@ -795,6 +788,41 @@ bool SallyWireBench::transform(const QVector<double>& forward, const QVector<dou
     p.csf = 1.0 / (32768.0 * std::max(1e-9, gain));   // the raw values as a fraction of full scale, per unit of gain
     if (!singleChannel(ifg, p, out, error)) return false;
     out->meta["instrument"] = "Sally";
+    out->meta["laser_wavenumber"] = laser;
+    return true;
+}
+
+// automatic gain, as the vendor software does it (seen on the interface card; on the cable inferred from Check
+// Signal's dialogue): one single-direction scan of 2000 fringes, gain 1 (GNS=0), low pass open, no gain switch, full
+// laser, the start 1001 fringes before the peak; the gain from the largest value (SallyBench::autoGain)
+bool SallyWireBench::gainSearch(const ScanSettings& s, bool sample, int* gainCode, QString* error) {
+    QVector<QPair<QString, QString>> want = checkSetup(s);
+    for (auto& [key, value] : want) {
+        if (key == "GNS") value = "0";
+        else if (key == "LPF") value = code("LPF", "0").isEmpty() ? QStringLiteral("0") : code("LPF", "0");
+        else if (key == "SCM") value = QString::number(modeWord(gainMode(s.acquisition)));
+        else if (key == "SNR" && hasChanger()) value = QString::number(sample ? s.samplePosition : s.backgroundPosition);
+    }
+    if (!prepare(want, error)) {
+        m_sent.clear();
+        QString ignore;
+        drain(50, &ignore);
+        return false;
+    }
+    QVector<qint16> scan;
+    const bool got = startScans(m_wire.get(), m_log, error) && readScan(2 * m_sent.value("SCL").toInt(), &scan, 5000, error);
+    QThread::msleep(m_wire->isSimulated() ? 1 : 12);
+    QString why;
+    if (!m_wire->send("\xe0", &why) || !drain(m_wire->isSimulated() ? 5 : 100, &why)) {
+        lost(why);
+        return fail(error, why);
+    }
+    if (!got) return false;
+    int peak = 0;
+    for (qint16 v : scan) peak = std::max(peak, std::abs(int(v)));
+    *gainCode = autoGain(peak / 32768.0, int(m_toBench.value("SGN").size()));
+    if (m_log) m_log->note(QStringLiteral("Sally: gain search peak %1 -> gain step %2").arg(peak).arg(*gainCode));
+    if (*gainCode < 0) return fail(error, QStringLiteral("The signal is too strong even at the lowest gain (detector overloaded): use a smaller aperture."));
     return true;
 }
 
@@ -808,20 +836,23 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
     }
     QString why;
     if (!validate(s, &why)) return fail(error, why);
-    const int gain = run.sample ? s.gainSample : s.gainBackground;
-    const QString gainCode = code("GNS", QString::number(gain));
-    if (gainCode.isEmpty()) return fail(error, QStringLiteral("Choose a fixed gain for Sally."));
+    const int wanted = run.sample ? s.gainSample : s.gainBackground;
     if (!tst(error)) return false;
-    if (!prepare(setup(s, run.sample, gainCode.toInt()), error)) {
+    int gainCode = code("GNS", QString::number(wanted)).toInt();
+    if (wanted < 0 && !gainSearch(s, run.sample, &gainCode, error)) return false;
+    const double gain = std::pow(2.0, gainCode);   // the list: code n = gain 2^n
+    if (!prepare(setup(s, run.sample, gainCode), error)) {
         m_sent.clear();   // not known which settings took: all of them again next time
         QString ignore;
         drain(50, &ignore);
         return false;
     }
-    const int values = 2 * m_sent.value("SCL").toInt();
+    const int k = m_sent.value("XAS") == "2" ? 2 : 1;   // values per laser fringe
+    const int values = k * m_sent.value("SCL").toInt();
     const bool longScans = m_sent.value("SCL").toInt() > 2000;
-    const int zpd = 2 * (m_laser.startBase() - m_sent.value("SAS").toInt());
-    const int switchStart = 2 * m_sent.value("SGP").toInt(), switchWidth = 2 * m_sent.value("SGW").toInt();
+    const int perStart = m_sent.value("SCM") == "3" ? 2 : 1;   // forward-backward: two scans per start
+    const int zpd = k * (m_laser.startBase() - m_sent.value("SAS").toInt());
+    const int switchStart = k * m_sent.value("SGP").toInt(), switchWidth = k * m_sent.value("SGW").toInt();
     const int gapMs = 5000;   // a scan's values come every 50-100 us; the first ~0.15 s after the start
     auto cancelled = [&] { return stop || (run.abort && *run.abort); };
     // every way out once the bench may be scanning: E0 (and LSO, SCL=2000), and a failure there means connect again
@@ -846,7 +877,7 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
             finish(nullptr);
             return false;
         }
-        for (int i = 0; i < 2 && done < s.scans; ++i) {   // forward, then backward; E0 after a lone forward scan (recorded)
+        for (int i = 0; i < perStart && done < s.scans; ++i) {   // forward, then backward; E0 after a lone forward scan (recorded)
             QVector<qint16> scan;
             if (!readScan(values, &scan, gapMs, error)) {
                 QString more;
@@ -870,7 +901,7 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
             QVector<double> f = mean(fwd, nf), b = nb ? mean(bwd, nb) : QVector<double>();
             Spectrum live;
             QString ignore;
-            if (transform(f, b, laserFor(1), zpd, gain, s, run.ft, &live, &ignore)) run.live(live, done);
+            if (transform(f, b, laserFor(1), k, zpd, gain, s, run.ft, &live, &ignore)) run.live(live, done);
         }
     }
     if (!finish(error)) return false;
@@ -883,11 +914,12 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
         if (nb) undoGainSwitch(&b, values - switchStart - switchWidth, switchWidth, switchFactor());
         if (m_log) m_log->note(QStringLiteral("Sally: gain switch step %1").arg(step, 0, 'f', 2));
     }
-    if (!transform(f, b, laserFor(1), zpd, gain, s, run.ft, sc, error)) return false;
+    if (!transform(f, b, laserFor(1), k, zpd, gain, s, run.ft, sc, error)) return false;
     sc->title = run.sample ? QStringLiteral("Sample") : QStringLiteral("Background");
     sc->time = QDateTime::currentDateTime();
     sc->meta["scans"] = done;
     sc->meta["gain"] = gain;
+    if (wanted < 0) sc->meta["gain_found"] = true;
     if (switchWidth > 0) sc->meta["gain_switch_step"] = step;
     return true;
 }
@@ -910,7 +942,7 @@ bool SallyWireBench::checkSignal(const ScanSettings& s, const Preview& preview, 
     }
     const int values = 2 * m_sent.value("SCL").toInt();
     const int zpd = 2 * (m_laser.startBase() - m_sent.value("SAS").toInt());
-    const double gain = s.gainSample;
+    const double gain = std::pow(2.0, m_sent.value("GNS").toInt());
     ScanSettings range = s;
     range.low = 400;
     range.high = std::min(7500.0, laserFor(1) - 1);
@@ -931,7 +963,7 @@ bool SallyWireBench::checkSignal(const ScanSettings& s, const Preview& preview, 
             if (std::abs(scan[j]) > std::abs(scan[at])) at = j;
         }
         Spectrum sc;
-        if (!(good = transform(ifg, {}, laserFor(1), zpd, gain, range, FtOptions(), &sc, error))) break;
+        if (!(good = transform(ifg, {}, laserFor(1), 2, zpd, gain, range, FtOptions(), &sc, error))) break;
         sc.title = "Check signal";
         if (preview) preview(sc, std::abs(scan[at]), at);
         pause(200);

@@ -78,16 +78,6 @@ private slots:
         QCOMPARE(m["XAS"], QString("2"));
     }
 
-    void automaticGainRefused() {
-        auto b = bench();
-        ScanSettings s = b->defaults();
-        s.gainSample = -1;
-        QString why;
-        QVERIFY(!b->validate(s, &why));
-        QVERIFY(why.contains("gain"));
-        for (const auto& c : b->choices().value("GNS")) QVERIFY(c.code.toInt() > 0);
-    }
-
     void backgroundSampleAbsorbance() {
         WireSimulator* sim = nullptr;
         auto b = bench(&sim);
@@ -274,15 +264,54 @@ private slots:
         QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
     }
 
-    void onlyRecordedModes() {
-        auto b = bench();
+    void otherModes() {   // single sided, single direction, fast return, half laser: a spectrum from each
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        std::atomic_bool stop{false};
+        for (const QString& mode : {"SN", "DN", "SF", "SD", "DD"}) {
+            for (double high : {8000.0, 4000.0}) {
+                ScanSettings s = b->defaults();
+                s.acquisition = mode;
+                s.wantedHigh = high;
+                s.high = 3900;
+                s.scans = 3;
+                QVERIFY2(b->validate(s, &e), qPrintable(e));
+                const int started = sim->scansStarted();
+                Spectrum sc;
+                QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(mode + ": " + e));
+                QCOMPARE(sim->settings().value("XAS"), QString(high > 7899 ? "2" : "4"));
+                QCOMPARE(sim->scansStarted() - started, mode.endsWith('D') ? 2 : 3);
+                // the source's broad band peaks near 1900 cm-1 in the simulator
+                int at = 0;
+                for (int i = 0; i < sc.size(); ++i)
+                    if (sc.y[i] > sc.y[at]) at = i;
+                QVERIFY2(sc.x[at] > 1300 && sc.x[at] < 2500, qPrintable(mode + " " + QString::number(high) + ": " + QString::number(sc.x[at])));
+            }
+        }
+    }
+
+    void automaticGain() {   // one 2000-fringe scan at gain 1 first, then the run at the gain found
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
         ScanSettings s = b->defaults();
-        QString why;
-        s.acquisition = "SN";
-        QVERIFY(!b->validate(s, &why));
-        s = b->defaults();
-        s.wantedHigh = 4000;   // half laser: never seen on the wire
-        QVERIFY(!b->validate(s, &why));
+        s.gainBackground = -1;
+        s.scans = 2;
+        QVERIFY2(b->validate(s, &e), qPrintable(e));
+        std::atomic_bool stop{false};
+        Spectrum sc;
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+        const QStringList c = sim->commands();
+        QVERIFY(c.contains("GNS=0"));
+        QVERIFY(c.contains("SCM=4"));   // the search single direction
+        const int run = int(c.lastIndexOf("SCM=3"));
+        QVERIFY(run > c.indexOf("GNS=0"));
+        // the simulator's peak at gain 1 is ~1500 of 32768: gain x16 (step 4) brings it to about 0.73 of full scale
+        QCOMPARE(sim->settings().value("GNS"), QString("4"));
+        QCOMPARE(sc.meta["gain"].toDouble(), 16.0);
     }
 
     void gainSwitchUndone() {
