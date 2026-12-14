@@ -174,10 +174,10 @@ jobs:
       - name: Build
         run: |
           mkdir -p dist
+          cmake -S firmware/link-adapter -B fw -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=pico2   # Pico 2 only
+          cmake --build fw
+          cp fw/libreir_link.uf2 dist/LibreIR-link-adapter-pico2.uf2
           for b in pico pico2; do
-            cmake -S firmware/link-adapter -B fw-$b -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=$b
-            cmake --build fw-$b
-            cp fw-$b/libreir_link.uf2 dist/LibreIR-link-adapter-$b.uf2
             cmake -S firmware/link-sniffer -B sn-$b -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=$b
             cmake --build sn-$b
             cp sn-$b/link_sniffer.uf2 dist/LibreIR-link-sniffer-$b.uf2

@@ -1,43 +1,76 @@
-; Serial link (transputer-style): the line idles low.
-;   data byte:   1 1 d0 d1 d2 d3 d4 d5 d6 d7 0   (11 bits)
+; Sally link adapter (version 2): a serial link of the transputer kind, idle low.
+;   data byte:   1 1 d0 d1 d2 d3 d4 d5 d6 d7 0   (11 bits, LSB first)
 ;   acknowledge: 1 0                             (2 bits)
-; The sender waits for the acknowledge of each data byte before the next one (the CPU does that bookkeeping).
+; Both state machines run in the same PIO block: the receiver raises IRQ 0 when a data byte starts, and the
+; transmitter answers it with an acknowledgement on its own, as the PC's card did (0.2-0.5 us after the byte's start).
 
-; Transmitter: 2 PIO cycles per bit. FIFO words: bit 0 = 1 for a data byte (bits 1..8 the byte), 0 for an acknowledge.
-.program link_tx
-.wrap_target
-    pull block
-    out x, 1
-    set pins, 1             ; first bit (1), two cycles with the jmp
-    jmp !x send_ack
-    set pins, 1             ; second bit (1)
-    set y, 7
-bits:
-    out pins, 1             ; d0 first
-    jmp y-- bits
-    set pins, 0 [1]         ; stop bit
-.wrap
-send_ack:
-    set pins, 0 [1]         ; second bit (0)
-    jmp 0
-
-; Receiver: 4 PIO cycles per bit, samples near the middle of each bit. Pushes one word per packet:
-;   bits 31..23 = 0 d7..d0 for a data byte, all ones for an acknowledge. JMP pin = the input pin.
+; Receiver: the link sniffer's (8 PIO cycles per bit, 80 MHz at 10 Mbit/s), plus IRQ 0 for every data byte.
+; Pushes one word per packet, bits 31..22: data byte 0 s d7..d0 (s = 1: stop bit high), acknowledge all ones.
+; IN base and JMP pin = the input pin.
 .program link_rx
-.wrap_target
+    mov x, ~null            ; all ones, for acknowledges and the broken-stop flag
+start:
     wait 0 pin 0
-    wait 1 pin 0            ; start of the first bit
-    set y, 7 [3]
-    jmp pin rx_data         ; middle of the second bit: 1 = data, 0 = acknowledge
-    mov x, ~null
-    in x, 9
-    push block
-.wrap
-rx_data:
-    nop [2]
-rx_bits:
-    in pins, 1 [1]
-    jmp y-- rx_bits [1]
-    in null, 1              ; flag bit 0 above d7
-    push block
-    jmp 0                   ; offset 0: waits for the line to go low again
+.wrap_target
+rise:
+    wait 1 pin 0            ; cycle 0: the rise
+    nop                     ; 1
+    jmp pin q1              ; 2: still high?
+    jmp rise                ;    a spike (the line was low just now)
+q1:
+    nop                     ; 3
+    jmp pin high            ; 4: still high?
+    jmp rise                ;    a spike
+high:
+    set y, 7 [6]            ; 5-11
+    jmp pin data            ; 12: middle of the second bit, 1 = data byte, 0 = acknowledge
+    in x, 10                ; 13
+    push noblock            ; 14
+.wrap                       ; 15: wait for the next rise
+data:
+    irq set 0               ; 13: acknowledge wanted (the transmitter sends it)
+bits:
+    nop [5]                 ; 14-19, 22-27, ...
+    in pins, 1              ; 20, 28, ... 76: middle of d0 .. d7
+    jmp y-- bits            ; 21, ... 77
+    nop [2]                 ; 78-80
+    jmp pin s2              ; 81: stop bit (80-88) high? look again
+    in null, 2              ; 82
+    push noblock            ; 83
+    jmp rise                ; 84 -> wait for the next rise from 85
+s2:
+    nop [1]                 ; 82-83
+    jmp pin bad             ; 84: still high: a broken frame
+    in null, 2              ; 85
+    push noblock            ; 86
+    jmp rise                ; 87 -> from 88
+bad:
+    in x, 1                 ; 85: s = 1
+    in null, 1              ; 86
+    push noblock            ; 87
+    jmp start               ; 88: wait for the line to go low first
+
+; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
+; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0
+; = 1, bits 1..8 the byte) and goes out when the CPU has put it there (one at a time: after the previous one's
+; acknowledgement). OUT and side-set = the output pin.
+.program link_tx
+.side_set 1 opt
+idle:
+    mov x, status   side 0      ; low; X = all ones if an acknowledgement is wanted, else 0
+    jmp !x data
+    irq clear 0     side 1      ; acknowledge: 1 ...
+    nop             side 1
+    nop             side 0 [1]  ; ... 0
+    jmp idle
+data:
+    pull noblock                ; the next word, or X (= 0) when there is none
+    out y, 1
+    jmp !y idle                 ; nothing to send
+    set y, 7        side 1      ; first bit (1)
+    nop             side 1 [2]  ; ... and the second (1)
+bits:
+    out pins, 1                 ; d0 first
+    jmp y-- bits
+    nop             side 0 [1]  ; stop bit (0)
+    jmp idle
