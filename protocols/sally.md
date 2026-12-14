@@ -229,15 +229,15 @@ raw values).
   ~2.2 ms for `VSN`/`TST`, seconds for mechanical ones (`DTC=1` ~20 s, `SNR` 1.6–11 s). The PC answers `A8`
   (~0.2 ms later); then the bench sends `STA` 0D `00` 0D `ANS` 0D reply 0D (`VSN` → `VSNI 66V/1.86`, `TST` →
   `TST0`; `=` commands → `STA` 0D `00` 0D). Bench bytes ~22.7 µs apart.
-- Single PC bytes outside a command: `B3` once when the vendor software starts; `E0` at the end of each scan
-  (sometimes followed by `78`, meaning not known). Checked with a second, independent decoder over all 57 clean
+- Single PC bytes outside a command: `B3` once when the vendor software starts; `E0 78` starts scanning and `E0`
+  stops it (link sniffer, 2026-12-14 afternoon, below). Checked with a second, independent decoder over all 57 clean
   captures: every byte decodes with a good stop bit, and no other byte values occur.
 - The data stream (pin 2): signed 16-bit little-endian values, the two bytes back to back (1.10 µs start to start),
   one value every 50.0 µs at `VEL` 10 kHz (100.2 µs at 5 kHz), i.e. two values per laser fringe; in measurements and
   check signal alike. About 30 windows of 4–12 ms held only −91…+71, with the level shifting by up to ±70 from window
   to window (interferogram wings; no centreburst caught).
-- The end of a scan: the stream stops; ~140 µs after the last value the PC sends `E0`, in 4 of 11 cases followed by
-  `78` ~30 µs later.
+- The end of a scan: the stream stops; ~140 µs after the last value the PC sends `E0`, or `E0 78` when it wants
+  more scans (below).
 - A measurement: `TST`; 31 ms later `SNR=` the sample position; `SCL=…`; the stream with `E0` after each scan;
   `SCL=2000` after the last scan. The scan count is not sent: only the length of the stream differs. Resolution
   and velocity changes go out (`SAS`, `SCL`, `VEL`) with the next measurement. The first use after start sends
@@ -250,3 +250,23 @@ raw values).
   is unlikely but not excluded. (2) The bench's power-up was not recorded (the bench may load something from the
   card then; `VSNI 66V/1.86` suggests firmware in ROM). One capture settles both: the analyser armed on pin 1 at
   bench power-on with the software closed.
+
+## Whole session with the link sniffer (2026-12-14 afternoon)
+
+The link sniffer (`firmware/link-sniffer`) on the same tap recorded 16 minutes without a gap: the software's start,
+Check Signal, and backgrounds and samples at several settings. No byte was lost or broken.
+
+- **Power-on and software start load nothing into the bench.** With the software closed, bench power-on gives one
+  acknowledgement on pin 2 and nothing else. The software's start sends `B3`; `88` → `1` 0D; `D8` → `D8`; `E0`;
+  `B0` → `TC VSN 1.86` 0D 0D; then `CHK501=0` → `CHK490,22082,1,100,0`.
+- **Scans:** after `TBW` the PC sends `E0 78` and the bench starts streaming.
+  - Measurement: each `E0 78` brings two scans (forward and back, 2·`SCL` values each). The PC sends the next
+    `E0 78` as soon as the second ends. After the last pair it sends `E0` alone, then `LSO` (→ `LSO0`) and `SCL=2000`.
+  - Check Signal: each `E0 78` brings one scan (4000 values, `SCL=2000`). The PC sends `E0` ~12 ms after it, and
+    `E0 78` again 0.2 s later.
+  - The scan count is never sent. Stop and Abort send nothing else: the scans end with `LSO`, `SCL=2000`.
+- **Settings seen:** resolution 16 → `SGP=801`, `SAS=7208`, `SCL=1777`; 5 kHz → `VEL=4` (one value every 100 µs),
+  10 kHz → `VEL=6`; aperture 6 mm → `APT=10` (8.7 s), normal → `APT=15`; sample gain 16 → `GNS=4` (sent only for
+  the sample), 8 → `GNS=3`; changer positions `SNR=0/1/2`. Slow commands' replies come a character every ~6 ms.
+- **No light:** every scan of the day held noise only (|value| < ~140, no centreburst), and so did the
+  interferograms the software saved. The bench saw no IR signal that day.
