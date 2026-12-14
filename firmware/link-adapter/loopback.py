@@ -3,7 +3,7 @@
 
   python3 loopback.py PORT            internal loopback: the adapter's receiver listens to its own output pin
                                       (no wire, nothing connected needed)
-  python3 loopback.py PORT --wire     with a wire from cable pin 1 to pin 2 (BUILD.md, step 4)
+  python3 loopback.py PORT --wire     with cable pins 1 and 2 joined (BUILD.md, step 4)
 
 The adapter sends random bytes, acknowledges them itself as they come back, and the test checks that every byte
 returns in order and that every write was acknowledged. Never with the bench connected. A smoke test: the adapter
