@@ -128,6 +128,7 @@ private:
     LoginPage* m_login = nullptr;
     QWidget* m_main = nullptr;
     ir::UsageRecorder* m_recorder = nullptr;
+    QString m_resumeSlug;   // signed out automatically: this user takes up where they left (background included)
     bool m_signedIn = false, m_demoPending = false;
     ir::User m_user;
     QList<QAction*> m_userOnly;   // menu entries hidden on the sign-in page

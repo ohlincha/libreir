@@ -2256,13 +2256,21 @@ void MainWindow::signIn(const User& user, bool admin) {
     if (m_signedIn) signOut("signed out");
     m_user = user;
     m_signedIn = true;
+    const QString slug = admin ? QStringLiteral("admin") : user.slug;
+    const bool resumed = !m_resumeSlug.isEmpty() && m_resumeSlug == slug;
+    if (!resumed && !m_resumeSlug.isEmpty()) {   // another user after an automatic sign-out: nothing of the last one's
+        m_session.resetForNextUser();
+        m_showBaseline = false;
+        m_tabs->setCurrentIndex(0);
+    }
+    m_resumeSlug.clear();
     m_session.setUser(user.name, user.slug, admin);
-    m_session.loadDefaults();   // every session starts from the defaults
+    if (!resumed) m_session.loadDefaults();   // every session starts from the defaults, unless resumed
     QString e;
     if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) QMessageBox::warning(this, "Usage log", e);
     m_lastInput = QDateTime::currentDateTime();
     showPage(m_main);
-    message({});
+    message(resumed ? QStringLiteral("Signed in again: the settings and the background are as you left them.") : QString());
     updateForUser();
     refreshMethods();
     refresh();
@@ -2304,11 +2312,15 @@ void MainWindow::signOut(const QString& how) {
     m_warn->hide();
     m_recorder->signOut(how);
     m_signedIn = false;
-    m_session.resetForNextUser();
-    m_session.loadDefaults();
+    const bool keep = how == "auto sign-out";   // the same user signing in again finds settings and background as left
+    m_resumeSlug = keep ? m_user.slug : QString();   // the signed-in identity ("admin" for the administrator)
     m_session.clearUser();
-    m_showBaseline = false;
-    m_tabs->setCurrentIndex(0);
+    if (!keep) {
+        m_session.resetForNextUser();
+        m_session.loadDefaults();
+        m_showBaseline = false;
+        m_tabs->setCurrentIndex(0);
+    }
     message({});
     showPage(m_login);
     m_login->reload(m_session.dataRoot(), instrumentName());
