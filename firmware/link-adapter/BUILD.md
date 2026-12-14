@@ -71,9 +71,12 @@ The order matters: the adapter drives pin 1 low only once it is running.
 1. Vendor software closed. The PC's card connector stays **empty**: the tap's male plug is not plugged in anywhere.
 2. Adapter on USB first (it holds pin 1 low).
 3. The bench cable into the tap's **female** connector.
-4. Follow the test plan in `DESIGN.md` from step 2. Stop at the first surprise. In particular, if the bench does
-   not acknowledge the first byte (`B3`), do not send more: the 3.3 V level is probably too low, and stage 2 (a
-   74AHCT125 at 5 V) comes first.
+4. Laptop on battery. Measure pins 8 and 9 (`DESIGN.md` step 2), then run
+   `python3 sallytest.py PORT` (PORT: `/dev/ttyACM0` on Linux, `COM3` or similar on Windows). It does `DESIGN.md`
+   steps 3–6 in order and stops at the first surprise, with a log file next to it:
+   - 1 the adapter and the pin 8 / 9 voltages, 2 listen, 3 one byte (`B3`) acknowledged,
+   - 4 the start-up exchange, 5 `CHK501=0`, 6 `VSN` and `TST` (read-only).
+   If step 3 fails (no acknowledgement of `B3`), send nothing more: go to section 6.
 
 To go back to the PC card: unplug the cable from the tap, plug it into the card, flash the link sniffer again if you
 want to record.
