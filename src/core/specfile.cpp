@@ -32,10 +32,11 @@ bool parseSpecFile(const QByteArray& b, SpecFile* out, QString* error) {
     if (dir + qint64(count) * 12 > b.size()) return fail(error, "spectrometer file: directory past the end");
     out->blocks.clear();
     for (quint32 i = 0; i < count; ++i) {
-        const quint32 type = rd<quint32>(b, dir + 12 * i), words = rd<quint32>(b, dir + 12 * i + 4),
+        // The top byte holds flags (files saved on the Sally PC have 0x40 there; the bench's own files have 0)
+        const quint32 type = rd<quint32>(b, dir + 12 * i) & 0x00ffffff, words = rd<quint32>(b, dir + 12 * i + 4),
                       off = rd<quint32>(b, dir + 12 * i + 8);
         const qint64 len = qint64(words) * 4;
-        if (type == 0x3400 || off + len > b.size()) continue;   // the directory itself / truncated
+        if (type == 0 || type == 0x3400 || off + len > b.size()) continue;   // unused / the directory / truncated
         SpecBlock blk;
         blk.type = type;
         if (looksLikeParams(b, off, len)) {
