@@ -5,7 +5,17 @@
 //
 // Wiring (stage 1, on the line-probe board, BUILD.md): link out GP15 -> 220 ohm -> cable pin 1; link in cable pin 2 ->
 // 74LVC245 -> GP3; cable pin 8 -> divider -> 74HC4051 Y7 (S0..S2 = GP18..GP20) -> GP26; pin 9 -> divider -> GP27;
-// the dividers' bias -> GP28.
+// the dividers' bias -> GP28. Stage 2 (the printed card's design): GP15 -> 74AHCT125 (5 V) -> 220 ohm -> pin 1; its
+// enable (1OE) on GP14 with 10 kOhm to 5 V, so the driver is off unless this firmware pulls GP14 low.
+//
+// Two modes in one firmware, so that nothing is re-flashed or re-wired between recording and controlling:
+//  - adapter (LibreIR): the frames below. The driver goes on at the first 'W' or 'L' and off again when the USB port
+//    is closed or the sniffer starts.
+//  - sniffer (linksniff.py, the link-sniffer firmware's protocol, one byte each): 'v' version line, 's' start
+//    (header "LSNF1\n", then 6-byte records), 'x' stop, 'b'/'B' 10/20 Mbit/s. Listens to wire A on GP2 (cable pin
+//    1, via the 74LVC245) and wire B on GP3 (pin 2) with the driver off, for recording the PC's own card. While
+//    recording, 'o' sends four bytes out of GP15: with the driver off they must not appear (a bench test only).
+//    Lower-case letters are the sniffer's, upper-case ones start adapter frames: the two never collide.
 //
 // USB frames (CDC serial). PC -> adapter: command byte, payload length (2 bytes, little endian), payload.
 //   'W' bytes (<= 4096)      send over the link, each acknowledged (200 ms each)     -> 'w' status
@@ -29,6 +39,7 @@
 #include "hardware/pio.h"
 #include "hardware/sync.h"
 #include "link.pio.h"
+#include "sniff.pio.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "tusb.h"
@@ -37,11 +48,16 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.4 (Sally, version 2)"
+#define VERSION "LibreIR link adapter 0.6 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6)"
 #define GP_TX 15
+#define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
 #define GP_S0 18
-#define SYS_KHZ 80000u                          // within spec; PIO dividers 1 (RX) and 4 (TX), no jitter
+#define GP_A 2                                  // sniffer: wire A (cable pin 1), wire B is GP_RX (pin 2)
+#define SYS_KHZ 80000u                          // adapter: PIO dividers 1 (RX) and 4 (TX); at 160 MHz (dividers 2, 8)
+                                                // the cable lost ~1 bit in 10000 (12-15 bench test)
+#define SNIFF_KHZ 160000u                       // sniffer: its proven clock (8 PIO cycles per bit at 20 Mbit/s)
 #define BITRATE 10000000u
 #define ACK_TIMEOUT_US 200000u
 #define READ_MAX 16384u
@@ -52,7 +68,7 @@ static PIO prx = pio0, ptx = pio1;
 static uint sm_rx, sm_tx, off_rx;
 
 // receive: core 1 -> core 0
-static uint8_t rxbuf[NRX];
+static uint8_t rxbuf[NRX];                      // also the sniffer's record ring (the modes never overlap)
 static volatile uint32_t rx_head, rx_tail;      // core 1 writes head, core 0 writes tail
 // counters: written by core 1 only
 static volatile uint32_t n_broken, n_lost, n_stray, n_late;
@@ -92,7 +108,7 @@ static inline void __not_in_flash_func(take_rx)(bool* waiting) {
     }
 }
 
-static void __not_in_flash_func(core1_main)(void) {
+static void __not_in_flash_func(adapter_core1)(void) {
     bool waiting = false;                       // a byte sent, its acknowledgement not yet seen
     uint32_t sent_at = 0, seq = 0, pos = 0, len = 0;
     bool busy = false;
@@ -187,6 +203,201 @@ static void put32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
+// ---------------------------------------------------------------- the driver (74AHCT125) on and off
+// Its enable is pulled up to 5 V: the driver is off while the Pico is off, restarting, in flash mode or sniffing.
+// The Pico only pulls the pin low or lets go of it, never drives it high (5 V on the pull-up).
+static bool chip_is_on;
+static void chip_on(void) { gpio_set_dir(GP_OE, GPIO_OUT); chip_is_on = true; }
+static void chip_off(void) { gpio_set_dir(GP_OE, GPIO_IN); chip_is_on = false; }
+
+// ---------------------------------------------------------------- sniffer (the link-sniffer firmware's capture)
+#define REC 6
+#define NREC (NRX / REC)
+#define T_MARK 0x80
+#define T_END 0xFF
+static uint8_t* const ring = rxbuf;
+static volatile uint32_t head, tail;     // records; core 1 writes head, core 0 writes tail
+static volatile bool running;            // core 0 -> core 1: capture
+static volatile bool parked = true;      // core 1 -> core 0: not touching the PIO or the ring
+static volatile bool lost_pending;       // core 1 only: a loss not yet attached to a record
+static PIO spio = pio2;
+static uint ssm[2], soff;
+static uint32_t bitrate = 10000000;
+static bool sniff_mode;                  // core 1 runs the sniffer's loop
+
+static void sniff_init_sm(int i, uint pin) {
+    pio_sm_config c = sniff_rx_program_get_default_config(soff);
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_jmp_pin(&c, pin);
+    sm_config_set_in_shift(&c, true, false, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * (float)bitrate));
+    pio_sm_init(spio, ssm[i], soff, &c);
+    spio->fdebug = 1u << (PIO_FDEBUG_RXSTALL_LSB + ssm[i]);
+}
+
+static uint32_t last_put;
+
+static inline void __not_in_flash_func(put)(uint32_t t, uint8_t type, uint8_t value) {
+    uint32_t h = head;
+    uint32_t tl = tail;
+    __dmb();
+    if (h - tl >= NREC) { lost_pending = true; return; }
+    uint8_t* r = &ring[(h % NREC) * REC];
+    r[0] = (uint8_t)t; r[1] = (uint8_t)(t >> 8); r[2] = (uint8_t)(t >> 16); r[3] = (uint8_t)(t >> 24);
+    r[4] = (uint8_t)(type | (lost_pending ? 0x40 : 0));
+    r[5] = value;
+    lost_pending = false;
+    last_put = t;
+    __dmb();
+    head = h + 1;
+}
+
+static void __not_in_flash_func(sniff_core1)(void) {
+    uint32_t loss_in[2] = {0, 0};
+    for (;;) {
+        if (!running) {
+            if (!parked) {
+                if (loss_in[0] || loss_in[1]) lost_pending = true;
+                loss_in[0] = loss_in[1] = 0;
+                __dmb();
+                parked = true;
+            }
+            continue;
+        }
+        if (parked) { parked = false; last_put = time_us_32(); __dmb(); }
+        for (int i = 0; i < 2; i++) {
+            uint32_t stall = 1u << (PIO_FDEBUG_RXSTALL_LSB + ssm[i]);
+            if (spio->fdebug & stall) {
+                spio->fdebug = stall;
+                loss_in[i] = pio_sm_get_rx_fifo_level(spio, ssm[i]) + 1;
+            }
+            if (pio_sm_is_rx_fifo_empty(spio, ssm[i])) continue;
+            uint32_t w = pio_sm_get(spio, ssm[i]) >> 22;
+            uint32_t t = time_us_32();
+            if (loss_in[i] && --loss_in[i] == 0) lost_pending = true;
+            bool ack = w == 0x3ff;
+            put(t, (uint8_t)(i | (ack ? 2 : 0) | (!ack && (w & 0x100) ? 4 : 0)), ack ? 0 : (uint8_t)w);
+        }
+        uint32_t now = time_us_32();
+        if (now - last_put >= 1000000) put(now, T_MARK, 0);
+    }
+}
+
+static bool usb_put(const void* buf, uint32_t n) {     // all n bytes or nothing
+    uint32_t irq = save_and_disable_interrupts();
+    bool ok = tud_cdc_connected() && tud_cdc_write_available() >= n;
+    if (ok) usb_raw(buf, (int)n);
+    restore_interrupts(irq);
+    return ok;
+}
+
+static uint32_t usb_room(void) {
+    uint32_t irq = save_and_disable_interrupts();
+    uint32_t room = tud_cdc_connected() ? tud_cdc_write_available() : 0;
+    restore_interrupts(irq);
+    return room;
+}
+
+static void send_ring(void) {
+    uint32_t h = head;
+    __dmb();
+    while (tail != h) {
+        uint32_t room = usb_room() / REC;
+        if (room == 0) break;
+        uint32_t from = tail % NREC, n = h - tail;
+        if (from + n > NREC) n = NREC - from;
+        if (n > room) n = room;
+        if (!usb_put(&ring[from * REC], n * REC)) break;
+        __dmb();
+        tail += n;
+    }
+}
+
+static void send_record(uint32_t t, uint8_t type, uint8_t value) {
+    const uint8_t r[REC] = {(uint8_t)t, (uint8_t)(t >> 8), (uint8_t)(t >> 16), (uint8_t)(t >> 24), type, value};
+    absolute_time_t until = make_timeout_time_ms(500);
+    while (!usb_put(r, REC) && tud_cdc_connected() && !time_reached(until)) stdio_flush();
+}
+
+static void adapter_core1(void);
+static void rx_config(uint pin);
+static void tx_clock(void) { pio_sm_set_clkdiv(ptx, sm_tx, (float)clock_get_hz(clk_sys) / (2.0f * BITRATE)); }
+
+// adapter -> sniffer: driver off, the adapter's receiver stopped, core 1 restarted on the sniffer's loop. Only
+// between frames (core 0 is here), so no write is under way.
+static void to_sniff(void) {
+    if (sniff_mode) return;
+    chip_off();
+    pio_sm_set_enabled(prx, sm_rx, false);
+    multicore_reset_core1();
+    set_sys_clock_khz(SNIFF_KHZ, true);
+    tx_clock();
+    running = false;
+    parked = true;
+    lost_pending = false;
+    head = tail = 0;
+    __dmb();
+    multicore_launch_core1(sniff_core1);
+    sniff_mode = true;
+}
+
+// sniffer (stopped) -> adapter
+static void to_adapter(void) {
+    if (!sniff_mode) return;
+    multicore_reset_core1();
+    set_sys_clock_khz(SYS_KHZ, true);
+    tx_clock();
+    rx_head = rx_tail = 0;
+    tx_done = tx_req;
+    pause_req = false;
+    paused = false;
+    __dmb();
+    multicore_launch_core1(adapter_core1);
+    rx_config(GP_RX);
+    sniff_mode = false;
+}
+
+static void start_capture(void) {
+    to_sniff();
+    head = tail = 0;
+    lost_pending = false;
+    usb_raw("LSNF1\n", 6);
+    stdio_flush();
+    sniff_init_sm(0, GP_A);
+    sniff_init_sm(1, GP_RX);
+    __dmb();
+    running = true;
+    while (parked) tight_loop_contents();
+    pio_set_sm_mask_enabled(spio, (1u << ssm[0]) | (1u << ssm[1]), true);
+    gpio_put(PICO_DEFAULT_LED_PIN, 1);
+}
+
+static void stop_capture(void) {
+    pio_set_sm_mask_enabled(spio, (1u << ssm[0]) | (1u << ssm[1]), false);
+    absolute_time_t until = make_timeout_time_ms(20);
+    while ((!pio_sm_is_rx_fifo_empty(spio, ssm[0]) || !pio_sm_is_rx_fifo_empty(spio, ssm[1])) &&
+           !time_reached(until))
+        tight_loop_contents();
+    running = false;
+    __dmb();
+    while (!parked) tight_loop_contents();
+    __dmb();
+    bool left = !pio_sm_is_rx_fifo_empty(spio, ssm[0]) || !pio_sm_is_rx_fifo_empty(spio, ssm[1]);
+    for (int i = 0; i < 2; i++) {
+        pio_sm_clear_fifos(spio, ssm[i]);
+        pio_sm_restart(spio, ssm[i]);
+    }
+    until = make_timeout_time_ms(3000);
+    while (tail != head && tud_cdc_connected() && !time_reached(until)) {
+        send_ring();
+        stdio_flush();
+    }
+    send_record(time_us_32(), T_END, (left || lost_pending || tail != head) ? 1 : 0);
+    stdio_flush();
+    gpio_put(PICO_DEFAULT_LED_PIN, 0);
+}
+
 // ---------------------------------------------------------------- commands
 static void cmd_write(uint16_t len) {
     if (len > WRITE_MAX) { usb_skip(len); reply('w', 2, NULL, 0); return; }
@@ -275,6 +486,11 @@ static void link_init(void) {
     gpio_set_dir(GP_TX, GPIO_OUT);
     gpio_set_drive_strength(GP_TX, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_slew_rate(GP_TX, GPIO_SLEW_RATE_FAST);
+    // the driver's enable (stage 2 / the printed card) stays released: driver off until chip_on()
+    gpio_init(GP_OE);
+    gpio_disable_pulls(GP_OE);
+    gpio_put(GP_OE, 0);
+    gpio_set_dir(GP_OE, GPIO_IN);
     gpio_init(GP_RX);
     gpio_set_dir(GP_RX, GPIO_IN);
     gpio_disable_pulls(GP_RX);
@@ -304,7 +520,7 @@ static void link_init(void) {
 int main(void) {
     set_sys_clock_khz(SYS_KHZ, true);
     link_init();
-    multicore_launch_core1(core1_main);         // drains the receiver from the moment it runs
+    multicore_launch_core1(adapter_core1);      // drains the receiver from the moment it runs
     rx_config(GP_RX);
     stdio_init_all();
     adc_init();
@@ -317,10 +533,45 @@ int main(void) {
     }
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
+    gpio_init(GP_A);
+    gpio_set_dir(GP_A, GPIO_IN);
+    gpio_disable_pulls(GP_A);
+    soff = pio_add_program(spio, &sniff_rx_program);
+    ssm[0] = pio_claim_unused_sm(spio, true);
+    ssm[1] = pio_claim_unused_sm(spio, true);
 
     for (;;) {
+        if (running) {                          // recording: only 'x' (stop) and 'o' (driver-off test)
+            int c = getchar_timeout_us(0);
+            if (c == 'x') {
+                stop_capture();
+            } else if (c == 'o') {
+                for (int i = 0; i < 4; i++) pio_sm_put(ptx, sm_tx, 1u | ((uint32_t)(0xA0 + i) << 1));
+            } else {
+                send_ring();
+            }
+            stdio_flush();
+            continue;
+        }
         int c = getchar_timeout_us(1000);
-        if (c < 0) continue;
+        if (c < 0) {
+            if (chip_is_on && !tud_cdc_connected()) chip_off();   // the port closed: driver off
+            continue;
+        }
+        if (c >= 'a' && c <= 'z') {             // the sniffer's commands
+            if (c == 'v') {
+                usb_raw(SNIFF_VERSION "\n", (int)strlen(SNIFF_VERSION) + 1);
+            } else if (c == 's') {
+                start_capture();
+            } else if (c == 'b') {
+                bitrate = 10000000;
+            }
+            stdio_flush();
+            continue;
+        }
+        if (c == 'B') { bitrate = 20000000; continue; }   // the sniffer's 20 Mbit/s (no adapter frame starts with B)
+        if (sniff_mode) to_adapter();
+        if (c == 'W' || c == 'L') chip_on();
         uint8_t hdr[2];
         if (!usb_read(hdr, 2)) continue;
         uint16_t len = (uint16_t)(hdr[0] | hdr[1] << 8);
