@@ -3,6 +3,7 @@
 #include "core/sallybench.h"
 
 #include "core/sallylink.h"
+#include "core/sallywire.h"
 #include "core/specfile.h"
 #include "core/trafficlog.h"
 
@@ -681,7 +682,7 @@ void SallyBench::setSimFault(const QString& f) {
 }
 
 // ---- making one
-std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* log, const QString& folder, QString* error) {
+std::unique_ptr<Bench> makeSallyBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& folder, QString* error) {
     const bool sim = host.endsWith("-sim", Qt::CaseInsensitive);
     BoardFiles files;
     QString why;
@@ -707,24 +708,27 @@ std::unique_ptr<Bench> makeSallyBench(const QString& host, double, TrafficLog* l
             "[SNR]\nVALUES=*!0=Background Position @*!1=1@*!2=2@*!3=3@*!4=4@*!5=5@*!6=6@*!7=7@*!8=8@*!9=9@*!10=10@*!11=11@*!12=12@*!13=13@*!14=14@*!15=15@\nENABLED=1\n"
             "[INSTRUMENT]\nLWN=15798.0\nABP=15907\n";
     }
-    std::unique_ptr<Link> link;
+    // the link adapter, version 2 (firmware/link-adapter): LibreIR speaks the bench's own dialogue (sallywire.h)
+    std::unique_ptr<Wire> wire;
     if (sim) {
-        link = std::make_unique<BoardSimulator>();
-    } else {   // "sally" (the first USB link adapter) or "sally:PORT"
-        QString port = host.section(':', 1);
-        if (port.isEmpty()) {
-            const QStringList found = SerialLink::adapters();
-            if (found.isEmpty()) {
-                if (error) *error = QStringLiteral("No link adapter found: plug Sally's link adapter into a USB port.");
-                return nullptr;
+        wire = std::make_unique<WireSimulator>(simTimeScale, laserSetup(files.options).forChannel(1));
+    } else {   // "sally" (the first USB serial port) or "sally:PORT"
+        const QString port = host.section(':', 1);
+        const QStringList ports = port.isEmpty() ? AdapterWire::adapters() : QStringList{port};
+        QString why;
+        for (const QString& p : ports) {   // the first port where the link adapter answers
+            auto adapter = std::make_unique<AdapterWire>(p);
+            if (adapter->open(&why)) {
+                wire = std::move(adapter);
+                break;
             }
-            port = found.first();
         }
-        auto serial = std::make_unique<SerialLink>(port);
-        if (!serial->open(error)) return nullptr;
-        link = std::move(serial);
+        if (!wire) {
+            if (error) *error = ports.size() == 1 ? why : QStringLiteral("No link adapter found: plug Sally's link adapter into a USB port.");
+            return nullptr;
+        }
     }
-    return std::make_unique<SallyBench>(std::move(link), files, log);
+    return std::make_unique<SallyWireBench>(std::move(wire), files, log);
 }
 
 }  // namespace ir

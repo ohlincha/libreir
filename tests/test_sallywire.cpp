@@ -1,0 +1,200 @@
+// Sally through the link adapter v2 (sallywire.h): the settings as the vendor software sent them on the wire
+// (recorded 2026-12-14), and whole runs against the simulated bench.
+#include "core/sallywire.h"
+#include "core/spectrum.h"
+
+#include <QtTest>
+#include <cmath>
+
+using namespace ir;
+using namespace ir::sally;
+
+// Sally's own set-up values that matter here: the laser, the peak position, the lists (stand-ins of the same shape)
+static const QByteArray kSally =
+    "[APT]\nVALUES=*!10=6 mm@*!14=10 mm@*!15=12 mm@\nENABLED=1\n"
+    "[DTC]\nVALUES=*!0=Test signal@*!1=DTGS@\nENABLED=1\n"
+    "[SRC]\nVALUES=*!0=MIR@\nENABLED=1\n"
+    "[VEL]\nVALUES=*!4=4 ;  5.0 KHz@*!6=6 ; 10.0 KHz@\nENABLED=1\n"
+    "[LPF]\nVALUES=*!0=Open@*!1=16 kHz@\nENABLED=1\n"
+    "[SGN]\nVALUES=*!-1=Automatic@*!0=1@*!1=2@*!2=4@*!3=8@*!4=16@\nENABLED=1\n"
+    "[SNR]\nVALUES=*!0=Background Position @*!1=1@*!2=2@\nENABLED=1\n"
+    "[INSTRUMENT]\nLWN=15798.0\nABP=16193\n";
+
+static std::unique_ptr<SallyWireBench> bench(WireSimulator** sim = nullptr) {
+    BoardFiles f;
+    f.options = kSally;
+    auto w = std::make_unique<WireSimulator>(0.002, 15798.0);
+    if (sim) *sim = w.get();
+    return std::make_unique<SallyWireBench>(std::move(w), f, nullptr);
+}
+
+static QMap<QString, QString> asMap(const QVector<QPair<QString, QString>>& v) {
+    QMap<QString, QString> m;
+    for (const auto& p : v) m[p.first] = p.second;
+    return m;
+}
+
+class TestSallyWire : public QObject {
+    Q_OBJECT
+
+private slots:
+    void settingsAsRecorded() {
+        auto b = bench();
+        ScanSettings s = b->defaults();   // Sally's experiment: DD, 4 cm-1, high limit 8000, gain x8, gain switch 350
+        QVERIFY(b->validate(s, nullptr));
+        s.backgroundPosition = 0;
+        s.samplePosition = 1;
+        auto m = asMap(b->setup(s, false, 3));
+        QCOMPARE(m["SCL"], QString("7109"));
+        QCOMPARE(m["SAS"], QString("4542"));
+        QCOMPARE(m["SGP"], QString("3467"));
+        QCOMPARE(m["SGW"], QString("175"));
+        QCOMPARE(m["XAS"], QString("2"));
+        QCOMPARE(m["SCM"], QString("3"));
+        QCOMPARE(m["GNS"], QString("3"));
+        QCOMPARE(m["APT"], QString("15"));
+        QCOMPARE(m["VEL"], QString("6"));
+        QCOMPARE(m["LPF"], QString("1"));
+        QCOMPARE(m["SNR"], QString("0"));
+        s.resolution = 16;   // recorded: SGP=801, SAS=7208, SCL=1777
+        m = asMap(b->setup(s, true, 3));
+        QCOMPARE(m["SCL"], QString("1777"));
+        QCOMPARE(m["SAS"], QString("7208"));
+        QCOMPARE(m["SGP"], QString("801"));
+        QCOMPARE(m["SNR"], QString("1"));
+        s.velocity = "5.0";
+        s.apertureUm = 6000;
+        m = asMap(b->setup(s, true, 4));
+        QCOMPARE(m["VEL"], QString("4"));
+        QCOMPARE(m["APT"], QString("10"));
+        QCOMPARE(m["GNS"], QString("4"));
+        // check signal (recorded): SAS 7096, SCL 2000, SCM 4, no gain switch, full laser
+        m = asMap(b->checkSetup(b->defaults()));
+        QCOMPARE(m["SAS"], QString("7096"));
+        QCOMPARE(m["SCL"], QString("2000"));
+        QCOMPARE(m["SCM"], QString("4"));
+        QCOMPARE(m["SGP"], QString("0"));
+        QCOMPARE(m["SGW"], QString("0"));
+        QCOMPARE(m["XAS"], QString("2"));
+    }
+
+    void automaticGainRefused() {
+        auto b = bench();
+        ScanSettings s = b->defaults();
+        s.gainSample = -1;
+        QString why;
+        QVERIFY(!b->validate(s, &why));
+        QVERIFY(why.contains("gain"));
+        for (const auto& c : b->choices().value("GNS")) QVERIFY(c.code.toInt() > 0);
+    }
+
+    void backgroundSampleAbsorbance() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QJsonObject id;
+        QString e;
+        QVERIFY2(b->connectBench(&id, &e), qPrintable(e));
+        QCOMPARE(id["version"].toString(), QString("VSNI 66V/1.86"));
+        QCOMPARE(sim->commands().value(0), QString("CHK501=0"));
+        ScanSettings s = b->defaults();
+        s.scans = 4;
+        s.samplePosition = 1;
+        std::atomic_bool stop{false};
+        Bench::Run run;
+        int lastDone = 0;
+        Spectrum bg, smp;
+        QByteArray file;
+        QVERIFY2(b->measure(s, run, [&](int d, int, const BenchStatus&) { lastDone = d; }, stop, &file, &bg, &e), qPrintable(e));
+        QCOMPARE(lastDone, 4);
+        QCOMPARE(sim->scansStarted(), 2);   // forward-backward: two scans per start
+        // the first use sends the whole set-up in the vendor's order, ending RDY, SCL, TBW, then LSO and SCL=2000
+        const QStringList c = sim->commands();
+        const int at = int(c.indexOf("APT=15"));
+        QVERIFY(at > 0);
+        QStringList order;
+        for (int i = at; i < c.size(); ++i) order << c[i].section('=', 0, 0);
+        QCOMPARE(order.mid(0, 11), (QStringList{"APT", "CHN", "DTC", "LPF", "SRC", "VEL", "GNS", "SGP", "SGW", "XAS", "SAS"}));
+        QCOMPARE(order.mid(11), (QStringList{"SNR", "SCM", "SGP", "SGW", "RDY", "SCL", "TBW", "LSO", "SCL"}));
+        QCOMPARE(sim->settings().value("SCL"), QString("2000"));
+        QVERIFY(bg.size() > 100);
+        QCOMPARE(bg.ordinate, kSingleChannel);
+
+        sim->setSample(true);
+        const int before = int(sim->commands().size());
+        run.sample = true;
+        QVERIFY2(b->measure(s, run, {}, stop, &file, &smp, &e), qPrintable(e));
+        // a sample after a background: only TST, the position, RDY, the length and TBW (as recorded)
+        QStringList again;
+        for (int i = before; i < sim->commands().size(); ++i) again << sim->commands()[i];
+        QCOMPARE(again, (QStringList{"TST", "TST", "SNR=1", "RDY", "SCL=7109", "TBW", "LSO", "SCL=2000"}));
+
+        Spectrum a;
+        QVERIFY2(ratio(smp, bg, kAbs, &a, &e), qPrintable(e));
+        auto absAt = [&](double nu) {
+            int best = 0;
+            for (int i = 0; i < a.size(); ++i)
+                if (std::abs(a.x[i] - nu) < std::abs(a.x[best] - nu)) best = i;
+            return a.y[best];
+        };
+        QVERIFY2(absAt(1730) > 0.3, qPrintable(QString::number(absAt(1730))));   // the simulated sample's bands
+        QVERIFY2(absAt(2920) > 0.25, qPrintable(QString::number(absAt(2920))));
+        QVERIFY2(std::abs(absAt(2100)) < 0.05, qPrintable(QString::number(absAt(2100))));   // and none between
+    }
+
+    void oddScanCount() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 3;
+        std::atomic_bool stop{false};
+        Spectrum sc;
+        int lastDone = 0;
+        QVERIFY2(b->measure(s, Bench::Run(), [&](int d, int, const BenchStatus&) { lastDone = d; }, stop, nullptr, &sc, &e), qPrintable(e));
+        QCOMPARE(lastDone, 3);
+        QCOMPARE(sim->scansStarted(), 2);
+        QVERIFY(sc.size() > 100);
+    }
+
+    void checkSignal() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        std::atomic_bool stop{false};
+        int n = 0;
+        double peak = 0;
+        int at = -1;
+        QVERIFY2(b->checkSignal(b->defaults(), [&](const Spectrum& sc, double p, int point) {
+            ++n;
+            peak = p;
+            at = point;
+            QVERIFY(sc.size() > 10);
+        }, stop, 3, &e), qPrintable(e));
+        QCOMPARE(n, 3);
+        QVERIFY(peak > 5000);
+        QVERIFY2(std::abs(at - 2002) < 5, qPrintable(QString::number(at)));   // the centreburst 1001 fringes in
+        QCOMPARE(sim->settings().value("SCM"), QString("4"));
+    }
+
+    void stopKeepsScansSoFar() {
+        auto b = bench();
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 50;
+        std::atomic_bool stop{false};
+        Spectrum sc;
+        int lastDone = 0;
+        QVERIFY2(b->measure(s, Bench::Run(), [&](int d, int, const BenchStatus&) {
+            lastDone = d;
+            if (d >= 4) stop = true;
+        }, stop, nullptr, &sc, &e), qPrintable(e));
+        QCOMPARE(lastDone, 4);
+        QCOMPARE(sc.meta["scans"].toInt(), 4);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestSallyWire)
+#include "test_sallywire.moc"

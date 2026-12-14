@@ -180,6 +180,7 @@ private slots:
         QTemporaryDir data;
         Session s(data.path());
         s.setPollInterval(0);
+        s.setSimTimeScale(0.002);
         QJsonObject r = s.handle({{"cmd", "connect"}, {"host", "sally-sim"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QVERIFY(s.waitIdle(20000));
@@ -205,14 +206,11 @@ private slots:
         const Spectrum a = s.shown();
         QCOMPARE(a.ordinate, kAbs);
         double x, y;
-        QVERIFY(strongestBand(a, &x, &y, 650, 750));
-        QVERIFY(std::abs(x - 698) < 4);
-        QVERIFY(std::abs(y - 1.2) < 0.1);
-        // automatic gain: the one-scan search first
-        QVERIFY(s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
-        s.handle({{"cmd", "background"}});
-        QVERIFY(s.waitIdle(30000));
-        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        QVERIFY(strongestBand(a, &x, &y, 1650, 1800));   // the simulated sample's band at 1730 cm-1
+        QVERIFY2(std::abs(x - 1730) < 4, qPrintable(QString::number(x)));
+        QVERIFY2(y > 0.3, qPrintable(QString::number(y)));
+        // automatic gain: not on the wire yet (never seen sent), so refused
+        QVERIFY(!s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
     }
 
     void order() {
