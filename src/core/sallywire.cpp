@@ -426,6 +426,13 @@ bool SallyWireBench::drain(int quietMs, QString* error) {
 
 bool SallyWireBench::command(const QString& text, QString* answer, QString* error, int waitMs) {
     if (answer) answer->clear();
+    int stray = 0;   // a byte left over from a scan (one 0xff was recorded after a check-signal scan) would be read as the answer
+    if (!m_wire->waiting(&stray, error)) return false;
+    if (stray > 0) {
+        QByteArray junk;
+        if (!m_wire->receive(stray, &junk, 200, error)) return false;
+        if (m_log) m_log->note(QStringLiteral("Sally: %1 stray byte(s) before %2 dropped").arg(stray).arg(text));
+    }
     if (m_log) m_log->data("out", text.toLatin1());
     if (!m_wire->send("\xc8" + text.toLatin1() + "\r", error)) return false;
     QByteArray done;

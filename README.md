@@ -1,7 +1,7 @@
 # LibreIR
 
-Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link (and **Sally**, in the simulator for
-now: see *New in 0.5.0*), measures a
+Open software for FTIR spectrometers. It drives **Harry** over its Ethernet link and **Sally** through a small USB
+link adapter (see *New in 0.9.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
@@ -14,6 +14,21 @@ bench and what the vendor software 6.5 (the version on Harry's PC) and 7.0 send 
 built-in simulator. The spectrum calculation matches the vendor software's own on 7 recorded files (5.6e-5 RMS of the maximum).
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
+
+## New in 0.9.0: Sally through the link adapter
+
+Sally's PC interface card is replaced by a small USB link adapter (a Raspberry Pi Pico 2 and two logic chips; parts,
+wiring and firmware in `firmware/link-adapter/`, printable guide `BUILD.pdf`). Plug the adapter into the laptop and
+Sally's cable into the adapter, choose *Sally* and *Connect*: LibreIR finds the adapter on any USB port.
+
+- LibreIR sends the bench the same settings, in the same order, as the original software did (taken from recordings
+  of it measuring on Sally), reads the raw interferograms, co-adds the forward and backward scans and computes the
+  spectrum on the PC, as for Harry.
+- Background, sample, Check Signal, Stop (keeps the scans so far) and Abort work as on Harry. Gain: a fixed gain
+  (automatic gain is not offered yet). The bench's own self-test answer is shown in the status dot.
+- No interface card, its board files or the old PC are needed any more; Sally's set-up file is still read for the
+  lists and the laser.
+- Untested on Sally itself: the adapter has passed its own loopback tests; the first contact with the bench is next.
 
 ## New in 0.8.2: the calculation in methods
 
@@ -86,9 +101,8 @@ what to do; *Check again* reads the bench's report again. What each bench report
   new requests); Harry also its vacuum states. "OK" is green; "bench ready" not OK is red; any other result is shown
   as the bench gives it and marked *unknown* (yellow): only "OK" has been seen so far, so the bench's words for a
   source or laser near the end of its life are not known yet.
-- **Sally:** the fault texts the bench passes on (laser missing, no pressure, scanner off, beamsplitter, power ...),
-  each mapped to its part: red when it stops measurements, yellow otherwise; texts not known are shown as read
-  (yellow). They stay until the next measurement starts. Sally reports nothing about its source.
+- **Sally:** through the link adapter (0.9.0), the bench's self-test answer and any setting it refuses, shown as read
+  (yellow). (Through the old interface card: the fault texts the board passed on, each mapped to its part.)
 - The simulators report a warning or a fault on request (left panel, *Simulator → Bench reports*).
 
 Also new: blue is LibreIR's colour (buttons, selection, the spectrum) in the dark and light themes; administrator
