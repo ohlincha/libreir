@@ -1,262 +1,138 @@
-// LibreIR link adapter: a Raspberry Pi Pico (RP2040) or Pico 2 (RP2350) between a USB port and a serial link of the
-// transputer kind (two wires, each byte acknowledged) with three control lines (reset, analyse, error). It replaces
-// the PC's old link interface card for LibreIR. Frames over USB (CDC serial), see libreir/src/core/sallylink.h:
+// Sally link adapter, version 2 (DESIGN.md): a Raspberry Pi Pico 2 between a USB port and Sally's link cable, in
+// place of the PC's interface card. LibreIR speaks the bench's own dialogue through it. The adapter sends bytes (each
+// one acknowledged by the bench before the next goes), acknowledges and keeps every byte the bench sends, and reads
+// the voltages of cable pins 8 and 9. Pico 2 (RP2350) only: the transmitter uses an RP2350 PIO feature.
 //
-//   PC -> adapter: command byte, payload length (2 bytes, little endian), payload
-//     'W' bytes                 send over the link, each byte acknowledged          -> 'w' status
-//     'R' n (4) timeout ms (2)  receive n bytes (n <= 16384)                        -> 'r' status [n bytes]
-//     'S' line (1) value (1)    set a control line                                  -> 's' status
-//     'G' line (1)              read a control line                                 -> 'g' status value (1)
-//     'X'                       reset the link (reset line pulsed)                  -> 'x' status
-//     'V'                       name and version                                    -> 'v' length (1) text
-//     'C' config (10)           use these roles and speed                           -> 'c' status
-//     'Q'                       the roles and speed in use                          -> 'q' status config (10)
-//     'P'                       find roles and speed: reset + a memory read each    -> 'p' status [config (10)]
-//   status: 0 done, 1 timed out / nothing found, 2 error
-//   config: link bit rate (4), then the cable pins (1..9, 0 = none) of data out, data in, reset, analyse, error,
-//           then flags: bit 0 reset active low, bit 1 error active low
+// Wiring (stage 1, on the line-probe board, BUILD.md): link out GP15 -> 220 ohm -> cable pin 1; link in cable pin 2 ->
+// 74LVC245 -> GP3; cable pin 8 -> divider -> 74HC4051 Y7 (S0..S2 = GP18..GP20) -> GP26; pin 9 -> divider -> GP27;
+// the dividers' bias -> GP28.
 //
-// Hardware (see README.md): each of the cable's five signal pins (1, 2, 5, 8, 9) has
-//   an input:  cable pin -> 74LVC245 (at 3.3 V, 5 V tolerant inputs) -> GP21, GP22, GP26, GP27, GP28
-//   an output: GP2..GP6 -> 74AHCT125 gate (at 5 V) -> 330 ohm -> cable pin; the gate is enabled by GP16..GP20
-//              (low = on; 10 k pull-up to 3.3 V, so every output is off until the firmware gives that pin a role)
-// so any pin can take any role; a wrong guess costs at most a few mA through the 330 ohm.
+// USB frames (CDC serial). PC -> adapter: command byte, payload length (2 bytes, little endian), payload.
+//   'W' bytes                send over the link, each acknowledged (200 ms each)     -> 'w' status
+//   'R' n (4) timeout ms (2) receive n bytes (n <= 16384; timeout after the last)    -> 'r' status [n bytes]
+//   'A'                      bytes waiting                                           -> 'a' status count (4)
+//   'G' pin (1)              voltage of cable pin 8 or 9                             -> 'g' status millivolts (2)
+//   'X'                      forget the bytes waiting, clear the error counts        -> 'x' status
+//   'E'                      error counts: broken bytes, lost bytes (ring full), stray acknowledgements (4 each)
+//                                                                                    -> 'e' status counts (12)
+//   'L' on (1)               internal loopback: the receiver listens to the output pin (1) or to the input (0),
+//                            for testing without the bench or a wire                 -> 'l' status
+//   'V'                      name and version                                        -> 'v' length (1) text
+//   status: 0 done, 1 timed out (no acknowledgement / not enough bytes; these stay waiting), 2 error
 #include <stdio.h>
 #include <string.h>
 
+#include "hardware/adc.h"
 #include "hardware/clocks.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/sync.h"
 #include "link.pio.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
+#include "tusb.h"
 
-#define VERSION "LibreIR link adapter 0.2"
-#define READ_MAX 16384
-#define ACK_TIMEOUT_US 200000   // one byte's acknowledge
+#if !PICO_RP2350
+#error "the link adapter needs a Pico 2 (RP2350)"
+#endif
 
-#define NSIG 5
-static const uint8_t cable_pin[NSIG] = {1, 2, 5, 8, 9};
-#define GP_OUT(i) (2 + (i))
-static const uint8_t gp_in[NSIG] = {21, 22, 26, 27, 28};
-#define GP_IN(i) (gp_in[i])
-#define GP_OE(i) (16 + (i))
-
-// Control lines, numbered as the PC driver numbers them (offsets from the old card's base address):
-//   0x10 read:  bit 0 = no error;  0x10 write: reset (1 = asserted)
-//   0x11 write: analyse (1 = asserted)
-//   0x14 write: bit 6 = analyse; the value is kept and read back
-#define LINE_STATUS 0x10
-#define LINE_ANALYSE 0x11
-#define LINE_CONTROL 0x14
-
-typedef struct {
-    uint32_t bitrate;
-    int8_t out, in, reset, analyse, error;   // signal index 0..4, -1 none
-    bool reset_low, error_low;
-} Config;
-
-// first guess from the multimeter check: data out 1, data in 2, reset 9 (held high by the old card), analyse 8, error 5
-static Config cfg = {10000000, 0, 1, 4, 3, 2, true, false};
+#define VERSION "LibreIR link adapter 0.3 (Sally, version 2)"
+#define GP_TX 15
+#define GP_RX 3
+#define GP_S0 18
+#define BITRATE 10000000u
+#define ACK_TIMEOUT_US 200000u
+#define READ_MAX 16384u
+#define NRX (256u * 1024u)                     // received bytes: ~6 s of stream
+#define NTX 4096u
 
 static PIO pio = pio0;
-static uint sm_tx, sm_rx, off_tx, off_rx;
-static uint8_t control_value;
+static uint sm_rx, sm_tx, off_rx;
 
-static uint8_t ring[32768];   // bytes from the bench not yet asked for (acknowledged at once)
-static uint32_t ring_head, ring_tail, acks_pending;
-static uint8_t readbuf[READ_MAX];
+// core 1 -> core 0
+static uint8_t rxbuf[NRX];
+static volatile uint32_t rx_head, rx_tail;     // core 1 writes head, core 0 writes tail
+static volatile uint32_t n_broken, n_lost, n_stray;
+// core 0 -> core 1
+static uint8_t txbuf[NTX];
+static volatile uint32_t tx_head, tx_tail;     // core 0 writes head, core 1 writes tail
+static volatile uint32_t tx_acked;             // core 1: bytes sent and acknowledged (an index like tx_tail)
+static volatile uint32_t tx_failed;            // core 1: a byte was not acknowledged in time (count)
 
-// ---------------------------------------------------------------- pins and roles
-
-static void output_enable(int i, bool on) { gpio_put(GP_OE(i), !on); }
-
-static void set_reset(bool on) {
-    if (cfg.reset >= 0) gpio_put(GP_OUT(cfg.reset), cfg.reset_low ? !on : on);
-}
-
-static void set_analyse(bool on) {
-    if (cfg.analyse >= 0) gpio_put(GP_OUT(cfg.analyse), on);
-}
-
-static bool error_asserted(void) {
-    if (cfg.error < 0) return false;
-    bool level = gpio_get(GP_IN(cfg.error));
-    return cfg.error_low ? !level : level;
-}
-
-static void pins_init(void) {
-    for (int i = 0; i < NSIG; i++) {
-        gpio_init(GP_OE(i));
-        gpio_set_dir(GP_OE(i), GPIO_OUT);
-        output_enable(i, false);
-        gpio_init(GP_OUT(i));
-        gpio_set_dir(GP_OUT(i), GPIO_OUT);
-        gpio_put(GP_OUT(i), 0);
-        gpio_init(GP_IN(i));
-        gpio_set_dir(GP_IN(i), GPIO_IN);
-        gpio_pull_down(GP_IN(i));
-    }
-}
-
-// gives the pins their roles and (re)starts the link state machines at cfg.bitrate
-static void apply_config(void) {
-    pio_sm_set_enabled(pio, sm_tx, false);
-    pio_sm_set_enabled(pio, sm_rx, false);
-    for (int i = 0; i < NSIG; i++) {
-        output_enable(i, false);
-        gpio_set_function(GP_OUT(i), GPIO_FUNC_SIO);
-        gpio_set_function(GP_IN(i), GPIO_FUNC_SIO);
-        gpio_set_dir(GP_OUT(i), GPIO_OUT);
-        gpio_put(GP_OUT(i), 0);
-    }
-    float sys = (float)clock_get_hz(clk_sys);
-    const uint out = GP_OUT(cfg.out), in = GP_IN(cfg.in);
-
-    pio_gpio_init(pio, out);
-    pio_sm_set_consecutive_pindirs(pio, sm_tx, out, 1, true);
-    pio_sm_config c = link_tx_program_get_default_config(off_tx);
-    sm_config_set_out_pins(&c, out, 1);
-    sm_config_set_set_pins(&c, out, 1);
-    sm_config_set_out_shift(&c, true, false, 32);
-    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
-    sm_config_set_clkdiv(&c, sys / (2.0f * cfg.bitrate));
-    pio_sm_init(pio, sm_tx, off_tx, &c);
-    pio_sm_exec(pio, sm_tx, pio_encode_set(pio_pins, 0));
-
-    pio_gpio_init(pio, in);
-    gpio_pull_down(in);
-    pio_sm_set_consecutive_pindirs(pio, sm_rx, in, 1, false);
-    c = link_rx_program_get_default_config(off_rx);
-    sm_config_set_in_pins(&c, in);
-    sm_config_set_jmp_pin(&c, in);
-    sm_config_set_in_shift(&c, true, false, 32);
-    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
-    sm_config_set_clkdiv(&c, sys / (4.0f * cfg.bitrate));
-    pio_sm_init(pio, sm_rx, off_rx, &c);
-
-    ring_head = ring_tail = acks_pending = 0;
-    set_reset(false);
-    set_analyse(false);
-    output_enable(cfg.out, true);
-    if (cfg.reset >= 0) output_enable(cfg.reset, true);
-    if (cfg.analyse >= 0) output_enable(cfg.analyse, true);
-    pio_sm_set_enabled(pio, sm_tx, true);
-    pio_sm_set_enabled(pio, sm_rx, true);
-}
-
-// ---------------------------------------------------------------- link
-
-static void send_ack(void) { pio_sm_put_blocking(pio, sm_tx, 0); }
-
-static void poll_rx(void) {
-    while (!pio_sm_is_rx_fifo_empty(pio, sm_rx)) {
-        uint32_t w = pio_sm_get(pio, sm_rx) >> 23;
-        if (w == 0x1ff) {
-            acks_pending++;
-        } else {
-            uint32_t next = (ring_head + 1) % sizeof ring;
-            if (next != ring_tail) {   // a full ring withholds the acknowledge: the bench waits
-                ring[ring_head] = (uint8_t)w;
-                ring_head = next;
-                send_ack();
-            }
-        }
-    }
-}
-
-static bool link_write_byte(uint8_t b, uint32_t timeout_us) {
-    acks_pending = 0;
-    pio_sm_put_blocking(pio, sm_tx, 1u | ((uint32_t)b << 1));
-    absolute_time_t until = make_timeout_time_us(timeout_us);
-    while (acks_pending == 0) {
-        poll_rx();
-        if (time_reached(until)) return false;
-    }
-    return true;
-}
-
-// waits for n bytes; the timeout counts from the last byte
-static bool link_read(uint8_t* out, uint32_t n, uint32_t timeout_ms) {
-    if (!timeout_ms) timeout_ms = 1;
-    absolute_time_t until = make_timeout_time_ms(timeout_ms);
-    uint32_t got = 0;
-    while (got < n) {
-        poll_rx();
-        while (got < n && ring_tail != ring_head) {
-            out[got++] = ring[ring_tail];
-            ring_tail = (ring_tail + 1) % sizeof ring;
-            until = make_timeout_time_ms(timeout_ms);
-        }
-        if (got < n && time_reached(until)) return false;
-    }
-    return true;
-}
-
-static void link_reset(void) {
-    apply_config();   // empties the FIFOs and the ring, restarts the state machines
-    set_reset(true);
-    sleep_ms(10);
-    set_reset(false);
-    sleep_ms(10);
-}
-
-// ---------------------------------------------------------------- probe
-
-// after a reset the bench's processor waits for a boot packet: byte 1 then an address reads one word (peek)
-static bool try_peek(void) {
-    link_reset();
-    const uint8_t peek[5] = {1, 0x00, 0x00, 0x00, 0x80};   // 0x80000000: start of on-chip memory
-    for (int i = 0; i < 5; i++)
-        if (!link_write_byte(peek[i], 20000)) return false;
-    uint8_t w[4];
-    return link_read(w, 4, 50);
-}
-
-static bool probe(void) {
-    const Config saved = cfg;
-    const uint32_t rates[2] = {10000000, 20000000};
-    const int8_t resets[3] = {4, 3, 2};   // cable pins 9, 8, 5
-    for (int r = 0; r < 2; r++) {
-        for (int dir = 0; dir < 2; dir++) {
-            for (int k = 0; k < 3; k++) {
-                for (int low = 1; low >= 0; low--) {
-                    cfg.bitrate = rates[r];
-                    cfg.out = dir ? 1 : 0;
-                    cfg.in = dir ? 0 : 1;
-                    cfg.reset = resets[k];
-                    cfg.reset_low = low;
-                    cfg.analyse = -1;   // the other two pins stay inputs while probing
-                    cfg.error = -1;
-                    if (!try_peek()) continue;
-                    // found: of the two other pins, the one the bench drives is taken as error, the other as analyse
-                    int a = -1, e = -1;
-                    for (int i = 2; i < NSIG; i++) {
-                        if (i == cfg.reset) continue;
-                        if (a < 0) a = i;
-                        else e = i;
-                    }
-                    // error: the pin that reads high with its pull-down on (driven by the bench); "no error" is the
-                    // level it has now, right after a good reset
-                    if (!gpio_get(GP_IN(e)) && gpio_get(GP_IN(a))) {
-                        int t = a;
-                        a = e;
-                        e = t;
-                    }
-                    cfg.analyse = a;
-                    cfg.error = e;
-                    cfg.error_low = gpio_get(GP_IN(e));   // high now (no error) -> a low level means an error
-                    apply_config();
-                    return true;
+// ---------------------------------------------------------------- core 1: the link
+static void __not_in_flash_func(core1_main)(void) {
+    bool waiting = false;                      // a byte sent, its acknowledgement not yet seen
+    uint32_t sent_at = 0;
+    for (;;) {
+        if (!pio_sm_is_rx_fifo_empty(pio, sm_rx)) {
+            uint32_t w = pio_sm_get(pio, sm_rx) >> 22;
+            if (w == 0x3ff) {                  // an acknowledgement from the bench
+                if (waiting) {
+                    waiting = false;
+                    tx_acked = tx_tail;
+                }
+                else n_stray = n_stray + 1;     // e.g. the one at bench power-on
+            } else if (w & 0x100) {
+                n_broken = n_broken + 1;
+            } else {
+                uint32_t h = rx_head, t = rx_tail;
+                __dmb();
+                if (h - t >= NRX) {
+                    n_lost = n_lost + 1;
+                } else {
+                    rxbuf[h % NRX] = (uint8_t)w;
+                    __dmb();
+                    rx_head = h + 1;
                 }
             }
         }
+        uint32_t now = time_us_32();
+        if (waiting && now - sent_at > ACK_TIMEOUT_US) {
+            waiting = false;
+            tx_failed = tx_failed + 1;
+            __dmb();
+            uint32_t h = tx_head;              // drop the rest of this write
+            tx_tail = h;
+            tx_acked = h;
+        }
+        if (!waiting && tx_tail != tx_head) {
+            uint32_t t = tx_tail;
+            __dmb();
+            pio_sm_put(pio, sm_tx, 1u | ((uint32_t)txbuf[t % NTX] << 1));
+            __dmb();
+            tx_tail = t + 1;
+            waiting = true;
+            sent_at = now;
+        }
     }
-    cfg = saved;
-    apply_config();
-    return false;
 }
 
-// ---------------------------------------------------------------- USB frames
+// ---------------------------------------------------------------- USB
+static void usb_raw(const void* buf, int n) { stdio_put_string((const char*)buf, n, false, false); }
+
+// Writes all n bytes, as the USB buffer takes them: the room check and the write happen with interrupts off, so the
+// stdio background task cannot run in between and the write is never cut short.
+static bool usb_write(const void* buf, uint32_t n) {
+    const uint8_t* p = (const uint8_t*)buf;
+    absolute_time_t until = make_timeout_time_ms(2000);
+    while (n) {
+        uint32_t irq = save_and_disable_interrupts();
+        bool up = tud_cdc_connected();
+        uint32_t k = up ? tud_cdc_write_available() : 0;
+        if (k > n) k = n;
+        if (k) usb_raw(p, (int)k);
+        restore_interrupts(irq);
+        if (!up) return false;
+        p += k;
+        n -= k;
+        if (n) {
+            stdio_flush();
+            if (time_reached(until)) return false;
+        }
+    }
+    stdio_flush();
+    return true;
+}
 
 static int usb_getc(uint32_t timeout_us) { return getchar_timeout_us(timeout_us); }
 
@@ -269,136 +145,148 @@ static bool usb_read(uint8_t* buf, int n) {
     return true;
 }
 
-static void usb_write(const void* buf, int n) { stdio_put_string((const char*)buf, n, false, false); }
-
-static void reply(char letter, uint8_t status) {
+static void reply(char letter, uint8_t status, const void* data, uint32_t n) {
     uint8_t r[2] = {(uint8_t)letter, status};
     usb_write(r, 2);
+    if (n) usb_write(data, n);
 }
 
-static int pin_of(int8_t i) { return i < 0 ? 0 : cable_pin[i]; }
-
-static int8_t index_of(uint8_t pin) {
-    for (int i = 0; i < NSIG; i++)
-        if (cable_pin[i] == pin) return (int8_t)i;
-    return -1;
+static void put32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
-static void encode_config(uint8_t* p) {
-    p[0] = cfg.bitrate & 0xff;
-    p[1] = (cfg.bitrate >> 8) & 0xff;
-    p[2] = (cfg.bitrate >> 16) & 0xff;
-    p[3] = (cfg.bitrate >> 24) & 0xff;
-    p[4] = pin_of(cfg.out);
-    p[5] = pin_of(cfg.in);
-    p[6] = pin_of(cfg.reset);
-    p[7] = pin_of(cfg.analyse);
-    p[8] = pin_of(cfg.error);
-    p[9] = (cfg.reset_low ? 1 : 0) | (cfg.error_low ? 2 : 0);
-}
-
-static bool decode_config(const uint8_t* p) {
-    Config c;
-    c.bitrate = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
-    c.out = index_of(p[4]);
-    c.in = index_of(p[5]);
-    c.reset = p[6] ? index_of(p[6]) : -1;
-    c.analyse = p[7] ? index_of(p[7]) : -1;
-    c.error = p[8] ? index_of(p[8]) : -1;
-    c.reset_low = p[9] & 1;
-    c.error_low = (p[9] & 2) != 0;
-    if (c.bitrate < 1000000 || c.bitrate > 20000000 || c.out < 0 || c.in < 0 || c.out == c.in) return false;
-    if ((p[6] && c.reset < 0) || (p[7] && c.analyse < 0) || (p[8] && c.error < 0)) return false;
-    int8_t outs[3] = {c.out, c.reset, c.analyse};   // no pin may be both an output and the data input
-    for (int i = 0; i < 3; i++) {
-        if (outs[i] >= 0 && outs[i] == c.in) return false;
-        for (int j = i + 1; j < 3; j++)
-            if (outs[i] >= 0 && outs[i] == outs[j]) return false;
+// ---------------------------------------------------------------- commands
+static void cmd_write(uint16_t len) {
+    uint32_t failed0 = tx_failed;
+    bool bad = false;
+    for (uint32_t i = 0; i < len; i++) {
+        int c = usb_getc(1000000);
+        if (c < 0) { reply('w', 2, NULL, 0); return; }
+        if (bad) continue;                     // read the rest of the frame
+        while (tx_head - tx_tail >= NTX && tx_failed == failed0) tight_loop_contents();
+        if (tx_failed != failed0) { bad = true; continue; }
+        txbuf[tx_head % NTX] = (uint8_t)c;
+        __dmb();
+        tx_head = tx_head + 1;
     }
-    cfg = c;
+    // done when core 1 has seen the last byte's acknowledgement, or gave up on one (after 200 ms)
+    uint32_t end = tx_head;
+    while (!bad && tx_failed == failed0 && tx_acked != end) tight_loop_contents();
+    reply('w', (bad || tx_failed != failed0) ? 1 : 0, NULL, 0);
+}
+
+static uint8_t readbuf[READ_MAX];
+
+static void cmd_read(uint32_t n, uint16_t timeout_ms) {
+    if (n > READ_MAX) { reply('r', 2, NULL, 0); return; }
+    uint32_t have = rx_head - rx_tail;
+    absolute_time_t until = make_timeout_time_ms(timeout_ms);
+    while (have < n) {
+        uint32_t h = rx_head - rx_tail;
+        if (h != have) { have = h; until = make_timeout_time_ms(timeout_ms); }   // timeout after the last byte
+        if (time_reached(until)) { reply('r', 1, NULL, 0); return; }
+        tight_loop_contents();
+    }
+    __dmb();
+    uint32_t t = rx_tail;
+    for (uint32_t i = 0; i < n; i++) readbuf[i] = rxbuf[(t + i) % NRX];
+    __dmb();
+    rx_tail = t + n;
+    reply('r', 0, readbuf, n);
+}
+
+static uint16_t adc_mv(uint input) {
+    adc_select_input(input);
+    uint32_t s = 0;
+    for (int i = 0; i < 16; i++) s += adc_read();
+    return (uint16_t)(s * 3300u / (16u * 4095u));
+}
+
+// the voltage of cable pin 8 or 9: the line-probe board divides it (100 kOhm to the pin, 10 kOhm to the bias)
+static bool pin_mv(uint8_t pin, uint16_t* mv) {
+    if (pin == 8) {
+        for (int i = 0; i < 3; i++) gpio_put(GP_S0 + i, 1);   // Y7
+        sleep_us(50);
+    } else if (pin != 9) {
+        return false;
+    }
+    int32_t node = adc_mv(pin == 8 ? 0 : 1), bias = adc_mv(2);
+    int32_t v = bias + (node - bias) * 11;
+    *mv = v < 0 ? 0 : (uint16_t)v;
     return true;
 }
 
-static uint8_t read_line(uint8_t line) {
-    if (line == LINE_STATUS) return error_asserted() ? 0 : 1;
-    if (line == LINE_CONTROL) return control_value;
-    return 0;
+// ---------------------------------------------------------------- set-up
+static void rx_start(uint pin) {
+    pio_sm_set_enabled(pio, sm_rx, false);
+    pio_sm_config c = link_rx_program_get_default_config(off_rx);
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_jmp_pin(&c, pin);
+    sm_config_set_in_shift(&c, true, false, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * BITRATE));
+    if (pin == GP_RX) {
+        gpio_init(GP_RX);
+        gpio_set_dir(GP_RX, GPIO_IN);
+        gpio_disable_pulls(GP_RX);
+    }
+    pio_sm_init(pio, sm_rx, off_rx, &c);
+    pio_sm_set_enabled(pio, sm_rx, true);
 }
 
-static bool set_line(uint8_t line, uint8_t value) {
-    switch (line) {
-    case LINE_CONTROL:
-        control_value = value;
-        set_analyse((value & 0x40) != 0);
-        return true;
-    case LINE_STATUS:
-        set_reset(value & 1);
-        return true;
-    case LINE_ANALYSE:
-        set_analyse(value & 1);
-        return true;
-    default:
-        return false;
-    }
-}
+static void link_init(void) {
+    // the output first, driven low: the bench's input sees an idle line from now on
+    gpio_init(GP_TX);
+    gpio_put(GP_TX, 0);
+    gpio_set_dir(GP_TX, GPIO_OUT);
 
-static void cmd_write(uint16_t len) {
-    uint8_t status = 0;
-    for (uint32_t i = 0; i < len; i++) {
-        int c = usb_getc(1000000);
-        if (c < 0) {
-            reply('w', 2);
-            return;
-        }
-        if (status == 0 && !link_write_byte((uint8_t)c, ACK_TIMEOUT_US)) status = 1;   // read the rest of the frame
-    }
-    reply('w', status);
-}
+    off_rx = pio_add_program(pio, &link_rx_program);
+    uint off_tx = pio_add_program(pio, &link_tx_program);
+    sm_rx = pio_claim_unused_sm(pio, true);
+    sm_tx = pio_claim_unused_sm(pio, true);
+    float sys = (float)clock_get_hz(clk_sys);
 
-static void cmd_read(uint32_t n, uint16_t timeout_ms) {
-    if (n > READ_MAX) {
-        reply('r', 2);
-        return;
-    }
-    if (!link_read(readbuf, n, timeout_ms)) {
-        reply('r', 1);
-        return;
-    }
-    reply('r', 0);
-    usb_write(readbuf, (int)n);
-}
+    rx_start(GP_RX);
+    pio_sm_config c;
+    c = link_tx_program_get_default_config(off_tx);
+    sm_config_set_out_pins(&c, GP_TX, 1);
+    sm_config_set_sideset_pins(&c, GP_TX);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_mov_status(&c, STATUS_IRQ_SET, 0);   // mov x, status: IRQ 0 (acknowledge wanted)
+    sm_config_set_clkdiv(&c, sys / (2.0f * BITRATE));
+    pio_sm_set_pins_with_mask(pio, sm_tx, 0, 1u << GP_TX);
+    pio_sm_set_consecutive_pindirs(pio, sm_tx, GP_TX, 1, true);
+    pio_gpio_init(pio, GP_TX);
+    pio_sm_init(pio, sm_tx, off_tx, &c);
 
-static void led(bool on) {
-#ifdef PICO_DEFAULT_LED_PIN
-    gpio_put(PICO_DEFAULT_LED_PIN, on);
-#else
-    (void)on;
-#endif
+    pio_interrupt_clear(pio, 0);
+    pio_sm_set_enabled(pio, sm_tx, true);
 }
 
 int main(void) {
-    set_sys_clock_khz(120000, true);   // 10 Mbit/s: 6 and 3 clocks per PIO step, no fractional jitter
+    set_sys_clock_khz(160000, true);   // RX 8 cycles per bit (clock / 2), TX 2 cycles per bit (clock / 8)
+    link_init();
     stdio_init_all();
-    pins_init();
-#ifdef PICO_DEFAULT_LED_PIN
+    adc_init();
+    adc_gpio_init(26);
+    adc_gpio_init(27);
+    adc_gpio_init(28);
+    for (int i = 0; i < 3; i++) {
+        gpio_init(GP_S0 + i);
+        gpio_set_dir(GP_S0 + i, GPIO_OUT);
+    }
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
-#endif
-    off_tx = pio_add_program(pio, &link_tx_program);
-    off_rx = pio_add_program(pio, &link_rx_program);
-    sm_tx = pio_claim_unused_sm(pio, true);
-    sm_rx = pio_claim_unused_sm(pio, true);
-    apply_config();
+    multicore_launch_core1(core1_main);
 
     for (;;) {
-        poll_rx();
-        int c = usb_getc(100);
+        int c = usb_getc(1000);
         if (c < 0) continue;
         uint8_t hdr[2];
         if (!usb_read(hdr, 2)) continue;
         uint16_t len = (uint16_t)(hdr[0] | hdr[1] << 8);
-        led(true);
         uint8_t p[16];
+        gpio_put(PICO_DEFAULT_LED_PIN, 1);
         switch (c) {
         case 'W':
             cmd_write(len);
@@ -407,57 +295,53 @@ int main(void) {
             if (len == 6 && usb_read(p, 6))
                 cmd_read((uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24), (uint16_t)(p[4] | p[5] << 8));
             else
-                reply('r', 2);
+                reply('r', 2, NULL, 0);
             break;
-        case 'S':
-            if (len == 2 && usb_read(p, 2)) reply('s', set_line(p[0], p[1]) ? 0 : 2);
-            else reply('s', 2);
+        case 'A': {
+            uint8_t r[4];
+            put32(r, rx_head - rx_tail);
+            reply('a', 0, r, 4);
             break;
-        case 'G':
-            if (len == 1 && usb_read(p, 1)) {
-                uint8_t r[3] = {'g', 0, read_line(p[0])};
-                usb_write(r, 3);
+        }
+        case 'G': {
+            uint16_t mv;
+            if (len == 1 && usb_read(p, 1) && pin_mv(p[0], &mv)) {
+                uint8_t r[2] = {(uint8_t)mv, (uint8_t)(mv >> 8)};
+                reply('g', 0, r, 2);
             } else {
-                reply('g', 2);
+                reply('g', 2, NULL, 0);
             }
             break;
+        }
         case 'X':
-            link_reset();
-            reply('x', 0);
+            rx_tail = rx_head;
+            n_broken = n_lost = n_stray = 0;
+            reply('x', 0, NULL, 0);
+            break;
+        case 'E': {
+            uint8_t r[12];
+            put32(r, n_broken); put32(r + 4, n_lost); put32(r + 8, n_stray);
+            reply('e', 0, r, 12);
+            break;
+        }
+        case 'L':
+            if (len == 1 && usb_read(p, 1)) {
+                rx_start(p[0] ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
+                reply('l', 0, NULL, 0);
+            } else {
+                reply('l', 2, NULL, 0);
+            }
             break;
         case 'V': {
-            char t[64];
-            int n = snprintf(t, sizeof t, "%s", VERSION);
-            uint8_t h[2] = {'v', (uint8_t)n};
+            uint8_t h[2] = {'v', (uint8_t)strlen(VERSION)};
             usb_write(h, 2);
-            usb_write(t, n);
+            usb_write(VERSION, (uint32_t)strlen(VERSION));
             break;
         }
-        case 'C':
-            if (len == 10 && usb_read(p, 10) && decode_config(p)) {
-                apply_config();
-                reply('c', 0);
-            } else {
-                reply('c', 2);
-            }
-            break;
-        case 'Q':
-        case 'P': {
-            uint8_t st = 0;
-            if (c == 'P') st = probe() ? 0 : 1;
-            uint8_t r[12] = {(uint8_t)(c | 0x20), st};
-            encode_config(r + 2);
-            usb_write(r, st ? 2 : 12);   // the config only when found
-            break;
+        default:
+            for (uint16_t i = 0; i < len; i++) usb_getc(100000);   // skip the payload
+            reply((char)(c | 0x20), 2, NULL, 0);
         }
-        default: {
-            uint8_t sink;
-            for (uint16_t i = 0; i < len; i++)
-                if (!usb_read(&sink, 1)) break;
-            reply((char)(c | 0x20), 2);
-        }
-        }
-        stdio_flush();
-        led(false);
+        gpio_put(PICO_DEFAULT_LED_PIN, 0);
     }
 }
