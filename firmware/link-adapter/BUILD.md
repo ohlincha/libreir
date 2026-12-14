@@ -1,7 +1,7 @@
 # Sally link adapter, stage 1: breadboard build on the line-probe board
 
 The line-probe board, as built for the recordings (libretap `docs/hardware/line-probe-build.pdf`), becomes the link
-adapter with **three resistors, a capacitor and three wires**. Nothing is taken off: it can still record afterwards.
+adapter with **three resistors, a capacitor and two wires** (plus a third wire for one test, then removed). Nothing is taken off: it can still record afterwards.
 Design and test plan: `DESIGN.md`.
 
 **What you need:**
@@ -9,7 +9,7 @@ Design and test plan: `DESIGN.md`.
 - the line-probe board with its tap;
 - one 220 Ω resistor (red-red-brown) and two 10 kΩ (brown-black-orange);
 - one 100 nF capacitor;
-- three jumper wires;
+- three jumper wires: two stay on the board, one is only for the bench test (step 4);
 - the multimeter.
 
 ![The finished board: the six additions are numbered (drawing made by `board.py`)](board.svg)
