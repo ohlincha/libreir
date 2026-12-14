@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreIR VERSION 0.8.2 LANGUAGES CXX)
+project(LibreIR VERSION 0.8.3 LANGUAGES CXX)
 
 # LibreIR: one program for the lab's FTIR benches (Harry now; Sally later).
 # Layout:  src/core  library: spectrometer files, the FT, the Harry and Sally drivers and simulators, session, local API (Qt Core, Network, SerialPort)
@@ -45,7 +45,7 @@ if(LIBREIR_GUI)
                    resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                    resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf
                    resources/fonts/JetBrainsMono-SemiBold.ttf resources/fonts/Inter-OFL.txt
-                   resources/fonts/JetBrainsMono-OFL.txt)
+                   resources/fonts/JetBrainsMono-OFL.txt resources/help/instructions.html resources/help/methods.html)
   target_link_libraries(libreir-gui PRIVATE libreir_core Qt6::Gui Qt6::Widgets)
   # the microscope's camera (Qt Multimedia); without it the camera tab offers only the simulated camera
   find_package(Qt6 QUIET COMPONENTS Multimedia)
