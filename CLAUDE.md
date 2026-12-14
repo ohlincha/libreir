@@ -33,6 +33,11 @@ LibreUVVis). Protocol in `protocols/harry.md`; agent usage in `AGENTS.md`; plann
   driver), `sally.h` (owner's board files read at connect, never shipped; option lists, boot, tags, BoardSimulator),
   `sallybench.h` (rounds in the recorded order, `tests/test_sally.cpp` order test), `sallylink.h` (USB adapter frames).
   Protocol in `protocols/sally.md`; private notes and VM captures in `../vendor-private/sally-20261208/`.
+  0.9.0: the board path is replaced by the link adapter v2 (`firmware/link-adapter/`): `sallywire.h` (`AdapterWire`
+  USB frames, `WireSimulator`, `SallyWireBench` deriving SallyBench for lists/codes/geometry: the text dialogue
+  C8 text 0D → 00 → A8 → STA/status/ANS, E0 78 scans, E0/LSO/SCL=2000 at the end, co-added sweeps → `singleChannel`);
+  `makeSallyBench` builds it ("sally" tries every USB serial port, "sally:PORT" one). No automatic gain (never seen on
+  the wire). `tests/test_sallywire.cpp` holds the recorded settings and order.
 - Selene (0.6.0, simulator only): the Harry HTTP driver with `BenchModel::Selene` (own lists, CHN 0 sample
   compartment / 1 microscope with DTC 0x4060, ITC=0, no vacuum, no check signal; microscope MOT56/MSR56 via
   `harry::microscopeRequest`); host `selene@<addr>` / `selene-sim`; `tests/test_selene.cpp` holds the VM-recorded request.
