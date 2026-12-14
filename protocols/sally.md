@@ -268,5 +268,6 @@ Check Signal, and backgrounds and samples at several settings. No byte was lost 
 - **Settings seen:** resolution 16 → `SGP=801`, `SAS=7208`, `SCL=1777`; 5 kHz → `VEL=4` (one value every 100 µs),
   10 kHz → `VEL=6`; aperture 6 mm → `APT=10` (8.7 s), normal → `APT=15`; sample gain 16 → `GNS=4` (sent only for
   the sample), 8 → `GNS=3`; changer positions `SNR=0/1/2`. Slow commands' replies come a character every ~6 ms.
-- **No light:** every scan of the day held noise only (|value| < ~140, no centreburst), and so did the
-  interferograms the software saved. The bench saw no IR signal that day.
+- **No sample, so no signal:** every scan of the day held noise only (|value| < ~140, no centreburst), and so did
+  the interferograms the software saved. That is normal here: Sally was set up for diffuse reflectance, with nothing
+  in the accessory, so little light reached the detector.
