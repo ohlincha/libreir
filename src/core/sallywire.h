@@ -97,6 +97,7 @@ public:
     bool sampleIn() const { return m_sample; }
     void setStartBase(int base) { m_base = base; }   // the set-up file's (ABP + 1) / 2: where scans put the centreburst
     void setStray(bool on) { m_stray = on; }         // a 0xff after each scan's end (as once recorded)
+    void setScanCut(int percent) { m_cut = percent; }   // tests: scans stop after this share of their values (0: none come; 100: whole)
     QMap<QString, QString> settings() const { return m_params; }   // what the bench was told (tests)
     QStringList commands() const { return m_commands; }            // every command text, in order (tests)
     QByteArray bytesSent() const { return m_sent; }                // every byte outside commands and their C8/A8 (tests)
@@ -123,6 +124,7 @@ private:
     QStringList m_commands;
     std::atomic_bool m_sample{false};
     bool m_stray = false;
+    int m_cut = 100;
     int m_base = 8097;
     int m_scansStarted = 0;
     quint32 m_noise = 12345;
@@ -176,6 +178,8 @@ private:
     bool endScans(bool longScans, QString* error);   // E0; LSO and SCL=2000 after scans longer than 2000 fringes
     bool drain(int quietMs, QString* error);
     void lost(const QString& why);   // the bench's state is not known any more: connect again
+    // a plain message for the window (what happened, what to do); the technical detail to the traffic log
+    bool failLog(QString* error, const QString& plain, const QString& detail);
     int switchFactor() const;
     // the gain switch on both sweeps the same way: as found, or as found before when this run cannot tell
     double applyGainSwitch(QVector<double>* f, QVector<double>* b, int start, int width, int values);
