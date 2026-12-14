@@ -234,5 +234,10 @@ raw values).
   and velocity changes go out (`SAS`, `SCL`, `VEL`) with the next measurement. The first use after start sends
   `VSN` and the whole set-up (`APT`, `CHN`, `DTC`, `LPF`, `SRC`, `VEL`, `GNS`, `SGP`, `SGW`, `XAS`, `SAS`, `SNR`,
   `SCM`, `SCL`), each answered once its action is done.
-- Not captured: a whole `=` command on the wire (only the ends), the bench's power-up, a centreburst (the 4 ms
-  windows held only small values).
+- Not captured: a whole `=` command on the wire (only the ends), a centreburst (the 4 ms windows held only small
+  values). Two gaps leave the "board on the card" reading inferred, not proven: (1) at software start the analyser,
+  armed beforehand, saw `B3` and then nothing for 4 ms; it re-armed within 1–2 s and saw nothing until `VSN`, while
+  the PC's recording shows the board program going to the card at that moment. A download hiding in those 4 ms–2 s
+  is unlikely but not excluded. (2) The bench's power-up was not recorded (the bench may load something from the
+  card then; `VSNI 66V/1.86` suggests firmware in ROM). One capture settles both: the analyser armed on pin 1 at
+  bench power-on with the software closed.
