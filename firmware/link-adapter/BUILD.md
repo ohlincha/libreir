@@ -9,7 +9,7 @@ Design and test plan: `DESIGN.md`.
 - the line-probe board with its tap;
 - one 220 Ω resistor (red-red-brown) and two 10 kΩ (brown-black-orange);
 - one 100 nF capacitor;
-- three jumper wires: two stay on the board, one is only for the bench test (step 4);
+- three jumper wires: two stay on the board, one is only for the bench test (step 4; a bare wire in the DB-9 also does);
 - the multimeter.
 
 ![The finished board: the six additions are numbered (drawing made by `board.py`)](board.svg)
@@ -60,8 +60,9 @@ mode. The adapter answers `V` with its name (LibreIR's driver for it is not writ
 ## 4. Bench test without the bench
 
 Plug the adapter into USB, nothing on the tap. Run `python3 loopback.py PORT` (internal loopback: no wire), then put
-a wire from **g50 to g51** (pin 1 to pin 2) and run `python3 loopback.py PORT --wire`: this also tests the 220 Ω, the
-wires and the 74LVC245. Every byte must come back, acknowledged. **Remove the wire.**
+a short bare wire (or a bent paperclip) between **pins 1 and 2 of the tap's female DB-9** and run
+`python3 loopback.py PORT --wire`: this also tests the 220 Ω, the wires, the leads and the 74LVC245. (Row 50 has no
+free hole; a jumper h48 → g51 also works but leaves out the 220 Ω and the g48–g50 wire.) Every byte must come back, acknowledged. **Remove the wire.**
 
 ## 5. At Sally
 
@@ -81,7 +82,7 @@ want to record.
 
 | Symptom | Look at |
 |---|---|
-| Loopback: nothing comes back | the g50–g51 wire; the 220 Ω; a20 → a48; firmware version |
-| `--wire` fails but the internal loopback passes | the g50–g51 wire; the capture wire h51 → j32 (CH2 is the input); the 245 |
+| Loopback: nothing comes back | the test wire in the DB-9; the 220 Ω; a20 → a48; firmware version |
+| `--wire` fails but the internal loopback passes | the test wire in the DB-9 (pins 1 and 2); the capture wire h51 → j32 (CH2 is the input); the 245 |
 | At Sally: no acknowledgement of `B3` | level: go to stage 2; check pin 1 with the multimeter while idle (0 V) |
 | The Pico resets or USB drops when the cable goes on | a second ground path: only h53 may go to GND; the flange lead off |
