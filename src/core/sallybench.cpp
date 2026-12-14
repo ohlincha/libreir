@@ -67,6 +67,18 @@ SallyBench::SallyBench(std::unique_ptr<Link> link, const BoardFiles& files, Traf
         m_choices.insert(key, mine);
         if (key == "GNS") m_toBench["GNS"] = m_toBench.value("SGN");
     }
+    // the signal gain: Sally's set-up file has no list (the vendor software has its own): automatic, x1 ... x128 as
+    // codes 0 ... 7 (recorded on the cable: x8 -> GNS=3, x16 -> GNS=4, the automatic gain's search GNS=0)
+    if (!m_choices.contains("GNS")) {
+        QVector<Choice> g{{"-1", "Automatic"}};
+        m_toBench["SGN"]["-1"] = "-1";
+        for (int n = 0; n <= 7; ++n) {
+            g.push_back({QString::number(1 << n), QString::number(1 << n)});
+            m_toBench["SGN"][QString::number(1 << n)] = QString::number(n);
+        }
+        m_choices.insert("GNS", g);
+        m_toBench["GNS"] = m_toBench.value("SGN");
+    }
     // the sample changer's positions: 0 is the background position
     if (m_choices.contains("SNR"))
         for (Choice& c : m_choices["SNR"])
