@@ -94,13 +94,16 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     // the largest point of a sweep, near its nominal ZPD if one is given
     auto peakOf = [&](const float* h, int nominal) {
         int lo = 0, hi = len - 1;
+        double dc = 0;   // with a nominal ZPD (raw values from a bench): its DC level left out of the search
         if (nominal >= 0) {
             lo = std::clamp(nominal - p.zpdSearch, 0, len - 1);
             hi = std::clamp(nominal + p.zpdSearch, 0, len - 1);
+            for (int i = 0; i < len; ++i) dc += h[i];
+            dc /= len;
         }
         int z = lo;
         for (int i = lo; i <= hi; ++i)
-            if (std::abs(h[i]) > std::abs(h[z])) z = i;
+            if (std::abs(h[i] - dc) > std::abs(h[z] - dc)) z = i;
         return z;
     };
     auto nominalOf = [&](int sweep) { return p.zpd < 0 ? -1 : (sweep % 2 == 0 ? std::min(p.zpd, len - 1) : std::max(0, len - 1 - p.zpd)); };

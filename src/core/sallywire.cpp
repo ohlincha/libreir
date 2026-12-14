@@ -91,19 +91,18 @@ bool AdapterWire::frame(char cmd, const QByteArray& payload, int hostWaitMs, int
     QByteArray f(1, cmd);
     f += le16(int(payload.size()));
     f += payload;
-    if (m_port->write(f) != f.size()) return fail(error, QStringLiteral("Cannot write to the link adapter."));
-    QElapsedTimer w;
-    w.start();
-    while (m_port->bytesToWrite() > 0) {   // all of it out before waiting for the answer
-        if (w.elapsed() > 3000 || !m_port->waitForBytesWritten(int(3000 - w.elapsed())))
-            return fail(error, QStringLiteral("Cannot write to the link adapter."));
-    }
-    // an answer that does not come whole leaves the USB stream out of step: nothing more until reopened
+    // a frame or an answer that does not go or come whole leaves the USB stream out of step: nothing more until reopened
     auto lostIt = [&]() {
         m_lost = true;
         m_port->close();
         return fail(error, QStringLiteral("The link adapter stopped answering (unplug it, plug it in and connect again)."));
     };
+    if (m_port->write(f) != f.size()) return lostIt();
+    QElapsedTimer w;
+    w.start();
+    while (m_port->bytesToWrite() > 0) {   // all of it out before waiting for the answer
+        if (w.elapsed() >= 3000 || !m_port->waitForBytesWritten(int(3000 - w.elapsed()))) return lostIt();
+    }
     QByteArray head;
     if (!readExactly(2, &head, hostWaitMs)) return lostIt();
     if (head[0] != char(cmd | 0x20)) return lostIt();
@@ -147,7 +146,8 @@ bool AdapterWire::receive(int n, QByteArray* out, int timeoutMs, QString* error,
             const int t = std::min(left, 60000);
             QByteArray b;
             int st = 0;
-            if (!frame('R', le32(quint32(part)) + le16(t), t + part / 20 + 3000, part, &b, &st, error)) return false;
+            // the adapter may wait t for the first byte, stream (>= 10 kB/s at the slowest velocity), then wait t again
+            if (!frame('R', le32(quint32(part)) + le16(t), 2 * t + part / 10 + 5000, part, &b, &st, error)) return false;
             if (st == 0) {
                 *out += b;
                 break;
@@ -187,6 +187,18 @@ bool AdapterWire::pinVolts(int pin, double* volts, QString* error) {
     if (!frame('G', QByteArray(1, char(pin)), 2000, 2, &r, &st, error)) return false;
     if (st != 0) return fail(error, QStringLiteral("The link adapter cannot read pin %1.").arg(pin));
     *volts = qFromLittleEndian<quint16>(r.constData()) / 1000.0;
+    return true;
+}
+
+void AdapterWire::close() {
+    if (m_port) m_port->close();
+    m_lost = true;
+}
+
+bool AdapterWire::faults(quint64* n, QString* error) {
+    quint32 c[4];
+    if (!errorCounts(c, error)) return false;
+    *n = quint64(c[0]) + c[1];   // broken and lost bytes
     return true;
 }
 
@@ -430,7 +442,18 @@ ScanSettings SallyWireBench::defaults() const {
     return s;
 }
 
-bool SallyWireBench::validate(const ScanSettings& s, QString* why) const { return SallyBench::validate(s, why); }
+bool SallyWireBench::validate(const ScanSettings& s, QString* why) const {
+    if (!SallyBench::validate(s, why)) return false;
+    const bool full = fullLaser(s);
+    const Geometry g = geometry(s.resolution, s.phaseResolution, s.acquisition.startsWith('D'), laserFor(1),
+                                m_laser.startBase(), full, s.gainSwitch ? s.gainSwitchWidth : 0);
+    if (g.start < 0)
+        return fail(why, full ? QStringLiteral("resolution: too fine for this range; choose a coarser resolution or a high limit below %1 cm-1").arg(laserFor(1) / 2, 0, 'f', 0)
+                              : QStringLiteral("resolution: too fine for Sally's scanner in this mode"));
+    if (s.gainSwitch && g.switchWidth > 0 && g.switchStart + g.switchWidth > g.points)
+        return fail(why, QStringLiteral("gain switch: the window is wider than the scan"));
+    return true;
+}
 
 bool SallyWireBench::simSampleIn() const {
     auto* sim = dynamic_cast<WireSimulator*>(m_wire.get());
@@ -476,6 +499,7 @@ bool SallyWireBench::status(BenchStatus* st, QString*) {
 void SallyWireBench::lost(const QString& why) {
     m_started = false;
     m_sent.clear();
+    m_wire->close();
     if (m_log) m_log->error("Sally: " + why + " (connect again)");
 }
 
@@ -577,6 +601,7 @@ bool SallyWireBench::startUp(QString* error) {
     if (!m_wire->clear(error)) return false;
     if (!expect("\xb3", {})) return false;
     pause(300);
+    if (!m_wire->clear(error)) return false;   // anything of a bench left scanning
     if (!expect("\x88", "1\r")) return false;
     pause(200);
     if (!expect("\xd8", "\xd8")) return false;
@@ -750,24 +775,42 @@ bool SallyWireBench::endScans(bool longScans, QString* error) {
 }
 
 double SallyWireBench::undoGainSwitch(QVector<double>* sweep, int start, int width, double factor) {
-    const int n = int(sweep->size()), m = 8;
-    if (width < 4 * m || start < m || start + width + m > n || factor <= 1) return 0;
+    const int n = int(sweep->size()), guard = 4, m = std::clamp(width / 4 - guard, 4, 16);
+    if (factor <= 1 || width < 2 * (m + guard) || start < m + guard || start + width + m + guard > n) return 0;
+    double mean = 0;
+    for (double v : *sweep) mean += v;
+    mean /= n;
     auto rms = [&](int from) {
         double s = 0;
-        for (int i = from; i < from + m; ++i) s += (*sweep)[i] * (*sweep)[i];
+        for (int i = from; i < from + m; ++i) s += ((*sweep)[i] - mean) * ((*sweep)[i] - mean);
         return std::sqrt(s / m) + 1e-9;
     };
-    const double inside = rms(start) + rms(start + width - m), outside = rms(start - m) + rms(start + width);
-    const double ratio = outside / inside, threshold = std::sqrt(factor);
-    if (ratio > threshold) {   // the wings amplified: bring them down
-        for (int i = 0; i < n; ++i)
-            if (i < start || i >= start + width) (*sweep)[i] /= factor;
-    } else if (ratio < 1 / threshold) {   // the window amplified: bring it down
-        for (int i = start; i < start + width; ++i) (*sweep)[i] /= factor;
-    } else {
-        return 0;
-    }
+    // a few points away from each edge (the filter delays the step a little)
+    const double left = rms(start - guard - m) / rms(start + guard), right = rms(start + width + guard) / rms(start + width - guard - m);
+    const double ratio = std::max(left, right);
+    if (ratio <= std::sqrt(factor)) return 0;
+    for (int i = 0; i < n; ++i)
+        if (i < start || i >= start + width) (*sweep)[i] = mean + ((*sweep)[i] - mean) / factor;
     return ratio;
+}
+
+double SallyWireBench::applyGainSwitch(QVector<double>* f, QVector<double>* b, int start, int width, int values) {
+    // decided on the forward sweep (the backward one's window is mirrored); the same for both
+    QVector<double> probe = *f;
+    const double ratio = undoGainSwitch(&probe, start, width, switchFactor());
+    const bool apply = ratio > 0 || m_switchSeen > 0;
+    if (ratio > 0) m_switchSeen = 1;
+    if (!apply) return 0;
+    auto wings = [&](QVector<double>* v, int s0) {
+        double mean = 0;
+        for (double x : *v) mean += x;
+        mean /= std::max<qsizetype>(1, v->size());
+        for (int i = 0; i < v->size(); ++i)
+            if (i < s0 || i >= s0 + width) (*v)[i] = mean + ((*v)[i] - mean) / switchFactor();
+    };
+    wings(f, start);
+    if (b && !b->isEmpty()) wings(b, values - start - width);
+    return ratio > 0 ? ratio : -1;   // -1: applied as seen before
 }
 
 bool SallyWireBench::transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int perFringe,
@@ -837,7 +880,11 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
     QString why;
     if (!validate(s, &why)) return fail(error, why);
     const int wanted = run.sample ? s.gainSample : s.gainBackground;
+    auto cancelled = [&] { return stop || (run.abort && *run.abort); };
+    quint64 faults0 = 0;
+    if (!m_wire->faults(&faults0, error)) return false;
     if (!tst(error)) return false;
+    if (cancelled()) return fail(error, run.abort && *run.abort ? QStringLiteral("aborted") : QStringLiteral("stopped"));
     int gainCode = code("GNS", QString::number(wanted)).toInt();
     if (wanted < 0 && !gainSearch(s, run.sample, &gainCode, error)) return false;
     const double gain = std::pow(2.0, gainCode);   // the list: code n = gain 2^n
@@ -854,7 +901,6 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
     const int zpd = k * (m_laser.startBase() - m_sent.value("SAS").toInt());
     const int switchStart = k * m_sent.value("SGP").toInt(), switchWidth = k * m_sent.value("SGW").toInt();
     const int gapMs = 5000;   // a scan's values come every 50-100 us; the first ~0.15 s after the start
-    auto cancelled = [&] { return stop || (run.abort && *run.abort); };
     // every way out once the bench may be scanning: E0 (and LSO, SCL=2000), and a failure there means connect again
     auto finish = [&](QString* e) {
         QString why2;
@@ -872,7 +918,7 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
         for (double& v : m) v /= std::max(1, n);
         return m;
     };
-    while (done < s.scans && !cancelled()) {
+    while (done < s.scans && (done == 0 || !cancelled())) {   // once ready, one scan at least (then E0, as recorded)
         if (!startScans(m_wire.get(), m_log, error)) {
             finish(nullptr);
             return false;
@@ -899,20 +945,25 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
         }
         if (run.live && done < s.scans && !cancelled()) {
             QVector<double> f = mean(fwd, nf), b = nb ? mean(bwd, nb) : QVector<double>();
+            if (switchWidth > 0 && m_switchSeen > 0) applyGainSwitch(&f, &b, switchStart, switchWidth, values);
             Spectrum live;
             QString ignore;
             if (transform(f, b, laserFor(1), k, zpd, gain, s, run.ft, &live, &ignore)) run.live(live, done);
         }
     }
     if (!finish(error)) return false;
+    quint64 faults1 = 0;
+    if (!m_wire->faults(&faults1, error)) return false;
+    if (faults1 > faults0) return fail(error, QStringLiteral("%1 byte(s) were broken or lost on the cable: measure again (check the cable).").arg(faults1 - faults0));
     if (run.abort && *run.abort) return fail(error, QStringLiteral("aborted"));
     if (done == 0) return fail(error, QStringLiteral("stopped"));
     QVector<double> f = mean(fwd, nf), b = nb ? mean(bwd, nb) : QVector<double>();
     double step = 0;
-    if (switchWidth > 0) {   // the backward scan runs the other way: its window is mirrored
-        step = undoGainSwitch(&f, switchStart, switchWidth, switchFactor());
-        if (nb) undoGainSwitch(&b, values - switchStart - switchWidth, switchWidth, switchFactor());
-        if (m_log) m_log->note(QStringLiteral("Sally: gain switch step %1").arg(step, 0, 'f', 2));
+    if (switchWidth > 0) {
+        step = applyGainSwitch(&f, &b, switchStart, switchWidth, values);
+        if (m_log) m_log->note(step > 0 ? QStringLiteral("Sally: gain switch step %1 undone").arg(step, 0, 'f', 2)
+                               : step < 0 ? QStringLiteral("Sally: gain switch undone as before (no clear step in this run)")
+                                          : QStringLiteral("Sally: no gain switch step found"));
     }
     if (!transform(f, b, laserFor(1), k, zpd, gain, s, run.ft, sc, error)) return false;
     sc->title = run.sample ? QStringLiteral("Sample") : QStringLiteral("Background");
