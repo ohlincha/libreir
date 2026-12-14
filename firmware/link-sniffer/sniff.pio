@@ -42,16 +42,16 @@ bits:
     push noblock            ; 83
     jmp rise                ; 84 -> wait for the next rise from 85
 s2:
-    nop [2]                 ; 82-84
-    jmp pin bad             ; 85: still high: a broken frame
-    in null, 2              ; 86
-    push noblock            ; 87
-    jmp rise                ; 88 -> from 89 (a byte starting at 88 is then seen one cycle late)
+    nop [1]                 ; 82-83
+    jmp pin bad             ; 84: still high: a broken frame
+    in null, 2              ; 85
+    push noblock            ; 86
+    jmp rise                ; 87 -> from 88, in time for a byte starting at 88
 bad:
-    in x, 1                 ; 86: s = 1
-    in null, 1              ; 87: flag 0
-    push noblock            ; 88
-    jmp start               ; 89: wait for the line to go low first
+    in x, 1                 ; 85: s = 1
+    in null, 1              ; 86: flag 0
+    push noblock            ; 87
+    jmp start               ; 88: wait for the line to go low first
 
 ; Test generator (self-test on a bare Pico only): a transmitter, 2 PIO cycles per bit, with no gap between packets
 ; (bytes 11 bits apart, acknowledges 2 bits apart), the tightest timing a link can produce. Autopull at 9 bits.

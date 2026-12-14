@@ -35,7 +35,7 @@ class Clock:
         self.last = None
 
     def __call__(self, t):
-        if self.last is not None and t < self.last:
+        if self.last is not None and self.last - t > 1 << 31:   # gone back by more than half the range: a wrap
             self.hi += 1 << 32
         self.last = t
         return t + self.hi
@@ -101,6 +101,12 @@ class Decoder:
                 self.runs.append((w, r))
             self.run[w] = []
 
+    def flush_texts(self, before=None):
+        """print the pending text of both wires, oldest first (only text that started before `before`)"""
+        for w in sorted((0, 1), key=lambda w: self.text[w][0][0] if self.text[w] else 0):
+            if self.text[w] and (before is None or self.text[w][0][0] < before):
+                self.flush_text(w)
+
     def close_burst(self, w):
         b = self.burst[w]
         if not b:
@@ -110,24 +116,31 @@ class Decoder:
             val = b[0][1] | b[1][1] << 8
             if val >= 32768:
                 val -= 65536
-            self.flush_text(w)
+            self.flush_texts(b[0][0])
             if self.run[w] and b[0][0] - self.run[w][-1][0] > RUN_GAP_US:
                 self.end_run(w)
             self.run[w].append((b[0][0], val))
             return
         # text or control bytes: they end the streams on both wires that came before them
         for o in (0, 1):
-            if self.run[o] and self.run[o][-1][0] < b[0][0]:
+            if self.run[o] and self.run[o][-1][0] <= b[0][0]:
                 self.end_run(o)
         if self.text[w] and b[0][0] - self.text[w][-1][0] > RUN_GAP_US:
             self.flush_text(w)
         self.text[w].extend(b)
 
-    def break_all(self):
-        for w in (0, 1):
+    def close_bursts(self, now=None):
+        """close the bursts that are complete (all when now is None), oldest first"""
+        ready = [w for w in (0, 1) if self.burst[w] and (now is None or now - self.burst[w][-1][0] > STREAM_GAP_US)]
+        for w in sorted(ready, key=lambda w: self.burst[w][0][0]):
             self.close_burst(w)
-            self.end_run(w)
-            self.flush_text(w)
+
+    def break_all(self):
+        self.close_bursts()
+        items = [(self.run[w][0][0], 0, w) for w in (0, 1) if self.run[w]]
+        items += [(self.text[w][0][0], 1, w) for w in (0, 1) if self.text[w]]
+        for _, kind, w in sorted(items):
+            (self.flush_text if kind else self.end_run)(w)
 
     def add(self, t, typ, v):
         if self.t0 is None:
@@ -155,14 +168,17 @@ class Decoder:
 
     def tick(self, now):
         """called before each record (and at the end): settle what is complete"""
+        self.close_bursts(now)
+        items = []
         for w in (0, 1):
-            b = self.burst[w]
-            if b and now - b[-1][0] > STREAM_GAP_US:
-                self.close_burst(w)
             if self.text[w] and now - self.text[w][-1][0] > RUN_GAP_US:
-                self.flush_text(w)
-            if self.run[w] and now - self.run[w][-1][0] > RUN_GAP_US:
-                self.end_run(w)
+                items.append((self.text[w][0][0], 1, w))
+            r = self.run[w]
+            # a run ends after a quiet RUN_GAP_US, unless a burst still open on its wire may continue it
+            if r and now - r[-1][0] > RUN_GAP_US and not (self.burst[w] and self.burst[w][0][0] - r[-1][0] <= RUN_GAP_US):
+                items.append((r[0][0], 0, w))
+        for _, kind, w in sorted(items):
+            (self.flush_text if kind else self.end_run)(w)
 
     def feed(self, t, typ, v):
         if typ == "end":
@@ -188,9 +204,14 @@ def record(port, path, seconds=None, fast=False, test=False):
     stop = []
     signal.signal(signal.SIGINT, lambda *_: stop.append(1))   # finish the current read, then stop cleanly
     s = serial.Serial(port, timeout=0.05)
-    s.write(b"x")
-    time.sleep(0.2)
+    s.write(b"x")                    # stop a capture left running; it may take a few seconds to drain
+    quiet = time.time() + 0.3
+    give_up = time.time() + 6
+    while time.time() < quiet and time.time() < give_up:
+        if s.read(65536):
+            quiet = time.time() + 0.3
     s.reset_input_buffer()
+    s.write(b"B" if fast else b"b")  # only taken while the self-test is off
     if test:
         s.write(b"t")
         time.sleep(0.2)
@@ -203,7 +224,6 @@ def record(port, path, seconds=None, fast=False, test=False):
     s.write(b"v")
     time.sleep(0.2)
     print(s.read(200).decode(errors="replace").strip() or "(no answer to 'v')")
-    s.write(b"B" if fast else b"b")
     s.write(b"s")
     head = s.read_until(b"LSNF1\n", 64)
     if not head.endswith(b"LSNF1\n"):
@@ -264,7 +284,7 @@ def decode(path, outdir=None):
 
 def selftest(port, seconds=10):
     path = "selftest.lsn"
-    rdec = record(port, path, seconds, test=True)
+    record(port, path, seconds, test=True)
     texts = []
     dec = Decoder(texts.append)
     for rec in records(open(path, "rb").read()):
@@ -278,18 +298,20 @@ def selftest(port, seconds=10):
         if b != (a + 1) & 0xFFFF:
             bad.append("value %d followed by %d" % (a, b))
             break
-    want = {"A <e0><c8>TST|<a8>", "B <00>STA|00|ANS|TST0|"}
+    want = {"A": "A <e0><c8>TST|<a8>", "B": "B <00>STA|00|ANS|TST0|"}
     lines = [" ".join(x.split()[1:]) for x in texts if x[:1] == " "]
     msgs = [x for x in lines if "stream" not in x]
+    odd = [x for x in msgs if x[:2] not in ("A ", "B ")]      # losses, broken bytes
+    for wire in "AB":
+        m = [x for x in msgs if x.startswith(wire + " ")]
+        inner = m[1:-1]                  # the first and last may be cut by the start and stop
+        odd += [x for x in inner if x != want[wire]]
+        scans = len(vals) // 2000
+        if len(inner) < scans - 2:
+            bad.append("%d %s messages for %d scans" % (len(inner), wire, scans))
     scans = len(vals) // 2000
-    for m in sorted(want):
-        n = msgs.count(m)
-        if n < scans - 1:
-            bad.append("%r seen %d times, %d scans" % (m, n, scans))
-    odd = sorted(set(x for x in msgs if x not in want))
-    odd = [x for x in odd if not (x.startswith("A <e0>") or x.startswith("B <00>"))]   # a scan cut by the stop
     a, b, aa, ab, lost, broken = dec.counts
-    if abs(b - aa) > 20 or abs(a - ab) > 20:
+    if abs(b - aa) > 8 or abs(a - ab) > 8:   # the start and stop may cut a burst of eight
         bad.append("bytes and acknowledgements do not match: B %d / acks A %d, A %d / acks B %d" % (b, aa, a, ab))
     if dec.end != 0:
         bad.append("no clean end mark (%r)" % dec.end)
