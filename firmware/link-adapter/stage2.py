@@ -93,6 +93,9 @@ t((x("e") + x("f")) / 2, y(22) + 1.25 * P, "join left and right rails: − to �
 res(h("b3"), h("b10"), ["#f2c618", "#7b3fb0", "#222222"])
 t(x("b") + 14, y(7), "47 Ω", 10.5, "start", weight="bold")
 
+# 10 k ohm pull-down on 1A (c2 -> left - rail, landing between rows 3 and 4)
+res(h("c2"), (RAIL["-L"], (y(3) + y(4)) / 2), ["#7b4a2a", "#222222", "#f08c00"])
+t(RAIL["-L"] - 10, (y(3) + y(4)) / 2 + 16, "10 kΩ", 10.5, "end", weight="bold")
 # 1 k ohm (pin 9 test): +L -> row 20
 res((RAIL["+L"], y(20)), h("a20"), ["#7b4a2a", "#222222", "#d32f2f"])
 t(x("a") - 0.75 * P, y(20) - 12, "1 kΩ", 10.5, weight="bold")
