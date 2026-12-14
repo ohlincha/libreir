@@ -134,10 +134,17 @@ half (f–j) goes through the g48 → g50 wire to lead 1. The chip sits between 
 USB in, nothing on the tap:
 
 - the + rail reads 4.7–5.1 V;
+- the main board's **a34** (the 74LVC245's supply) still reads **3.3 V**: moving wires near rows 1–5 can knock
+  out the jumper that feeds the 3V3 rail;
 - pin 1 of the tap (j50) reads 0 V when idle;
 - the internal loopback (`python3 loopback.py PORT`) passes;
-- with the test wire in the DB-9 (pins 1 and 2), the wire loopback (`--wire`) also passes. Take the wire out
-  afterwards.
+- the wire loopback (`--wire`) passes with a jumper on the board from **i48 to g51** (chip output to lead 2: no
+  connector involved), then with the test wire in the DB-9 instead. Before trusting a DB-9 result, measure pin 1 to
+  pin 2 **with the wire in**: it must read near 0 Ω. A wire that reads 0 Ω on its own can still miss the socket's
+  contacts, and then only a weakened copy leaks across: short bursts pass, longer ones lose the later 1s of each
+  run. Take the jumper and the wire out afterwards.
+
+The 74AHCT125N works only at 4.5–5.5 V: never power it from the 3V3 rail, not even for a test.
 
 ## If something is wrong
 
