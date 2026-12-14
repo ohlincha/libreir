@@ -96,8 +96,8 @@ a short.
 
 | Part | From | To |
 |---|---|---|
-| 1 kΩ | small board + rail | small board row 20 (any free row away from the chip) |
-| jumper | small board row 20 | main board **i58** (lead 9's row) |
+| 1 kΩ | small board + rail | a20 |
+| jumper | c20 | main board **i58** (lead 9's row) |
 
 Send `B3`. If the bench now answers, keep it and tell me. If not, take the jumper to i58 out again (pin 9 back as it
 was) and go on to 6b.

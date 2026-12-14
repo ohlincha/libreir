@@ -3,7 +3,7 @@ import os
 
 P = 22
 COLX = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "f": 7, "g": 8, "h": 9, "i": 10, "j": 11}
-BX, BY = 120, 90
+BX, BY = 290, 90
 NEW = "#d81b60"
 o = []
 
@@ -58,7 +58,7 @@ for r, lab, col in (("-L", "−", "#1f6fd1"), ("+L", "+", "#d32f2f"), ("-R", "�
 for r in range(1, ROWS + 1):
     for c in COLX:
         o.append(f'<rect x="{x(c) - 3}" y="{y(r) - 3}" width="6" height="6" fill="#bdb7a8"/>')
-    t(RAIL["-L"] - 1.3 * P, y(r) + 4, str(r), 10, fill="#888")
+    t(RAIL["+R"] + 1.3 * P, y(r) + 4, str(r), 10, fill="#888")
 for c in COLX:
     t(x(c), top + 1.25 * P, c, 10.5, fill="#888")
 # chip, notch up
@@ -86,11 +86,32 @@ t((xx + RAIL["-R"]) / 2 + 30, yy - 18, "100 nF", 10, "start")
 # 47 ohm b3 -> b10, output wire a10 -> main h48
 res(h("b3"), h("b10"), ["#f2c618", "#7b3fb0", "#222222"])
 t(x("b") + 14, y(7), "47 Ω", 10.5, "start", weight="bold")
-wire([h("a2"), (x("a") - 0.6 * P, y(2) + 10)], NEW)
-wire([h("a10"), (x("a") - 0.6 * P, y(10) + 10)], NEW)
+
 # 1 k ohm (pin 9 test): +L -> row 20
-res((RAIL["+L"], y(20)), h("b20"), ["#7b4a2a", "#222222", "#d32f2f"])
-wire([h("a20"), (x("a") - 0.6 * P, y(20) + 10)], "#f08c00")
+res((RAIL["+L"], y(20)), h("a20"), ["#7b4a2a", "#222222", "#d32f2f"])
+t(x("a") - 0.75 * P, y(20) - 12, "1 kΩ", 10.5, weight="bold")
+# wires to the main board: they leave the small board to the left, with what they go to
+EDGE = RAIL["-L"] - 0.9 * P
+
+
+def off(n, label, col, dy):
+    xx, yy = h(n)
+    ye = yy + dy
+    o.append(f'<path d="M {xx} {yy} L {xx - 0.5 * P} {ye} L {EDGE - 30} {ye}" stroke="{col}" stroke-width="3.2" fill="none" stroke-linejoin="round"/>')
+    o.append(f'<circle cx="{xx}" cy="{yy}" r="4" fill="{col}" stroke="#222"/>')
+    o.append(f'<path d="M {EDGE - 30} {ye - 6} L {EDGE - 42} {ye} L {EDGE - 30} {ye + 6} Z" fill="{col}"/>')
+    t(EDGE - 48, ye + 4, label, 12, "end", weight="bold", fill=col)
+
+
+off("a2", "to main board b48", NEW, 0)
+off("a10", "to main board h48", NEW, 0)
+off("c20", "to main board i58 (6a only)", "#f08c00", 14)
+# the rails' feeds, also from the main board
+for r, lab, col, yy in (("+L", "from main board i1 (5 V)", "#d32f2f", y(13)), ("-L", "from main board GND rail", "#222", y(15))):
+    o.append(f'<path d="M {RAIL[r]} {yy} L {EDGE - 30} {yy}" stroke="{col}" stroke-width="3.2" fill="none"/>')
+    o.append(f'<circle cx="{RAIL[r]}" cy="{yy}" r="4" fill="{col}" stroke="#222"/>')
+    o.append(f'<path d="M {EDGE - 42} {yy - 6} L {EDGE - 30} {yy} L {EDGE - 42} {yy + 6} Z" fill="{col}"/>')
+    t(EDGE - 48, yy + 4, lab, 12, "end", weight="bold", fill=col)
 # power from the main board
 xs = RAIL["+R"]
 # labels outside
@@ -101,9 +122,7 @@ for (n, s, col) in (("a2", "← main b48 (GP15)", NEW), ("a10", "→ main h48 (t
     pass
 t(20, 30, "Stage 2 small board: 74AHCT125N (and the 1 kΩ for the pin-9 test)", 16, "start", weight="bold")
 notes = [("#2b2b2b", "pins: 1 1OE, 2 1A (in), 3 1Y (out), 4 2OE, 5 2A, 6 2Y, 7 GND; 8 3Y, 9 3A, 10 3OE, 11 4Y, 12 4A, 13 4OE, 14 VCC"),
-         ("#d81b60", "a2 → main b48 (GP15 in)"), ("#d81b60", "a10 → main h48 (out to lead 1, via the 47 Ω)"),
-         ("#f08c00", "a20 → main i58 (pin 9), only for test 6a"), ("#d32f2f", "+ rail ← main i1 (VBUS 5 V)"),
-         ("#222", "− rail ← main left GND rail"), ("#555", "main board: take the 220 Ω out (e48–f48)")]
+         ("#555", "main board: take the 220 Ω out (e48–f48)")]
 ny = bot + 28
 for i, (c, s) in enumerate(notes):
     yy = ny + i * 20
@@ -111,5 +130,5 @@ for i, (c, s) in enumerate(notes):
     t(50, yy, s, 12.5, "start")
 H = ny + len(notes) * 20 + 10
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage2.svg"), "w", encoding="utf-8") as f:
-    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(W, 720)} {H}" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">{"".join(o)}</svg>')
+    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(W, 760)} {H}" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">{"".join(o)}</svg>')
 print("wrote stage2.svg")
