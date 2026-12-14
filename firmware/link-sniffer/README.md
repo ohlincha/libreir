@@ -26,10 +26,15 @@ pyserial is needed for `record` and `selftest`. On Windows the port is e.g. `COM
 python3 linksniff.py selftest /dev/ttyACM0 --seconds 30
 ```
 
-The Pico sends test traffic on GP2 and GP3 itself and reads it back: a counter value every 50 µs on B (each byte
-acknowledged on A), and every 2000 values an end byte, a command and its reply. The test checks every value and
-message and that nothing was lost over USB. **Only on a bare Pico:** on the analyser board the 74LVC245 drives the
-same pins. Passed on a Pico 2 H: 30 s, 592 607 values, no losses.
+The Pico sends test traffic on GP2 and GP3 itself and reads it back, with no gaps between packets (the tightest
+timing a link allows): a counter value every 50 µs on B (each byte acknowledged on A), and every 2000 values an end
+byte, a command and its reply (in bursts of eight back-to-back bytes). The test checks that the counter runs on
+without a gap through the whole recording, that every scan's messages arrive, that bytes and acknowledgements match
+and that nothing was lost; it exits with status 1 if not. **Only on a bare Pico:** on the analyser board the 74LVC245
+drives the same pins. Passed on a Pico 2 H (0.2): 10 s, 199 951 values in 99 scans, no losses, no broken bytes.
+
+With nothing connected the inputs float and the recording shows occasional "broken byte" lines: that is noise, not
+traffic.
 
 ## Build
 
@@ -43,7 +48,10 @@ restarts the Pico into flash mode.
 
 ## How it works
 
-Two PIO state machines (one per wire) at 8 cycles per bit: a rise counts only if the line is still high half a bit
-later (ringing spikes are ignored), the second bit tells a data byte from an acknowledgement, and the data bits are
-sampled in their middles. The second core time-stamps each packet into a 192 KiB ring; the first sends the ring
-over USB in 6-byte records (time 4, type 1, value 1; see `main.c`).
+Two PIO state machines (one per wire) at 8 cycles per bit: a rise counts only if the line is still high a quarter
+and half a bit later (ringing spikes are ignored), the second bit tells a data byte from an acknowledgement, the data
+bits are sampled in their middles and the stop bit is checked twice (a high stop bit marks a broken byte). Both
+keep up with back-to-back packets. The second core time-stamps each packet into a 192 KiB ring and notes FIFO or
+ring overflows; the first sends whole records only as fast as USB takes them, in 6-byte records (time 4, type 1,
+value 1; see `main.c`), a time mark after each quiet second (so times stay right past the 71-minute wrap) and an end
+record on stop. The system clock runs at 160 MHz, a mild overclock (the chips are rated 133 and 150 MHz).
