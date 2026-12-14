@@ -21,7 +21,7 @@ import sys
 import time
 
 REC = 6
-STREAM_GAP_US = 10       # the two bytes of a value: 1.1 us apart on the wire; their timestamps can be a few us apart
+STREAM_GAP_US = 4        # the two bytes of a value: 1.1 us apart on the wire, 0-2 us in the timestamps (self-test: 592 607 pairs)
 RUN_GAP_US = 5000
 
 
@@ -48,8 +48,9 @@ def show(b):
 class Decoder:
     """Turns records into lines of text and stream runs."""
 
-    def __init__(self, out=print):
+    def __init__(self, out=print, keep=True):
         self.out = out
+        self.keep = keep                 # keep finished stream runs (decode); not while recording for hours
         self.t0 = None
         self.text = {0: [], 1: []}       # pending single bytes per wire: (t, value)
         self.pend = {0: None, 1: None}   # first byte of a possible pair
@@ -79,7 +80,8 @@ class Decoder:
             dt = (r[-1][0] - r[0][0]) / max(1, len(r) - 1)
             self.out("%12.6f %s stream: %d values, every %.1f us, %d..%d, largest |%d| at value %d"
                      % (self.rel(r[0][0]), "AB"[w], len(vals), dt, min(vals), max(vals), abs(vals[k]), k))
-            self.runs.append((w, r))
+            if self.keep:
+                self.runs.append((w, r))
             self.run[w] = []
 
     def single(self, w, t, v):
@@ -162,7 +164,7 @@ def record(port, path, seconds=None, fast=False, test=False):
     head = s.read_until(b"LSNF1\n", 64)
     if not head.endswith(b"LSNF1\n"):
         raise SystemExit("the sniffer did not start (got %r)" % head)
-    dec = Decoder()
+    dec = Decoder(keep=False)
     buf = b""
     end = time.time() + seconds if seconds else None
     with open(path, "wb") as f:
