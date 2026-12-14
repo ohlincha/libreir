@@ -78,11 +78,61 @@ The order matters: the adapter drives pin 1 low only once it is running.
 To go back to the PC card: unplug the cable from the tap, plug it into the card, flash the link sniffer again if you
 want to record.
 
+## 6. Only if the bench does not answer: pin 9 high, then 5 V (stage 2)
+
+Do these at Sally, with the bench off and USB unplugged while you change wires, one at a time. After each, plug in
+again and send `B3` once more.
+
+**Extra parts:** a half-size breadboard with power rails (the "small board"), a 74AHCT125N (DIP-14), a 1 kΩ
+(brown-black-red), a 47 Ω (yellow-violet-black; 33 Ω also does), a 100 nF, jumper wires.
+
+**Small board power, both steps:** a jumper from **i1** on the main board (Pico VBUS, 5 V) to the small board's **+
+rail**, and one from the main board's **left GND rail** to the small board's **− rail**. Beep: + rail to − rail is not
+a short.
+
+![Stage 2 small board (drawing made by `stage2.py`)](stage2.svg)
+
+### 6a. Pin 9 high through 1 kΩ
+
+| Part | From | To |
+|---|---|---|
+| 1 kΩ | small board + rail | small board row 20 (any free row away from the chip) |
+| jumper | small board row 20 | main board **i58** (lead 9's row) |
+
+Send `B3`. If the bench now answers, keep it and tell me. If not, take the jumper to i58 out again (pin 9 back as it
+was) and go on to 6b.
+
+### 6b. Pin 1 at 5 V through the 74AHCT125N
+
+The chip goes across the small board's centre gap, **notch towards row 1**: pins 1–7 in e1–e7, pins 14–8 in f1–f7 (so pin 14 is f1 and pin 8 is f7; on the right side
+row *n* holds pin 15 − *n*).
+
+| Chip pin | Name | Connect to |
+|---|---|---|
+| 14 | VCC | + rail (jumper j1 → + rail) |
+| 7 | GND | − rail (jumper a7 → − rail) |
+| 1 | 1OE (enable, active low) | − rail (jumper a1 → − rail) |
+| 2 | 1A (input) | jumper from a2 to the main board **b48** (GP15, via the a20 → a48 wire) |
+| 3 | 1Y (output) | 47 Ω from b3 to b10; jumper from a10 to the main board **h48** |
+| 5, 9, 12 | 2A, 3A, 4A (unused inputs) | − rail: jumpers a5, j6 and j3 → − rail |
+| 4, 10, 13 | 2OE, 3OE, 4OE (unused gates off) | + rail: jumpers a4, j5 and j2 → + rail |
+| – | 100 nF | i1 (pin 14's row) to − rail, close to the chip |
+
+On the main board, **take the 220 Ω out (e48–f48)**. Row 48 is then split: its left half (a–e) is GP15, its right
+half (f–j) goes through the g48 → g50 wire to lead 1. The chip sits between them.
+
+**Check before the cable goes on:** USB in, nothing on the tap, then:
+- the + rail reads 4.7–5.1 V;
+- pin 1 of the tap (j50) reads 0 V when idle;
+- the internal loopback (`python3 loopback.py PORT`) passes;
+- with the test wire in the DB-9 (pins 1 and 2), the wire loopback (`--wire`) also passes. Take the wire out
+  afterwards.
+
 ## If something is wrong
 
 | Symptom | Look at |
 |---|---|
 | Loopback: nothing comes back | the test wire in the DB-9; the 220 Ω; a20 → a48; firmware version |
 | `--wire` fails but the internal loopback passes | the test wire in the DB-9 (pins 1 and 2); the capture wire h51 → j32 (CH2 is the input); the 245 |
-| At Sally: no acknowledgement of `B3` | level: go to stage 2; check pin 1 with the multimeter while idle (0 V) |
+| At Sally: no acknowledgement of `B3` | section 6: pin 9 high, then stage 2; check pin 1 with the multimeter while idle (0 V) |
 | The Pico resets or USB drops when the cable goes on | a second ground path: only h53 may go to GND; the flange lead off |

@@ -1,0 +1,115 @@
+"""Draws stage2.svg: the small breadboard with the 74AHCT125N for stage 2 (BUILD.md section 6). Run: python3 stage2.py"""
+import os
+
+P = 22
+COLX = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "f": 7, "g": 8, "h": 9, "i": 10, "j": 11}
+BX, BY = 120, 90
+NEW = "#d81b60"
+o = []
+
+
+def x(c):
+    return BX + COLX[c] * P
+
+
+def y(r):
+    return BY + (r - 1) * P
+
+
+def h(n):
+    return x(n[0]), y(int(n[1:]))
+
+
+RAIL = {"-L": BX - 2.4 * P, "+L": BX - 1.4 * P, "-R": x("j") + 1.4 * P, "+R": x("j") + 2.4 * P}
+
+
+def t(xx, yy, s, size=12, anchor="middle", weight="normal", fill="#1d1d1d"):
+    o.append(f'<text x="{xx}" y="{yy}" font-size="{size}" text-anchor="{anchor}" font-weight="{weight}" fill="{fill}">{s}</text>')
+
+
+def wire(pts, col, w=3.2):
+    d = "M " + " L ".join(f"{a} {b}" for a, b in pts)
+    o.append(f'<path d="{d}" stroke="{col}" stroke-width="{w}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>')
+    for a, b in (pts[0], pts[-1]):
+        o.append(f'<circle cx="{a}" cy="{b}" r="4" fill="{col}" stroke="#222"/>')
+
+
+def res(p1, p2, bands):
+    (x1, y1), (x2, y2) = p1, p2
+    o.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#888" stroke-width="2.4"/>')
+    mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+    if abs(y2 - y1) > abs(x2 - x1):
+        o.append(f'<rect x="{mx - 6}" y="{my - 16}" width="12" height="32" rx="4" fill="#e9d7b0" stroke="#8a6d1f"/>')
+        for i, c in enumerate(bands):
+            o.append(f'<rect x="{mx - 6}" y="{my - 11 + i * 7}" width="12" height="3.5" fill="{c}"/>')
+    else:
+        o.append(f'<rect x="{mx - 16}" y="{my - 6}" width="32" height="12" rx="4" fill="#e9d7b0" stroke="#8a6d1f"/>')
+        for i, c in enumerate(bands):
+            o.append(f'<rect x="{mx - 11 + i * 7}" y="{my - 6}" width="3.5" height="12" fill="{c}"/>')
+
+
+ROWS = 22
+top, bot = y(1) - 1.6 * P, y(ROWS) + 0.9 * P
+o.append(f'<rect x="{RAIL["-L"] - 0.9 * P}" y="{top}" width="{RAIL["+R"] - RAIL["-L"] + 1.8 * P}" height="{bot - top}" rx="8" fill="#f7f5ee" stroke="#b8b1a0"/>')
+for r, lab, col in (("-L", "−", "#1f6fd1"), ("+L", "+", "#d32f2f"), ("-R", "−", "#1f6fd1"), ("+R", "+", "#d32f2f")):
+    xx = RAIL[r]
+    o.append(f'<line x1="{xx}" y1="{top + 0.9 * P}" x2="{xx}" y2="{bot - 0.3 * P}" stroke="{col}" stroke-width="2" stroke-dasharray="3 3"/>')
+    t(xx, top + 0.55 * P, lab, 15, weight="bold", fill=col)
+for r in range(1, ROWS + 1):
+    for c in COLX:
+        o.append(f'<rect x="{x(c) - 3}" y="{y(r) - 3}" width="6" height="6" fill="#bdb7a8"/>')
+    t(RAIL["-L"] - 1.3 * P, y(r) + 4, str(r), 10, fill="#888")
+for c in COLX:
+    t(x(c), top + 1.25 * P, c, 10.5, fill="#888")
+# chip, notch up
+x0, x1 = x("e") - 0.5 * P, x("f") + 0.5 * P
+y0, y1 = y(1) - 0.55 * P, y(7) + 0.55 * P
+o.append(f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" rx="3" fill="#2b2b2b"/>')
+o.append(f'<path d="M {(x0 + x1) / 2 - 9} {y0} A 9 9 0 0 0 {(x0 + x1) / 2 + 9} {y0}" fill="#f7f5ee" stroke="#000"/>')
+L = ["1OE", "1A", "1Y", "2OE", "2A", "2Y", "GND"]
+R = ["VCC", "4OE", "4A", "4Y", "3OE", "3A", "3Y"]
+for i in range(7):
+    for c, lab, num, left in (("e", L[i], i + 1, True), ("f", R[i], 14 - i, False)):
+        xx, yy = h(f"{c}{i + 1}")
+        o.append(f'<rect x="{xx - 4}" y="{yy - 4}" width="8" height="8" fill="#c0c0c0" stroke="#555"/>')
+        t(xx + (8 if left else -8), yy + 4, str(num), 9, "start" if left else "end", weight="bold", fill="#fff")
+t((x0 + x1) / 2, y1 + 16, "74AHCT125N, notch UP", 10.5, weight="bold")
+# rails: + and - to the outer rails
+for n, rl in (("a1", "-L"), ("a5", "-L"), ("a7", "-L"), ("a4", "+L"), ("j1", "+R"), ("j2", "+R"), ("j5", "+R"), ("j3", "-R"), ("j6", "-R")):
+    xx, yy = h(n)
+    wire([(xx, yy), (RAIL[rl], yy)], "#d32f2f" if rl[0] == "+" else "#222", 3.0)
+# 100 nF i1 -> -R (bent below)
+xx, yy = h("i1")
+o.append(f'<path d="M {xx} {yy} L {xx} {yy - 14} L {RAIL["-R"]} {yy - 14} L {RAIL["-R"]} {yy}" stroke="#888" stroke-width="2.2" fill="none"/>')
+o.append(f'<rect x="{(xx + RAIL["-R"]) / 2 - 7}" y="{yy - 23}" width="14" height="18" rx="5" fill="#f0c419" stroke="#8a6d1f"/>')
+t((xx + RAIL["-R"]) / 2 + 30, yy - 18, "100 nF", 10, "start")
+# 47 ohm b3 -> b10, output wire a10 -> main h48
+res(h("b3"), h("b10"), ["#f2c618", "#7b3fb0", "#222222"])
+t(x("b") + 14, y(7), "47 Ω", 10.5, "start", weight="bold")
+wire([h("a2"), (x("a") - 0.6 * P, y(2) + 10)], NEW)
+wire([h("a10"), (x("a") - 0.6 * P, y(10) + 10)], NEW)
+# 1 k ohm (pin 9 test): +L -> row 20
+res((RAIL["+L"], y(20)), h("b20"), ["#7b4a2a", "#222222", "#d32f2f"])
+wire([h("a20"), (x("a") - 0.6 * P, y(20) + 10)], "#f08c00")
+# power from the main board
+xs = RAIL["+R"]
+# labels outside
+W = RAIL["+R"] + 9.5 * P
+lx = 8
+for (n, s, col) in (("a2", "← main b48 (GP15)", NEW), ("a10", "→ main h48 (to lead 1)", NEW),
+                    ("a20", "→ main i58 (pin 9), 6a only", "#f08c00")):
+    pass
+t(20, 30, "Stage 2 small board: 74AHCT125N (and the 1 kΩ for the pin-9 test)", 16, "start", weight="bold")
+notes = [("#2b2b2b", "pins: 1 1OE, 2 1A (in), 3 1Y (out), 4 2OE, 5 2A, 6 2Y, 7 GND; 8 3Y, 9 3A, 10 3OE, 11 4Y, 12 4A, 13 4OE, 14 VCC"),
+         ("#d81b60", "a2 → main b48 (GP15 in)"), ("#d81b60", "a10 → main h48 (out to lead 1, via the 47 Ω)"),
+         ("#f08c00", "a20 → main i58 (pin 9), only for test 6a"), ("#d32f2f", "+ rail ← main i1 (VBUS 5 V)"),
+         ("#222", "− rail ← main left GND rail"), ("#555", "main board: take the 220 Ω out (e48–f48)")]
+ny = bot + 28
+for i, (c, s) in enumerate(notes):
+    yy = ny + i * 20
+    o.append(f'<rect x="30" y="{yy - 10}" width="12" height="12" fill="{c}"/>')
+    t(50, yy, s, 12.5, "start")
+H = ny + len(notes) * 20 + 10
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage2.svg"), "w", encoding="utf-8") as f:
+    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(W, 720)} {H}" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">{"".join(o)}</svg>')
+print("wrote stage2.svg")
