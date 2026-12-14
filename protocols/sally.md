@@ -221,8 +221,10 @@ raw values).
   is `1 0`. The bench acknowledges PC bytes ~1.5 µs after the stop bit (~8.4 µs for single control bytes); the PC
   acknowledges bench bytes ~7 µs after (in the data stream 0.5 µs after the byte's *start*, an overlapped
   acknowledgement, so the bench can send the next byte straight on). The PC's high bits are short (70–80 ns) with
-  ringing spikes of 10–30 ns: drop spikes by time (≤30 ns), not by a sample count; then 33 MHz decodes as well as
-  100 MHz.
+  ringing spikes of 10–30 ns: drop spikes by time (≤30 ns), not by a sample count. Tested by thinning the 100 MHz
+  captures: at 33 MHz every byte still decodes the same (the bench's 3263 in 150 runs, the PC's 66), but an
+  acknowledgement merged with a spike can look like a PC byte `00`; these always start 0.45–0.54 µs after a bench
+  byte and are dropped by that rule. At 25 MHz the PC's bytes decode wrongly in half the runs: too slow.
 - A command: PC `C8`, the text, `0D` (`C8 "TST" 0D`). The bench sends a single `00` when the command is done:
   ~2.2 ms for `VSN`/`TST`, seconds for mechanical ones (`DTC=1` ~20 s, `SNR` 1.6–11 s). The PC answers `A8`
   (~0.2 ms later); then the bench sends `STA` 0D `00` 0D `ANS` 0D reply 0D (`VSN` → `VSNI 66V/1.86`, `TST` →
