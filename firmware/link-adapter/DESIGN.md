@@ -177,8 +177,9 @@ Every step stops at the first surprise.
    the bench stops after one scan, look at the `E0` / `E0 78` order first. To compare the timing with the card's,
    run the link sniffer on a second Pico and a second tap on the same cable.
 9. **Data check, before LibreIR's spectra are trusted:** the 12-14 interferograms are noise only (no centreburst),
-   both on the wire and in the saved files. So first restore Sally's signal (source, detector, alignment), and
-   record one background with the vendor software and the sniffer together. Confirm that the wire values, co-added,
+   both on the wire and in the saved files, because the diffuse-reflectance accessory held no sample. So put a
+   reflecting reference in the accessory (or use the transmission compartment), and record one background with the
+   vendor software and the sniffer together. Confirm that the wire values, co-added,
    give the saved interferogram: scale, sign, start point, and two points per fringe. Then measure the same sample
    with LibreIR and with the vendor software, and compare the spectra.
 10. **Long runs:** 100 scans at `VEL=6` and at `VEL=4`; no lost or late acknowledgements (the bench would stall),
