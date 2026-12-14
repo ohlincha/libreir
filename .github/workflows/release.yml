@@ -178,6 +178,9 @@ jobs:
             cmake -S firmware/link-adapter -B fw-$b -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=$b
             cmake --build fw-$b
             cp fw-$b/libreir_link.uf2 dist/LibreIR-link-adapter-$b.uf2
+            cmake -S firmware/link-sniffer -B sn-$b -G Ninja -DPICO_SDK_PATH=$PWD/sdk -DPICO_BOARD=$b
+            cmake --build sn-$b
+            cp sn-$b/link_sniffer.uf2 dist/LibreIR-link-sniffer-$b.uf2
           done
       - uses: actions/upload-artifact@v4
         with: { name: firmware, path: "dist/*.uf2", if-no-files-found: error }
