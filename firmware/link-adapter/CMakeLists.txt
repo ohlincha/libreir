@@ -9,6 +9,7 @@ pico_sdk_init()
 
 add_executable(libreir_link main.c)
 pico_generate_pio_header(libreir_link ${CMAKE_CURRENT_LIST_DIR}/link.pio)
+pico_generate_pio_header(libreir_link ${CMAKE_CURRENT_LIST_DIR}/../link-sniffer/sniff.pio)
 target_link_libraries(libreir_link pico_stdlib pico_multicore hardware_pio hardware_clocks hardware_adc)
 target_compile_definitions(libreir_link PRIVATE PICO_STDIO_ENABLE_CRLF_SUPPORT=0 PICO_STDIO_DEFAULT_CRLF=0
     PICO_STDIO_USB_TASK_INTERVAL_US=100)
