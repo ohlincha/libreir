@@ -328,7 +328,10 @@ static void sys_div(uint32_t d) {
     clocks_hw->clk[clk_sys].div = d << CLOCKS_CLK_SYS_DIV_INT_LSB;
     clock_set_reported_hz(clk_sys, SNIFF_KHZ * 1000u / d);
 }
-static void tx_clock(void) { pio_sm_set_clkdiv(ptx, sm_tx, (float)clock_get_hz(clk_sys) / (2.0f * BITRATE)); }
+static void tx_clock(void) {
+    pio_sm_set_clkdiv(ptx, sm_tx, (float)clock_get_hz(clk_sys) / (2.0f * BITRATE));
+    pio_sm_clkdiv_restart(ptx, sm_tx);         // a lowered divider takes effect at once
+}
 
 // adapter -> sniffer: driver off, the adapter's receiver stopped, core 1 restarted on the sniffer's loop. Only
 // between frames (core 0 is here), so no write is under way.
@@ -359,9 +362,9 @@ static void to_adapter(void) {
     tx_done = tx_req;
     pause_req = false;
     paused = false;
+    rx_config(GP_RX);                           // the receiver ready before its consumer starts
     __dmb();
     multicore_launch_core1(adapter_core1);
-    rx_config(GP_RX);
     sniff_mode = false;
 }
 
@@ -531,8 +534,8 @@ int main(void) {
     set_sys_clock_khz(SNIFF_KHZ, true);
     sys_div(SYS_DIV);
     link_init();
-    multicore_launch_core1(adapter_core1);      // drains the receiver from the moment it runs
-    rx_config(GP_RX);
+    rx_config(GP_RX);                           // the receiver ready before its consumer starts
+    multicore_launch_core1(adapter_core1);
     stdio_init_all();
     adc_init();
     adc_gpio_init(26);
@@ -574,7 +577,8 @@ int main(void) {
             if (chip_is_on && !tud_cdc_connected()) chip_off();   // the port closed: driver off
             continue;
         }
-        if (c >= 'a' && c <= 'z') {             // the sniffer's commands
+        if (c >= 'a' && c <= 'z') {             // the sniffer's commands: the driver off first
+            chip_off();
             if (c == 'v') {
                 usb_raw(SNIFF_VERSION "\n", (int)strlen(SNIFF_VERSION) + 1);
             } else if (c == 's') {
@@ -585,7 +589,7 @@ int main(void) {
             stdio_flush();
             continue;
         }
-        if (c == 'B') { bitrate = 20000000; continue; }   // the sniffer's 20 Mbit/s (no adapter frame starts with B)
+        if (c == 'B') { chip_off(); bitrate = 20000000; continue; }   // the sniffer's 20 Mbit/s (no adapter frame starts with B)
         if (sniff_mode) to_adapter();
         uint8_t hdr[2];
         if (!usb_read(hdr, 2)) continue;
@@ -636,8 +640,8 @@ int main(void) {
                 break;
             }
             case 'L':
-                chip_on();                      // a whole, valid frame: the driver on
                 rx_switch(p[0] ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
+                if (!p[0]) chip_on();           // a whole, valid frame for the cable: the driver on
                 reply('l', 0, NULL, 0);
                 break;
             case 'V': {
