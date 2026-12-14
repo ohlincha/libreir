@@ -12,6 +12,8 @@ Design and test plan: `DESIGN.md`.
 - three jumper wires;
 - the multimeter.
 
+![The finished board: the six additions are numbered (drawing made by `board.py`)](board.svg)
+
 ## 1. Check the board as it is
 
 The board should be as it was at Sally on 12-14:
