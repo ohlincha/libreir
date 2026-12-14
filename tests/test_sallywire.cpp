@@ -303,6 +303,26 @@ private slots:
         QVERIFY2(b->validate(s, &why), qPrintable(why));
     }
 
+    void plainMessages() {   // a scan that stops: said in plain words, no bench codes; the bench works on afterwards
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        ScanSettings s = b->defaults();
+        s.scans = 2;
+        std::atomic_bool stop{false};
+        Spectrum sc;
+        sim->setScanCut(40);
+        QVERIFY(!b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e));
+        QVERIFY2(e.contains("part-way") && e.contains("40 %"), qPrintable(e));
+        for (const char* code : {"TST", "LSO", "SCL", "status", "bytes"}) QVERIFY2(!e.contains(code), qPrintable(e));
+        sim->setScanCut(0);
+        QVERIFY(!b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e));
+        QVERIFY2(e.contains("no data"), qPrintable(e));
+        sim->setScanCut(100);
+        QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(e));
+    }
+
     void automaticGain() {   // one 2000-fringe scan at gain 1 first, then the run at the gain found
         WireSimulator* sim = nullptr;
         auto b = bench(&sim);

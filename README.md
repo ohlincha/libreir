@@ -5,7 +5,7 @@ link adapter (see *New in 0.9.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.9.1](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026): Sally through the new USB link adapter, with every acquisition mode and automatic gain (no interface card needed; untested on Sally itself). Installers for Windows, macOS and Linux.
+**Latest release: [0.9.2](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026): Sally through the new USB link adapter, with every acquisition mode and automatic gain (no interface card needed; untested on Sally itself). Installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the
@@ -15,7 +15,7 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
 
-## New in 0.9.0 and 0.9.1: Sally through the link adapter
+## New in 0.9.0–0.9.2: Sally through the link adapter
 
 Sally's PC interface card is replaced by a small USB link adapter (a Raspberry Pi Pico 2 and two logic chips; parts,
 wiring and firmware in `firmware/link-adapter/`, printable guide `BUILD.pdf`). Plug the adapter into the laptop and
@@ -26,7 +26,9 @@ Sally's cable into the adapter, choose *Sally* and *Connect*: LibreIR finds the 
   spectrum on the PC, as for Harry.
 - Background, sample, Check Signal, Stop (keeps the scans so far) and Abort work as on Harry, with every acquisition
   mode, both laser ranges, the gain switch and automatic or fixed gain (background and sample may differ).
-- Venting and evacuating stay on the bench's own controls. The bench's own self-test answer is shown in the status dot.
+- Venting and evacuating stay on the bench's own controls.
+- When something goes wrong, the message says in plain words what happened and what to do; the bench's own codes go to
+  the traffic log (Diagnostics). The bench's own self-test answer is shown in the status dot.
 - No interface card, its board files or the old PC are needed any more; Sally's set-up file is still read for the
   lists and the laser.
 - Untested on Sally itself: the adapter has passed its own loopback tests; the first contact with the bench is next.
