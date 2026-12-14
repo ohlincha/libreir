@@ -32,7 +32,7 @@
 #include "sniff.pio.h"
 #include "tusb.h"
 
-#define VERSION "Link sniffer 0.3"
+#define VERSION "Link sniffer 0.4"
 #define GP_A 2
 #define GP_B 3
 #define REC 6

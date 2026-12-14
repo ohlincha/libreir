@@ -6,7 +6,8 @@
 ;   0 d7..d0 for a data byte, all ones for an acknowledge. IN base and JMP pin = the input pin.
 .program sniff_rx
 ; 8 PIO cycles per bit (80 MHz at 10 Mbit/s). A rise counts only if the line is still high 2 and 4 cycles later (a
-; quarter and half a bit), so ringing spikes are ignored. Pushes one word per packet, bits 31..22 (10 bits):
+; quarter and half a bit), so ringing spikes are ignored; after a spike it is ready for the next rise within
+; two cycles (crosstalk spikes come just before real packets). Pushes one word per packet, bits 31..22 (10 bits):
 ;   data byte:    0 s d7..d0   (s = 1: the stop bit was high, a broken frame)
 ;   acknowledge:  all ones
 ; Timing: after an acknowledge it waits for the next rise from cycle 15 (the next packet can start at 16); after a
@@ -19,11 +20,11 @@ rise:
     wait 1 pin 0            ; cycle 0: the rise
     nop                     ; 1
     jmp pin q1              ; 2: still high?
-    jmp start               ;    a spike
+    jmp rise                ;    a spike: the line was low just now, so wait for the next rise at once
 q1:
     nop                     ; 3
     jmp pin high            ; 4: still high?
-    jmp start               ;    a spike
+    jmp rise                ;    a spike: the line was low just now, so wait for the next rise at once
 high:
     set y, 7 [6]            ; 5-11
     jmp pin data            ; 12: middle of the second bit, 1 = data byte, 0 = acknowledge
