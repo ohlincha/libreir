@@ -1,5 +1,5 @@
 // Help ▸ Instructions and Methods and references (resources/help/*.html): every reference cited in the text is in
-// the list and every entry is cited, each carries a DOI link except the book-less ones, and no vendor names.
+// the list and every entry is cited, each with a DOI link, and no vendor names.
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -15,7 +15,7 @@ class TestHelp : public QObject {
     Q_OBJECT
 private slots:
     void pagesExist() {
-        QVERIFY(read("instructions.html").contains("File ▸ Open"));
+        QVERIFY(read("instructions.html").contains("File ▸ Open a spectrum"));
         QVERIFY(read("methods.html").contains("<h3>References</h3>"));
     }
     void referencesComplete() {
