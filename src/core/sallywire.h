@@ -44,6 +44,12 @@ public:
     virtual bool pinVolts(int pin, double* volts, QString* error) = 0;   // cable pin 8 or 9 (adapter only)
     virtual QString describe() const = 0;
     virtual bool isSimulated() const = 0;
+    virtual void close() {}   // let go of the port (a new connection opens it again)
+    // bytes broken or lost on the cable since the adapter started (it counts them; 0 if it cannot)
+    virtual bool faults(quint64* n, QString*) {
+        *n = 0;
+        return true;
+    }
 };
 
 // The link adapter's USB frames (firmware/link-adapter/main.c)
@@ -59,6 +65,8 @@ public:
     bool pinVolts(int pin, double* volts, QString* error) override;
     QString describe() const override;
     bool isSimulated() const override { return false; }
+    void close() override;
+    bool faults(quint64* n, QString* error) override;
     bool errorCounts(quint32 counts[4], QString* error);   // broken bytes, lost, stray and late acknowledgements
     static QStringList adapters();                         // USB serial ports
 
@@ -154,6 +162,7 @@ public:
                           int zpd, double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
     // the gain switch: where a sweep's values jump by about the factor at the window's edges, the values outside
     // it are divided by the factor (the direction is checked on the data; returns the ratio found, 0 if none)
+    // (the wings are amplified, as on FTIR benches; DC removed first; a step at either edge counts)
     static double undoGainSwitch(QVector<double>* sweep, int windowStart, int windowWidth, double factor);
 
 private:
@@ -168,6 +177,9 @@ private:
     bool drain(int quietMs, QString* error);
     void lost(const QString& why);   // the bench's state is not known any more: connect again
     int switchFactor() const;
+    // the gain switch on both sweeps the same way: as found, or as found before when this run cannot tell
+    double applyGainSwitch(QVector<double>* f, QVector<double>* b, int start, int width, int values);
+    int m_switchSeen = 0;   // 1: the bench was seen amplifying the wings, -1: seen not to, 0: not known yet
     std::unique_ptr<sally::Wire> m_wire;
     QMap<QString, QString> m_sent;   // the bench's settings as last confirmed
     QString m_benchVersion, m_check;

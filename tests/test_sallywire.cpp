@@ -292,6 +292,17 @@ private slots:
         }
     }
 
+    void fineResolutionRefused() {   // full laser at 1 cm-1 would start before the scanner's zero (a negative SAS)
+        auto b = bench();
+        ScanSettings s = b->defaults();
+        s.resolution = 1;
+        QString why;
+        QVERIFY(!b->validate(s, &why));
+        QVERIFY(why.contains("resolution"));
+        s.acquisition = "SN";   // single sided at 1 cm-1 fits
+        QVERIFY2(b->validate(s, &why), qPrintable(why));
+    }
+
     void automaticGain() {   // one 2000-fringe scan at gain 1 first, then the run at the gain found
         WireSimulator* sim = nullptr;
         auto b = bench(&sim);
@@ -319,7 +330,16 @@ private slots:
         for (int i = 0; i < 1000; ++i) v[i] = (i < 400 || i >= 600) ? 8.0 * std::sin(i * 0.7) : std::sin(i * 0.7) * 1.1;
         const double r = SallyWireBench::undoGainSwitch(&v, 400, 200, 8);
         QVERIFY2(r > 5, qPrintable(QString::number(r)));
-        QVERIFY(std::abs(v[100] - std::sin(100 * 0.7)) < 1e-9);
+        QVERIFY(std::abs(v[100] - std::sin(100 * 0.7)) < 0.05);   // (about the sweep's mean)
+        // with a DC level: still found, and the wings brought down around it
+        QVector<double> d(1000);
+        for (int i = 0; i < 1000; ++i) d[i] = 500 + ((i < 400 || i >= 600) ? 8.0 : 1.0) * std::sin(i * 0.7);
+        QVERIFY(SallyWireBench::undoGainSwitch(&d, 400, 200, 8) > 5);
+        QVERIFY(std::abs(d[100] - (500 + std::sin(100 * 0.7))) < 0.1);
+        // the window louder than the wings (a centreburst): never divided
+        QVector<double> c(1000);
+        for (int i = 0; i < 1000; ++i) c[i] = ((i >= 400 && i < 600) ? 10.0 : 1.0) * std::sin(i * 0.7);
+        QCOMPARE(SallyWireBench::undoGainSwitch(&c, 400, 200, 8), 0.0);
         QVector<double> flat(1000);
         for (int i = 0; i < 1000; ++i) flat[i] = std::sin(i * 0.7);
         QCOMPARE(SallyWireBench::undoGainSwitch(&flat, 400, 200, 8), 0.0);   // no step: left alone
