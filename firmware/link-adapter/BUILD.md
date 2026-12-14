@@ -5,6 +5,7 @@ adapter with **three resistors, a capacitor and three wires**. Nothing is taken 
 Design and test plan: `DESIGN.md`.
 
 **What you need:**
+
 - the line-probe board with its tap;
 - one 220 Ω resistor (red-red-brown) and two 10 kΩ (brown-black-orange);
 - one 100 nF capacitor;
@@ -43,6 +44,7 @@ g50 is free.
 | 100 nF | a34 (row 34 = 245 pin 20, VCC) | left GND rail | decoupling at the 74LVC245 |
 
 **Check:** with the multimeter on resistance and the Pico unplugged:
+
 - a20 to j50 reads about 220 Ω (220 Ω in series with 10 kΩ to ground);
 - j50 to GND reads about 10 kΩ;
 - j51 to GND reads about 10 kΩ.
