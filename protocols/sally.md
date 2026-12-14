@@ -228,7 +228,7 @@ raw values).
   (~0.2 ms later); then the bench sends `STA` 0D `00` 0D `ANS` 0D reply 0D (`VSN` → `VSNI 66V/1.86`, `TST` →
   `TST0`; `=` commands → `STA` 0D `00` 0D). Bench bytes ~22.7 µs apart.
 - Single PC bytes outside a command: `B3` once when the vendor software starts; `E0` at the end of each scan
-  (sometimes followed by `78`, meaning not known). Checked with a second, independent decoder over all 50 clean
+  (sometimes followed by `78`, meaning not known). Checked with a second, independent decoder over all 57 clean
   captures: every byte decodes with a good stop bit, and no other byte values occur.
 - The data stream (pin 2): signed 16-bit little-endian values, the two bytes back to back (1.10 µs start to start),
   one value every 50.0 µs at `VEL` 10 kHz (100.2 µs at 5 kHz), i.e. two values per laser fringe; in measurements and
