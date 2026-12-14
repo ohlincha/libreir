@@ -12,9 +12,10 @@
 //              is 2 SCL signed 16-bit values (full laser: two values per fringe)
 //   the end    E0; after scans longer than 2000 fringes LSO and SCL=2000
 //
-// Only commands, values and sequences the vendor software was seen to send: forward-backward double-sided
-// measurements and single-direction Check Signal, full laser. Settings and their codes come from the owner's set-up
-// file, as for the board protocol (SallyBench, whose lists, codes and geometry this class reuses).
+// Only commands the vendor software was seen to send on the cable. Their values for the other acquisition modes, the
+// half laser range and the automatic gain's search come from what it gave the interface card (protocols/sally.md),
+// whose recorded cases match the cable's (SCM 3/4, XAS 2). Settings and their codes come from the owner's set-up
+// file (SallyBench, whose lists, codes and geometry this class reuses).
 #include "core/sallybench.h"
 
 #include <QElapsedTimer>
@@ -137,7 +138,6 @@ public:
     // Sally's own experiment (the lab's): double sided forward-backward, 4 cm-1, phase resolution 32, 8 scans,
     // 4000-400 cm-1, high limit 8000, fixed gain x8, low pass 16 kHz, gain switch with a 350-point window
     ScanSettings defaults() const override;
-    // also: forward-backward double sided, full laser and a fixed gain (the only ones seen on the wire)
     bool validate(const ScanSettings& s, QString* why) const override;
     bool simSampleIn() const override;
     void setSimSample(bool in) override;
@@ -150,8 +150,8 @@ public:
     QVector<QPair<QString, QString>> checkSetup(const ScanSettings& s) const;
     // the single channel from co-added forward and backward sweeps (backward empty: one sweep); zpd: the forward
     // sweep's nominal zero path difference (-1: its largest point); gain: the amplifier's factor, divided out
-    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int zpd,
-                          double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
+    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int perFringe,
+                          int zpd, double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
     // the gain switch: where a sweep's values jump by about the factor at the window's edges, the values outside
     // it are divided by the factor (the direction is checked on the data; returns the ratio found, 0 if none)
     static double undoGainSwitch(QVector<double>* sweep, int windowStart, int windowWidth, double factor);
@@ -160,6 +160,7 @@ private:
     bool command(const QString& text, QString* answer, QString* error, int waitMs = 60000);
     bool startUp(QString* error);
     bool tst(QString* error);   // TST until it answers TST0 twice in a row, as the vendor software
+    bool gainSearch(const ScanSettings& s, bool sample, int* gainCode, QString* error);   // automatic gain
     bool prepare(const QVector<QPair<QString, QString>>& want, QString* error);
     bool put(const QString& key, const QString& value, QString* error);
     bool readScan(int values, QVector<qint16>* out, int timeoutMs, QString* error);

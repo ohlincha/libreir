@@ -24,9 +24,9 @@ Sally's cable into the adapter, choose *Sally* and *Connect*: LibreIR finds the 
 - LibreIR sends the bench the same settings, in the same order, as the original software did (taken from recordings
   of it measuring on Sally), reads the raw interferograms, co-adds the forward and backward scans and computes the
   spectrum on the PC, as for Harry.
-- Background, sample, Check Signal, Stop (keeps the scans so far) and Abort work as on Harry. Gain: a fixed gain
-  (automatic gain is not offered yet); background and sample may use different gains. Double-sided forward-backward
-  scans over the full laser range only (the modes the original software was seen using on Sally). The bench's own self-test answer is shown in the status dot.
+- Background, sample, Check Signal, Stop (keeps the scans so far) and Abort work as on Harry, with every acquisition
+  mode, both laser ranges, the gain switch and automatic or fixed gain (background and sample may differ).
+- Venting and evacuating stay on the bench's own controls. The bench's own self-test answer is shown in the status dot.
 - No interface card, its board files or the old PC are needed any more; Sally's set-up file is still read for the
   lists and the laser.
 - Untested on Sally itself: the adapter has passed its own loopback tests; the first contact with the bench is next.

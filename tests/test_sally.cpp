@@ -209,8 +209,11 @@ private slots:
         QVERIFY(strongestBand(a, &x, &y, 1650, 1800));   // the simulated sample's band at 1730 cm-1
         QVERIFY2(std::abs(x - 1730) < 4, qPrintable(QString::number(x)));
         QVERIFY2(y > 0.3, qPrintable(QString::number(y)));
-        // automatic gain: not on the wire yet (never seen sent), so refused
-        QVERIFY(!s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
+        // automatic gain: the one-scan search first
+        QVERIFY(s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());
+        s.handle({{"cmd", "background"}});
+        QVERIFY(s.waitIdle(30000));
+        QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
     }
 
     void order() {
