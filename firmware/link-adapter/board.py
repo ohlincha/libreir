@@ -95,7 +95,7 @@ if STAGE2:
     y += 44
     o.append(text(30, y, "Wires to the small board (blue letters):", size=13, anchor="start", weight="bold", fill="#1f6fd1"))
     for k, line in enumerate(["A  i1 (Pico VBUS, 5 V) → small board left + rail", "B  left GND rail → small board left − rail",
-                              "C  b48 (GP15) → small board a2 (chip input)", "D  h48 (to lead 1) → small board a10 (after the 47 Ω)",
+                              "C  b48 (GP15) → small board a2 (chip input)", "D  h48 (to lead 1) → small board a10 (after the 220 Ω)",
                               "E  i58 (pin 9) → small board c20: only for test 6a"]):
         o.append(text(40, y + 20 + k * 19, line, size=12, anchor="start"))
     y += 20 + 5 * 19
