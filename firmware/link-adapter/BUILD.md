@@ -1,11 +1,15 @@
 # Sally link adapter, stage 1: breadboard build on the line-probe board
 
 The line-probe board, as built for the recordings (libretap `docs/hardware/line-probe-build.pdf`), becomes the link
-adapter with **one resistor and three wires**. Nothing is taken off: it can still record afterwards.
+adapter with **three resistors, a capacitor and three wires**. Nothing is taken off: it can still record afterwards.
 Design and test plan: `DESIGN.md`.
 
-**What you need:** the line-probe board with its tap, one 220 Ω resistor (red-red-brown), three jumper wires, the
-multimeter.
+**What you need:**
+- the line-probe board with its tap;
+- one 220 Ω resistor (red-red-brown) and two 10 kΩ (brown-black-orange);
+- one 100 nF capacitor;
+- three jumper wires;
+- the multimeter.
 
 ## 1. Check the board as it is
 
@@ -30,11 +34,22 @@ Beep h53 to row 3 (the Pico's GND): it must beep. Beep the GND rails to the 3V3 
 Row 48 is empty on the probe board; row 50 holds lead 1 (j50), its capture wire (h50) and its 100 kΩ (e50–f50).
 g50 is free.
 
-**Check:** with the multimeter on resistance and the Pico unplugged, a20 to j50 reads 220 Ω (±5 %).
+## 2b. Pull-downs and decoupling
+
+| Part | From | To | Why |
+|---|---|---|---|
+| 10 kΩ | i50 | right GND rail | pin 1 low while the Pico is in reset or flash mode |
+| 10 kΩ | i51 | right GND rail | pin 2 low while the bench is off or unplugged (else the 245 input sits at 1.65 V and chatters) |
+| 100 nF | a34 (row 34 = 245 pin 20, VCC) | left GND rail | decoupling at the 74LVC245 |
+
+**Check:** with the multimeter on resistance and the Pico unplugged:
+- a20 to j50 reads about 220 Ω (220 Ω in series with 10 kΩ to ground);
+- j50 to GND reads about 10 kΩ;
+- j51 to GND reads about 10 kΩ.
 
 ## 3. Firmware
 
-Flash `libreir_link.uf2` (link adapter 0.3 or later; the release calls it `LibreIR-link-adapter-pico2.uf2`): hold BOOTSEL while plugging in and copy the file to the
+Flash `libreir_link.uf2` (link adapter 0.4 or later; the release calls it `LibreIR-link-adapter-pico2.uf2`): hold BOOTSEL while plugging in and copy the file to the
 RP2350 drive. If the Pico still runs the link sniffer, its port opened at 1200 baud also restarts it into flash
 mode. The adapter answers `V` with its name (LibreIR's driver for it is not written yet).
 
@@ -63,6 +78,6 @@ want to record.
 | Symptom | Look at |
 |---|---|
 | Loopback: nothing comes back | the g50–g51 wire; the 220 Ω; a20 → a48; firmware version |
-| Loopback: bytes come back, but no acknowledgements | the capture wire h51 → j32 (CH2 is the input) |
+| `--wire` fails but the internal loopback passes | the g50–g51 wire; the capture wire h51 → j32 (CH2 is the input); the 245 |
 | At Sally: no acknowledgement of `B3` | level: go to stage 2; check pin 1 with the multimeter while idle (0 V) |
 | The Pico resets or USB drops when the cable goes on | a second ground path: only h53 may go to GND; the flange lead off |
