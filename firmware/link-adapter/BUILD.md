@@ -41,15 +41,16 @@ g50 is free.
 
 | Part | From | To | Why |
 |---|---|---|---|
-| 10 kΩ | i50 | right GND rail | pin 1 low while the Pico is in reset or flash mode |
-| 10 kΩ | i51 | right GND rail | pin 2 low while the bench is off or unplugged (else the 245 input sits at 1.65 V and chatters) |
-| 100 nF | a34 (row 34 = 245 pin 20, VCC) | left GND rail | decoupling at the 74LVC245 |
+| 10 kΩ | i50 | right **inner** GND rail | pin 1 low while the Pico is in reset or flash mode |
+| 10 kΩ | i51 | right **inner** GND rail | pin 2 low while the bench is off or unplugged (else the 245 input sits at 1.65 V and chatters) |
+| 100 nF | a34 (row 34 = 245 pin 20, VCC) | left **outer** GND rail | decoupling at the 74LVC245 |
 
-**Check:** with the multimeter on resistance and the Pico unplugged:
+(Main board rails: left outer GND, left inner 1.65 V bias, right inner GND, right outer 3V3.)
 
-- a20 to j50 reads about 220 Ω (220 Ω in series with 10 kΩ to ground);
-- j50 to GND reads about 10 kΩ;
-- j51 to GND reads about 10 kΩ.
+**Check:** with the multimeter on resistance, USB unplugged (the Pico stays on the board):
+
+- a20 to j50 reads about 220 Ω;
+- j50 to GND and j51 to GND read about 9–10 kΩ (the pull-down beside the bias network).
 
 ## 3. Firmware
 
@@ -62,7 +63,7 @@ mode. The adapter answers `V` with its name (LibreIR's driver for it is not writ
 Plug the adapter into USB, nothing on the tap. Run `python3 loopback.py PORT` (internal loopback: no wire), then put
 a short bare wire (or a bent paperclip) between **pins 1 and 2 of the tap's female DB-9** and run
 `python3 loopback.py PORT --wire`: this also tests the 220 Ω, the wires, the leads and the 74LVC245. (Row 50 has no
-free hole; a jumper h48 → g51 also works but leaves out the 220 Ω and the g48–g50 wire.) Every byte must come back, acknowledged. **Remove the wire.**
+free hole; in stage 1 a jumper h48 → g51 also works, but skips the g48–g50 wire and the leads.) Every byte must come back, acknowledged. **Remove the wire.**
 
 ## 5. At Sally
 
@@ -71,7 +72,7 @@ The order matters: the adapter drives pin 1 low only once it is running.
 1. Vendor software closed. The PC's card connector stays **empty**: the tap's male plug is not plugged in anywhere.
 2. Adapter on USB first (it holds pin 1 low).
 3. The bench cable into the tap's **female** connector.
-4. Laptop on battery. Measure pins 8 and 9 (`DESIGN.md` step 2), then run
+4. Laptop **on battery** (charger out), or a USB isolator: no earth loop through the bench. Measure pins 8 and 9 (`DESIGN.md` step 2), then run
    `python3 sallytest.py PORT` (PORT: `/dev/ttyACM0` on Linux, `COM3` or similar on Windows). It does `DESIGN.md`
    steps 3–6 in order and stops at the first surprise, with a log file next to it:
    - 1 the adapter and the pin 8 / 9 voltages, 2 listen, 3 one byte (`B3`) acknowledged,
@@ -79,7 +80,8 @@ The order matters: the adapter drives pin 1 low only once it is running.
    If step 3 fails (no acknowledgement of `B3`), send nothing more: go to section 6.
 
 To go back to the PC card: unplug the cable from the tap, plug it into the card, flash the link sniffer again if you
-want to record.
+want to record. After stage 2, first pull wires **D** and **E** out: the 74AHCT125N keeps driving pin 1 whatever the
+Pico runs.
 
 ## 6. Only if the bench does not answer: pin 9 high, then 5 V (stage 2)
 
@@ -90,8 +92,8 @@ again and send `B3` once more.
 (brown-black-red), a 47 Ω (yellow-violet-black; 33 Ω also does), a 100 nF, jumper wires.
 
 **Small board power, both steps:** wire **A**: a jumper from **i1** on the main board (row 1, the Pico's VBUS pin, 5 V; **not** the main board's 3V3 rail) to the small board's left
-**+ rail**, and one from the main board's **left GND rail** to its left **− rail**. The left and right rails of a
-breadboard are **not** joined: add two jumpers across the bottom, left − to right −, left + to right +. Beep: + to −
+**+ rail**, and wire **B** from the main board's **left outer GND rail** to its left **− rail**. The left and right rails of a
+breadboard are **not** joined: add two jumpers across the bottom, left − to right −, left + to right +. Follow the printed red + and blue − on the small board, not inner/outer. Beep: + to −
 is not a short. Powered, black probe on the main board's GND rail: both + rails read ~5 V, both − rails 0 V.
 
 ![Stage 2: the main board and its wires A–E to the small board (`board.py --stage2`)](board-stage2.svg)
@@ -103,7 +105,7 @@ is not a short. Powered, black probe on the main board's GND rail: both + rails 
 | Part | From | To |
 |---|---|---|
 | 1 kΩ | small board + rail | a20 |
-| jumper | c20 | main board **i58** (lead 9's row) |
+| wire **E** | c20 | main board **i58** (lead 9's row) |
 
 Send `B3`. If the bench now answers, keep it and tell me. If not, take the jumper to i58 out again (pin 9 back as it
 was) and go on to 6b.
@@ -118,16 +120,19 @@ row *n* holds pin 15 − *n*).
 | 14 | VCC | + rail (jumper j1 → + rail) |
 | 7 | GND | − rail (jumper a7 → − rail) |
 | 1 | 1OE (enable, active low) | − rail (jumper a1 → − rail) |
-| 2 | 1A (input) | jumper from a2 to the main board **b48** (GP15, via the a20 → a48 wire) |
-| 3 | 1Y (output) | 47 Ω from b3 to b10; jumper from a10 to the main board **h48** |
+| 2 | 1A (input) | wire **C** from a2 to the main board **b48** (GP15, via the a20 → a48 wire); 10 kΩ from c2 to the left − rail (1A low while the Pico restarts) |
+| 3 | 1Y (output) | 47 Ω from b3 to b10; wire **D** from a10 to the main board **h48** |
 | 5, 9, 12 | 2A, 3A, 4A (unused inputs) | − rail: jumpers a5, j6 and j3 → − rail |
 | 4, 10, 13 | 2OE, 3OE, 4OE (unused gates off) | + rail: jumpers a4, j5 and j2 → + rail |
 | – | 100 nF | i1 (pin 14's row) to − rail, close to the chip |
 
-On the main board, **take the 220 Ω out (e48–f48)**. Row 48 is then split: its left half (a–e) is GP15, its right
+**First**, on the main board, **take the 220 Ω out (e48–f48)** and beep e48 to f48: open. Left in, it ties the
+chip's 5 V output to GP15. Row 48 is then split: its left half (a–e) is GP15, its right
 half (f–j) goes through the g48 → g50 wire to lead 1. The chip sits between them.
 
-**Check before the cable goes on:** USB in, nothing on the tap, then:
+**Check unpowered first:** chip notch towards row 1, e48–f48 open, + to − not a short. Then the cable stays off,
+USB in, nothing on the tap:
+
 - the + rail reads 4.7–5.1 V;
 - pin 1 of the tap (j50) reads 0 V when idle;
 - the internal loopback (`python3 loopback.py PORT`) passes;
