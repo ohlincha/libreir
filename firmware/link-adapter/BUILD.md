@@ -91,6 +91,8 @@ again and send `B3` once more.
 breadboard are **not** joined: add two jumpers across the bottom, left − to right −, left + to right +. Beep: + to −
 is not a short. Powered, black probe on the main board's GND rail: both + rails read ~5 V, both − rails 0 V.
 
+![Stage 2: the main board and its wires A–E to the small board (`board.py --stage2`)](board-stage2.svg)
+
 ![Stage 2 small board (drawing made by `stage2.py`)](stage2.svg)
 
 ### 6a. Pin 9 high through 1 kΩ
