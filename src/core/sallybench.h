@@ -66,7 +66,7 @@ public:
     static QString gainMode(const QString& mode);
     static int autoGain(double peak, int listSize);   // -1: overloaded
 
-private:
+protected:   // shared with SallyWireBench (sallywire.h): the lists and codes from the set-up file
     QString code(const QString& list, const QString& ours) const;   // LibreIR value -> bench code
     double laserFor(int channel) const { return m_laser.forChannel(channel); }
     bool round(const Round& r, bool gainSearch, bool sample, double* signal, QString* error);
