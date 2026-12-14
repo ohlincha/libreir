@@ -2,29 +2,33 @@
 <h3>Measure a spectrum</h3>
 <ol>
 <li><b>Sign in:</b> pick your name and press <b>Start</b> (<i>New user…</i> the first time).</li>
-<li><b>Connect:</b> pick the instrument at the top left and press <b>Connect</b>. Harry and Selene need a
-cable to the bench and a fixed address on this computer (<i>Help ▸ Network set-up</i>). Without an instrument, pick
-<i>Simulator</i>.</li>
-<li><b>Check signal</b> (optional): the live interferogram and its peak, to see that the beam reaches the
-detector.</li>
+<li><b>Connect:</b> pick the instrument at the top left and press <b>Connect</b> (Harry and Selene: <b>Connect</b>
+again in the window that opens). Harry and Selene need a cable to the bench and a fixed address on this computer
+(<i>Help ▸ Network set-up</i>). Without an instrument, pick one of the simulators, e.g. <i>Harry (simulator)</i>.</li>
+<li><b>Check signal</b> (optional): a live single channel and the signal's peak, to see that the beam reaches the
+detector. Press <b>Stop check signal</b> before measuring.</li>
 <li><b>Background:</b> with nothing in the beam (or the clean ATR crystal, or the empty holder), press
-<b>Background</b>. A new background is needed when a setting it depends on changes; the program says so.</li>
-<li><b>Sample:</b> put the sample in, type its name and press <b>Measure</b>. With vacuum, measuring waits until the
-sample compartment is evacuated.</li>
-<li><b>Look and compare:</b> A or %T, a baseline (<i>Rubberband</i> or <i>Your own points</i>), and
+<b>Measure background</b>. A new background is needed when a setting it depends on changes; the program says so.
+Measure background and samples with the sample compartment in the same state (both evacuated or both vented):
+otherwise water and CO₂ bands do not cancel, and the program warns.</li>
+<li><b>Sample:</b> put the sample in, type its name and press <b>Measure</b>.</li>
+<li><b>Look and compare:</b> A or %T, a baseline (<i>Rubberband (automatic)</i> or <i>Your own points</i>), and
 <i>Processing</i> (smooth, normalise, derivative, peaks). The raw data never change. <i>Compare</i> overlays
 spectra.</li>
 </ol>
 <h3>Files</h3>
 <p>Every measurement is saved in your folder, one folder per day: the bench's own file, the spectrum as CSV and
-JCAMP-DX, the single channel, and a sidecar with all settings; <tt>log.csv</tt> lists the day. <b>File ▸ Open</b>
-opens all of these again (and spectra from other programs), shown as when they were measured.</p>
+JCAMP-DX, the sample's single channel, and a sidecar with all settings; <tt>log.csv</tt> lists the day.
+<b>File ▸ Open a spectrum…</b> opens the bench's files, the CSV and JCAMP-DX spectra (and other programs' spectra).
+A bench file from Harry or Selene is calculated again from its interferogram with the current calculation
+settings; an opened spectrum is shown with the current A/%T, baseline and processing.</p>
 <h3>When something is wrong</h3>
 <ul>
-<li>The <b>status dot</b> (top) is green when the bench is ready, yellow with a warning, red when it cannot
-measure; click it for <i>Diagnostics</i>: each part of the bench with its state and what to do.</li>
-<li>The bar at the bottom says what the program and the instrument are doing; <i>View ▸ Traffic log</i> shows
-every message to and from the bench.</li>
+<li>The <b>status dot</b> (top) shows what the bench reports about itself: green no fault reported, yellow a
+warning, red a fault that stops measuring. Click it for <i>Diagnostics</i>: each part of the bench with its state
+and what to do.</li>
+<li>Messages and progress show above the plot; <i>Instrument ▸ Traffic log</i> shows the messages to and from the
+bench.</li>
 <li>Your name (top right) ▸ <i>Report a problem…</i> notes it in the usage log for the next user and the
 administrator.</li>
 </ul>

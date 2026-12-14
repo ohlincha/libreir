@@ -6,25 +6,28 @@ data (interferograms, single channels) are never changed: everything below is ap
 <p>For Harry and Selene, LibreIR computes the spectrum from the interferograms itself, as the instrument's own
 software does [1]:</p>
 <ul>
-<li>Each sweep (forward and backward) is <b>apodized</b> over its whole length. Blackman–Harris 3-term by default,
-w(x) = 0.42323 − 0.49755 cos 2πx + 0.07922 cos 4πx [2]; also Blackman–Harris 4-term [2], Happ–Genzel
+<li>Each sweep (forward and backward) is <b>apodized</b> over its whole length (a single-sided sweep: over a window
+centred on its zero path difference). Blackman–Harris 3-term by default,
+w(x) = 0.42323 − 0.49755 cos 2πx + 0.07922 cos 4πx with x from 0 to 1 across the window [2]; also Blackman–Harris 4-term [2], Happ–Genzel
 (0.54 − 0.46 cos 2πx), triangular, and boxcar (none). Stronger apodization gives smaller side lobes and broader
 bands.</li>
-<li><b>Zero filling</b> to a power of two (factor 1, 2, 4 or 8; default 2) interpolates the spectrum; it adds
-points, not resolution [1].</li>
+<li><b>Zero filling</b> to a power of two (factor 2, 4 or 8; default 2) interpolates the spectrum; it adds points,
+not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than that is wrapped around, which
+samples the same spectrum more coarsely.</li>
 <li>The zero path difference is moved to the first point and the sweep Fourier-transformed. The <b>magnitude</b> of
 the transform is used (no phase correction), then the sweeps are averaged. The point spacing follows from the laser
 wavenumber.</li>
 </ul>
-<p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own to
-about 6 × 10<sup>−5</sup> of full scale (RMS) on files recorded on Harry. The magnitude spectrum adds the noise
-of both phase components, so very weak bands near zero signal (strong absorptions, &gt; 2–3 A) are biased upwards.
-Sally's spectra come from its own calculation.</p>
+<p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own on
+files recorded on Harry, to about 6 × 10<sup>−5</sup> RMS relative to the channel's maximum. The magnitude adds the
+noise of both phase components, so where the sample's signal is close to the noise (very strong absorptions) the
+single channel is biased upwards: transmittance too high, absorbance too low. Sally's spectra come from its own
+calculation.</p>
 
 <h3>Absorbance and transmittance</h3>
 <p>Sample and background single channels on the same axis give T = S/B, shown as %T = 100 S/B or absorbance
 A = −log<sub>10</sub>(S/B) [3, 4]. Where the background is near zero (strong atmospheric or window absorptions), the
-ratio is noise: those regions are not data.</p>
+ratio is still calculated but is noise: those regions are not data.</p>
 
 <h3>Baseline</h3>
 <p>Always calculated in absorbance, so A and %T agree: A − b, or %T × 10<sup>b</sup>.</p>
@@ -39,28 +42,31 @@ under broad bands; use your own points in regions without bands when areas matte
 <h3>Processing</h3>
 <p>Applied after the baseline, in this order:</p>
 <ul>
-<li><b>Smoothing:</b> Savitzky–Golay [5], 5–51 points, polynomial order 2 (same as 3) or 4 (keeps narrow bands
-better).</li>
+<li><b>Smoothing:</b> Savitzky–Golay [5] over 5, 9, 15 or 25 points, polynomial order 2 or 4 (order 4 keeps
+narrow bands better). Only on evenly spaced wavenumbers.</li>
 <li><b>Normalisation</b> (absorbance): total area 1; maximum 1; 0 to 1; area 1 between two wavenumbers (a reference
 band); or the mean between two wavenumbers set to 0 (a region without bands).</li>
-<li><b>Derivative</b> (absorbance): 1st or 2nd, a Savitzky–Golay derivative over the smoothing window (9 points
-when smoothing is off), per cm⁻¹. Only on evenly spaced wavenumbers.</li>
-<li><b>Peaks:</b> maxima (minima in %T and in a 2nd derivative) whose prominence is more than a threshold (default
-10) times the noise. The noise is estimated on the unprocessed data from point-to-point differences,
-1.4826 × median|Δy| / √2 [6, 7], and carried through the smoothing or derivative filter (its coefficients' root
-sum of squares), so smoothing does not turn noise into bands.</li>
+<li><b>Derivative</b> (absorbance): 1st or 2nd, one Savitzky–Golay derivative over the smoothing window (9 points
+when smoothing is off), in A per cm⁻¹ or per (cm⁻¹)². Only on evenly spaced wavenumbers.</li>
+<li><b>Peaks:</b> maxima in absorbance, minima in %T and in a 2nd derivative (none on a 1st derivative), whose
+prominence is at least a threshold (default 10) times the noise. Unsmoothed spectra are located on a 7-point
+smoothed copy. The noise is estimated from the point-to-point differences before smoothing,
+1.4826 × median|Δy − median Δy| / √2 (the median absolute deviation [6] of first differences [7]), and carried
+through the smoothing or derivative filter (its coefficients' root sum of squares), so that smoothing does not
+make noise look like bands.</li>
 </ul>
-<p><b>When to trust it:</b> smoothing broadens bands and lowers their height; derivatives amplify noise. Compare
-spectra only when they were processed the same way (the steps are written in the file and shown in Compare).</p>
+<p><b>When to trust it:</b> smoothing broadens bands and lowers their height; derivatives amplify noise; a peak
+above the threshold is likely, not certain, to be a band. Compare spectra only when they were processed the same
+way: the steps are written in each saved file, and Compare says when the spectra's scales differ.</p>
 
 <h3>Diagnostics</h3>
-<p>The status dot and <i>Diagnostics</i> show what the bench reports about itself (source, laser, interferometer,
-detector, vacuum) with plain advice. A report whose meaning is not known is shown as read and marked yellow, never
+<p>The status dot and <i>Diagnostics</i> show what the bench reports about itself (its parts, such as laser,
+interferometer and detector; on Harry also the vacuum) with plain advice. A report whose meaning is not known is shown as read and marked yellow, never
 guessed.</p>
 
 <h3>Files</h3>
-<p>Spectra are written as CSV and JCAMP-DX [8]; the bench's own file keeps the interferograms, so a spectrum can be
-calculated again later with other settings.</p>
+<p>Spectra are written as CSV and JCAMP-DX [8]. Harry's and Selene's own files keep the interferograms, so a
+spectrum can be calculated again later with other settings; Sally's hold the single channel only.</p>
 
 <h3>References</h3>
 <ol>
@@ -78,7 +84,7 @@ IEEE</i> 66 (1978) 51–83. <a href="https://doi.org/10.1109/PROC.1978.10837">do
 383–393. <a href="https://doi.org/10.1080/01621459.1974.10482962">doi:10.1080/01621459.1974.10482962</a></li>
 <li>J. Rice, Bandwidth choice for nonparametric regression. <i>Ann. Statist.</i> 12 (1984) 1215–1230.
 <a href="https://doi.org/10.1214/aos/1176346788">doi:10.1214/aos/1176346788</a></li>
-<li>R. S. McDonald, P. A. Wilks, JCAMP-DX: a standard form for exchange of infrared spectra in computer readable
+<li>R. S. McDonald, P. A. Wilks Jr., JCAMP-DX: a standard form for exchange of infrared spectra in computer readable
 form. <i>Appl. Spectrosc.</i> 42 (1988) 151–162.
 <a href="https://doi.org/10.1366/0003702884428734">doi:10.1366/0003702884428734</a></li>
 </ol>
