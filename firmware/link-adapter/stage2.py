@@ -3,7 +3,7 @@ import os
 
 P = 22
 COLX = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "f": 7, "g": 8, "h": 9, "i": 10, "j": 11}
-BX, BY = 290, 90
+BX, BY = 400, 90
 NEW = "#d81b60"
 o = []
 
@@ -109,11 +109,11 @@ def off(n, label, col, dy):
     t(EDGE - 48, ye + 4, label, 12, "end", weight="bold", fill=col)
 
 
-off("a2", "to main board b48", NEW, 0)
-off("a10", "to main board h48", NEW, 0)
-off("c20", "to main board i58 (6a only)", "#f08c00", 14)
+off("a2", "to main board b48 (wire C)", NEW, 0)
+off("a10", "to main board h48 (wire D)", NEW, 0)
+off("c20", "to main board i58 (wire E, 6a only)", "#f08c00", 14)
 # the rails' feeds, also from the main board
-for r, lab, col, yy in (("+L", "from main board i1 (5 V)", "#d32f2f", y(13)), ("-L", "from main board GND rail", "#222", y(15))):
+for r, lab, col, yy in (("+L", "from main board i1 (wire A: row 1, VBUS 5 V)", "#d32f2f", y(13)), ("-L", "from main board outer-left GND rail (wire B)", "#222", y(15))):
     o.append(f'<path d="M {RAIL[r]} {yy} L {EDGE - 30} {yy}" stroke="{col}" stroke-width="3.2" fill="none"/>')
     o.append(f'<circle cx="{RAIL[r]}" cy="{yy}" r="4" fill="{col}" stroke="#222"/>')
     o.append(f'<path d="M {EDGE - 42} {yy - 6} L {EDGE - 30} {yy} L {EDGE - 42} {yy + 6} Z" fill="{col}"/>')
@@ -128,6 +128,7 @@ for (n, s, col) in (("a2", "← main b48 (GP15)", NEW), ("a10", "→ main h48 (t
     pass
 t(20, 30, "Stage 2 small board: 74AHCT125N (and the 1 kΩ for the pin-9 test)", 16, "start", weight="bold")
 notes = [("#2b2b2b", "pins: 1 1OE, 2 1A (in), 3 1Y (out), 4 2OE, 5 2A, 6 2Y, 7 GND; 8 3Y, 9 3A, 10 3OE, 11 4Y, 12 4A, 13 4OE, 14 VCC"),
+         ("#d32f2f", "The + rail gets 5 V from the Pico's VBUS pin (main board row 1), NOT from the main board's 3V3 rail."),
          ("#555", "main board: take the 220 Ω out (e48–f48)")]
 ny = bot + 28
 for i, (c, s) in enumerate(notes):
@@ -136,5 +137,5 @@ for i, (c, s) in enumerate(notes):
     t(50, yy, s, 12.5, "start")
 H = ny + len(notes) * 20 + 10
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage2.svg"), "w", encoding="utf-8") as f:
-    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(W, 760)} {H}" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">{"".join(o)}</svg>')
+    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {max(W, 880)} {H}" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">{"".join(o)}</svg>')
 print("wrote stage2.svg")
