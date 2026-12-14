@@ -32,7 +32,7 @@
 #include "sniff.pio.h"
 #include "tusb.h"
 
-#define VERSION "Link sniffer 0.2"
+#define VERSION "Link sniffer 0.3"
 #define GP_A 2
 #define GP_B 3
 #define REC 6
@@ -60,36 +60,54 @@ static void init_sm(int i, uint pin) {
     pio->fdebug = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm[i]);   // clear an old overflow flag
 }
 
-// Core 1: takes one packet per wire per pass, so neither wire waits for the other's whole FIFO, and stamps it.
+static uint32_t last_put;                 // core 1 only: time of the last record
+
+// core 1 only: one record into the ring
+static inline void __not_in_flash_func(put)(uint32_t t, uint8_t type, uint8_t value) {
+    uint32_t h = head;
+    uint32_t tl = tail;
+    __dmb();                                           // acquire: core 0 has read the slots before tail
+    if (h - tl >= NREC) { lost_pending = true; return; }
+    uint8_t* r = &ring[(h % NREC) * REC];
+    r[0] = (uint8_t)t; r[1] = (uint8_t)(t >> 8); r[2] = (uint8_t)(t >> 16); r[3] = (uint8_t)(t >> 24);
+    r[4] = (uint8_t)(type | (lost_pending ? 0x40 : 0));
+    r[5] = value;
+    lost_pending = false;
+    last_put = t;
+    __dmb();                                           // release: the record is written before head moves
+    head = h + 1;
+}
+
+// Core 1: takes one packet per wire per pass, so neither wire waits for the other's whole FIFO, and stamps it. All
+// records, time marks included, are stamped here, so their times only go forward.
 static void __not_in_flash_func(core1_main)(void) {
+    uint32_t loss_in[2] = {0, 0};      // per wire: the loss flag goes on the n-th packet from now (0: none)
     for (;;) {
         if (!running) {
-            if (!parked) { __dmb(); parked = true; }
+            if (!parked) {
+                if (loss_in[0] || loss_in[1]) lost_pending = true;   // a loss with no packet after it
+                loss_in[0] = loss_in[1] = 0;
+                __dmb();
+                parked = true;
+            }
             continue;
         }
-        if (parked) { parked = false; __dmb(); }
+        if (parked) { parked = false; last_put = time_us_32(); __dmb(); }
         for (int i = 0; i < 2; i++) {
             uint32_t stall = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm[i]);
-            if (pio->fdebug & stall) {                 // the PIO dropped a packet: its FIFO was full
-                pio->fdebug = stall;
-                lost_pending = true;
+            if (pio->fdebug & stall) {                 // the PIO dropped a packet: its FIFO was full. The packets
+                pio->fdebug = stall;                   // still queued came before the gap: flag the one after them
+                loss_in[i] = pio_sm_get_rx_fifo_level(pio, sm[i]) + 1;
             }
             if (pio_sm_is_rx_fifo_empty(pio, sm[i])) continue;
             uint32_t w = pio_sm_get(pio, sm[i]) >> 22;
             uint32_t t = time_us_32();
-            uint32_t h = head;
-            uint32_t tl = tail;
-            __dmb();                                   // acquire: core 0 has read the slots before tail
-            if (h - tl >= NREC) { lost_pending = true; continue; }
-            uint8_t* r = &ring[(h % NREC) * REC];
+            if (loss_in[i] && --loss_in[i] == 0) lost_pending = true;
             bool ack = w == 0x3ff;
-            r[0] = (uint8_t)t; r[1] = (uint8_t)(t >> 8); r[2] = (uint8_t)(t >> 16); r[3] = (uint8_t)(t >> 24);
-            r[4] = (uint8_t)(i | (ack ? 2 : 0) | (!ack && (w & 0x100) ? 4 : 0) | (lost_pending ? 0x40 : 0));
-            r[5] = ack ? 0 : (uint8_t)w;
-            lost_pending = false;
-            __dmb();                                   // release: the record is written before head moves
-            head = h + 1;
+            put(t, (uint8_t)(i | (ack ? 2 : 0) | (!ack && (w & 0x100) ? 4 : 0)), ack ? 0 : (uint8_t)w);
         }
+        uint32_t now = time_us_32();
+        if (now - last_put >= 1000000) put(now, T_MARK, 0);   // lets the host follow the 32-bit wrap
     }
 }
 
@@ -166,17 +184,34 @@ static void test_stop(void) {
 // and the record stream keeps its alignment.
 static void usb_raw(const void* buf, int n) { stdio_put_string((const char*)buf, n, false, false); }
 
+// Writes all n bytes or nothing. With interrupts off the stdio background task (tud_task) cannot run between the
+// check and the write, so the room cannot shrink or the port vanish in between and the write is never cut short.
+static bool usb_put(const void* buf, uint32_t n) {
+    uint32_t irq = save_and_disable_interrupts();
+    bool ok = tud_cdc_connected() && tud_cdc_write_available() >= n;
+    if (ok) usb_raw(buf, (int)n);
+    restore_interrupts(irq);
+    return ok;
+}
+
+static uint32_t usb_room(void) {
+    uint32_t irq = save_and_disable_interrupts();
+    uint32_t room = tud_cdc_connected() ? tud_cdc_write_available() : 0;
+    restore_interrupts(irq);
+    return room;
+}
+
 static uint32_t send_ring(void) {
     uint32_t h = head;
     __dmb();                                           // acquire: the records before head are complete
     uint32_t sent = 0;
-    while (tail != h && tud_cdc_connected()) {
-        uint32_t room = tud_cdc_write_available() / REC;
+    while (tail != h) {
+        uint32_t room = usb_room() / REC;
         if (room == 0) break;
         uint32_t from = tail % NREC, n = h - tail;
         if (from + n > NREC) n = NREC - from;
         if (n > room) n = room;
-        usb_raw(&ring[from * REC], (int)(n * REC));
+        if (!usb_put(&ring[from * REC], n * REC)) break;
         __dmb();                                       // release: the slots are read before tail moves
         tail += n;
         sent += n;
@@ -187,8 +222,7 @@ static uint32_t send_ring(void) {
 static void send_record(uint32_t t, uint8_t type, uint8_t value) {
     const uint8_t r[REC] = {(uint8_t)t, (uint8_t)(t >> 8), (uint8_t)(t >> 16), (uint8_t)(t >> 24), type, value};
     absolute_time_t until = make_timeout_time_ms(500);
-    while (tud_cdc_connected() && tud_cdc_write_available() < REC && !time_reached(until)) stdio_flush();
-    if (tud_cdc_write_available() >= REC) usb_raw(r, REC);
+    while (!usb_put(r, REC) && tud_cdc_connected() && !time_reached(until)) stdio_flush();
 }
 
 static void start_capture(void) {
@@ -214,6 +248,8 @@ static void stop_capture(void) {
     running = false;
     __dmb();
     while (!parked) tight_loop_contents();
+    __dmb();
+    bool left = !pio_sm_is_rx_fifo_empty(pio, sm[0]) || !pio_sm_is_rx_fifo_empty(pio, sm[1]);
     for (int i = 0; i < 2; i++) {
         pio_sm_clear_fifos(pio, sm[i]);
         pio_sm_restart(pio, sm[i]);
@@ -223,7 +259,7 @@ static void stop_capture(void) {
         send_ring();
         stdio_flush();
     }
-    send_record(time_us_32(), T_END, (lost_pending || tail != head) ? 1 : 0);
+    send_record(time_us_32(), T_END, (left || lost_pending || tail != head) ? 1 : 0);
     stdio_flush();
     gpio_put(PICO_DEFAULT_LED_PIN, 0);
 }
@@ -247,7 +283,6 @@ int main(void) {
     tsm[1] = pio_claim_unused_sm(tpio, true);
     multicore_launch_core1(core1_main);
 
-    uint32_t last_sent = 0;
     for (;;) {
         int c = getchar_timeout_us(running ? 0 : 1000);
         if (!running) {
@@ -255,7 +290,6 @@ int main(void) {
                 usb_raw(VERSION "\n", (int)strlen(VERSION) + 1);
             } else if (c == 's') {
                 start_capture();
-                last_sent = time_us_32();
             } else if (c == 't') {
                 testing = !testing;
                 if (testing) test_start(); else test_stop();
@@ -270,13 +304,7 @@ int main(void) {
             stop_capture();
             continue;
         }
-        uint32_t now = time_us_32();
-        if (send_ring()) {
-            last_sent = now;
-        } else if (now - last_sent >= 1000000 && head == tail && tud_cdc_write_available() >= REC) {
-            send_record(now, T_MARK, 0);               // keeps the host's clock across the 32-bit wrap
-            last_sent = now;
-        }
+        send_ring();
         stdio_flush();
     }
 }
