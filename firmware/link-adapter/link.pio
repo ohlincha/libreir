@@ -1,10 +1,12 @@
 ; Sally link adapter (version 2): a serial link of the transputer kind, idle low.
 ;   data byte:   1 1 d0 d1 d2 d3 d4 d5 d6 d7 0   (11 bits, LSB first)
 ;   acknowledge: 1 0                             (2 bits)
-; Both state machines run in the same PIO block: the receiver raises IRQ 0 when a data byte starts, and the
-; transmitter answers it with an acknowledgement on its own, as the PC's card did (0.2-0.5 us after the byte's start).
+; The receiver runs in PIO 0 and the transmitter in PIO 1 (together they need more than one block's 32 instructions).
+; When a data byte starts, the receiver raises IRQ 0 of the next block (RP2350), and the transmitter answers it with
+; an acknowledgement on its own, as the PC's card did (0.3-0.5 us after the byte's start).
+.pio_version 1
 
-; Receiver: the link sniffer's (8 PIO cycles per bit, 80 MHz at 10 Mbit/s), plus IRQ 0 for every data byte.
+; Receiver: the link sniffer's (8 PIO cycles per bit, 80 MHz at 10 Mbit/s), plus the IRQ for every data byte.
 ; Pushes one word per packet, bits 31..22: data byte 0 s d7..d0 (s = 1: stop bit high), acknowledge all ones.
 ; IN base and JMP pin = the input pin.
 .program link_rx
@@ -28,7 +30,7 @@ high:
     push noblock            ; 14
 .wrap                       ; 15: wait for the next rise
 data:
-    irq set 0               ; 13: acknowledge wanted (the transmitter sends it)
+    irq next set 0          ; 13: acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
 bits:
     nop [5]                 ; 14-19, 22-27, ...
     in pins, 1              ; 20, 28, ... 76: middle of d0 .. d7
@@ -67,6 +69,12 @@ data:
     pull noblock                ; the next word, or X (= 0) when there is none
     out y, 1
     jmp !y idle                 ; nothing to send
+    mov x, status               ; an acknowledgement wanted meanwhile? it goes first
+    jmp !x send
+    irq clear 0     side 1
+    nop             side 1
+    nop             side 0 [1]
+send:
     set y, 7        side 1      ; first bit (1)
     nop             side 1 [2]  ; ... and the second (1)
 bits:

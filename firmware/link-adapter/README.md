@@ -1,7 +1,7 @@
 # LibreIR link adapter (Raspberry Pi Pico 2)
 
 Replaces Sally's PC interface card: USB on one side, the bench's 9-pin link cable on the other. LibreIR speaks the
-bench's own dialogue through it. **Version 2, firmware 0.3: not yet run on a Pico or on the bench.**
+bench's own dialogue through it. **Version 2, firmware 0.4: not yet run on a Pico or on the bench.**
 
 - `DESIGN.md`: what the cable carries, the circuit, the parts, the firmware, LibreIR's side, the test plan.
 - `BUILD.md`: stage 1 on the line-probe board (one resistor and three wires).
