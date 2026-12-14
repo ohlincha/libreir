@@ -37,7 +37,8 @@ struct BoardFiles {
 };
 // Reads the files LibreIR needs from `folder` (names matched without regard to case). bench: the option-list file's
 // base name ("Ifs66vs"). processors: 84 for three slave processors (os2acq.t84). False with `why` naming what is missing.
-bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out, QString* why, int processors = 84);
+bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out, QString* why, int processors = 84,
+                    bool setupOnly = false);   // setupOnly: the set-up file alone (the link adapter needs no board files)
 // The firmware file whose header lists `version` (as the bench reports it, e.g. "UIB2.09"); empty if none.
 QString firmwareFor(const BoardFiles& f, const QString& version);
 QStringList firmwareVersions(const QByteArray& firmwareFile);   // the header's version lines

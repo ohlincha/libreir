@@ -686,9 +686,9 @@ std::unique_ptr<Bench> makeSallyBench(const QString& host, double simTimeScale, 
     const bool sim = host.endsWith("-sim", Qt::CaseInsensitive);
     BoardFiles files;
     QString why;
-    if (!readBoardFiles(folder, QStringLiteral("Ifs66vs"), &files, &why)) {
+    if (!readBoardFiles(folder, QStringLiteral("Ifs66vs"), &files, &why, 84, true)) {
         if (!sim) {
-            if (error) *error = folder.isEmpty() ? QStringLiteral("Sally needs the instrument files: choose their folder first.") : why;
+            if (error) *error = folder.isEmpty() ? QStringLiteral("Sally needs its set-up file: choose its folder first.") : why;
             return nullptr;
         }
         // the simulator without the owner's files: stand-ins of the same shape, and LibreIR's own lists

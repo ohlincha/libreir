@@ -30,7 +30,7 @@ QStringList matching(const QDir& dir, const QString& pattern) {
 }
 }  // namespace
 
-bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out, QString* why, int processors) {
+bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out, QString* why, int processors, bool setupOnly) {
     BoardFiles f;
     f.folder = folder;
     const QDir dir(folder);
@@ -44,12 +44,12 @@ bool readBoardFiles(const QString& folder, const QString& bench, BoardFiles* out
         f.bootName = boot.first();
         f.boot = readAll(dir.filePath(f.bootName));
     }
-    if (f.boot.size() < 2) missing << QStringLiteral("os2acq.t%1").arg(processors);
+    if (f.boot.size() < 2 && !setupOnly) missing << QStringLiteral("os2acq.t%1").arg(processors);
     for (const QString& n : matching(dir, QStringLiteral("pci*.*"))) {
         const QByteArray b = readAll(dir.filePath(n));
         if (!firmwareVersions(b).isEmpty()) f.firmware.insert(n, b);
     }
-    if (f.firmware.isEmpty()) missing << QStringLiteral("PCI*.* (board firmware)");
+    if (f.firmware.isEmpty() && !setupOnly) missing << QStringLiteral("PCI*.* (board firmware)");
     // the bench as set up on this PC (<bench>.nta: lists, laser wavenumber, calibration), else the plain lists (.nti)
     for (const QString& ext : {QStringLiteral(".nta"), QStringLiteral(".nti")}) {
         const QStringList opts = matching(dir, bench + ext);
