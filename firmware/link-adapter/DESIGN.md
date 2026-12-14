@@ -57,7 +57,7 @@ The **driver** for pin 1 depends on the stage:
   does, but Sally's actual receiver is not known. The bench's acknowledgement of our first byte shows at once
   whether it does.
 - **Stage 2 (if stage 1 is not read, and on the final board):** one gate of a 74AHCT125 at 5 V (VBUS). Its inputs
-  read 3.3 V as high (TTL levels); a 33–47 Ω series resistor goes at its output, close to the connector.
+  read 3.3 V as high (TTL levels); a 220 Ω series resistor goes at its output, close to the connector (47 Ω lost about 1 byte in 1000 through the cable loop on 12-14: the fast 5 V edges reflect; 220 Ω: no errors).
 
 The 220 Ω in stage 1 also limits the current to ~23 mA if a wrong pin is ever driven against 5 V. That is a fault
 limit, not a state to stay in: it is about twice the RP2350's rating per pin. The RP2350's inputs are 5 V-tolerant
@@ -96,7 +96,7 @@ goes onto the bench.
 | Raspberry Pi Pico 2 (RP2350; the firmware uses an RP2350-only PIO feature) | the probe board's Pico 2 H | 1 |
 | 74LVC245 (pin 2 in) | on the board | 1 |
 | 74AHCT125 (pin 1 out at 5 V; a spare gate could drive pin 9) | – | 1 |
-| Resistor 220 Ω (stage 1 series) / 47 Ω (after the 74AHCT125) | 1 | 1 |
+| Resistor 220 Ω (stage 1 series; after the 74AHCT125 in stage 2) | 1 | 1 |
 | Resistors 100 kΩ + 10 kΩ (pins 8 and 9 to the ADC) | on the board | 2 + 2 |
 | Resistors 10 kΩ, pull-downs on pins 1 and 2 | 2 | 2 |
 | DB-9 female (the bench cable plugs in) | the tap's female | 1 |
