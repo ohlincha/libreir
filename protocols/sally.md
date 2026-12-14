@@ -1,6 +1,6 @@
 # Sally: the protocol
 
-Sally is an older vacuum bench. The PC talks to an interface board in the bench over a 4-wire serial link
+Sally is an older vacuum bench. The PC talks to an interface board over a 4-wire serial link
 (two data lines and three control lines: reset, analyse, error). The board runs a program that the PC sends at
 connect time; that program, the bench firmware file and the bench's option lists come with the owner's copy of the
 vendor software, and LibreIR reads them from there (Instrument files…). LibreIR does not ship them.
@@ -138,6 +138,9 @@ LibreIR talks to the link through a USB link adapter (a microcontroller board wi
 lines, level-shifted to the bench's 5 V), not through the PC's old interface card. Frames over its USB serial port:
 see `src/core/sallylink.h`. Firmware: `firmware/link-adapter` (Pico or Pico 2, PIO link at 10 or 20 Mbit/s,
 loopback self-test); its pins and speed are a first guess until the logic-analyser recording.
+The recording (2026-12-14, *On the wire* below) shows that the cable to the bench carries text commands and raw
+detector values, not this protocol: the board is on the PC's card. The adapter must be redesigned to speak the
+cable's protocol, with LibreIR doing the board's work.
 
 ## Board answers in detail (board program run in an emulator, 2026-12-09)
 
@@ -199,3 +202,37 @@ A background and a sample (Sally's own experiment: double sided forward-backward
   phase points 1777. The gain switch gives SGP/SGW 3467/175 and +0x44 = 8; the fixed gain ×8 gives GNS 3 and
   acquisition +0x04 = 3. A background with a fixed gain starts `de 67 de`.
 - Not recorded: the start of the background's gain search (the recorder attached during it), Stop and Abort on the bench.
+
+## On the wire (logic analyser on Sally's cable, 2026-12-14)
+
+A passive tap on the 9-pin cable between the PC's interface card and the bench, sampled at 100 MHz, with the
+vendor software running and a recording of the card's traffic on the PC at the same time (Sally's clock ~8 min 20 s
+ahead of the analyser's). Listen only.
+
+**The cable does not carry the board protocol above.** No tag words, no board program and no polling appear on it.
+It carries the bench's text dialogue (the texts the board passes on in `e1`) and the raw detector values. So the
+board program runs on the PC's interface card, and the bench end speaks text (inferred). This changes the link
+adapter (below): to replace the card, LibreIR must do the board's work itself (commands as text, transform from the
+raw values).
+
+- Pins: 1 = PC → bench data, 2 = bench → PC data; 3, 4, 6, 7 ground. 5 not driven; 8 ≈ 4.6 V with the bench on;
+  9 ≈ 4.7–5 V with the PC on. 5, 8 and 9 did not change during any activity. Levels 0/5 V, idle low.
+- Transputer link at 10 Mbit/s: a byte is `1 1 d0…d7 0` (LSB first, 1.1 µs); the acknowledgement on the other line
+  is `1 0`. The bench acknowledges PC bytes ~1.5 µs after the stop bit (~8.4 µs for single control bytes); the PC
+  acknowledges bench bytes ~7 µs after (~0.5 µs during the data stream). The PC's high bits are short (70–80 ns)
+  with ringing: sample at 100 MHz (at 33–50 MHz they decode wrongly).
+- A command: PC `C8`, the text, `0D` (`C8 "TST" 0D`). The bench sends a single `00` when the command is done:
+  ~2.2 ms for `VSN`/`TST`, seconds for mechanical ones (`DTC=1` ~20 s, `SNR` 1.6–11 s). The PC answers `A8`
+  (~0.2 ms later); then the bench sends `STA` 0D `00` 0D `ANS` 0D reply 0D (`VSN` → `VSNI 66V/1.86`, `TST` →
+  `TST0`; `=` commands → `STA` 0D `00` 0D). Bench bytes ~22.7 µs apart.
+- Single PC bytes outside a command: `B3` once when the vendor software starts; `E0` at the end of each scan
+  (sometimes followed by `78`, meaning not known).
+- The data stream (pin 2): 16-bit little-endian values, the two bytes ~1.9 µs apart, one value every 49.7 µs at
+  `VEL` 10 kHz (98.8 µs at 5 kHz); in measurements and check signal alike.
+- A measurement: `TST`; 31 ms later `SNR=` the sample position; `SCL=…`; the stream with `E0` after each scan;
+  `SCL=2000` after the last scan. The scan count is not sent: only the length of the stream differs. Resolution
+  and velocity changes go out (`SAS`, `SCL`, `VEL`) with the next measurement. The first use after start sends
+  `VSN` and the whole set-up (`APT`, `CHN`, `DTC`, `LPF`, `SRC`, `VEL`, `GNS`, `SGP`, `SGW`, `XAS`, `SAS`, `SNR`,
+  `SCM`, `SCL`), each answered once its action is done.
+- Not captured: a whole `=` command on the wire (only the ends), the bench's power-up, a centreburst (the 4 ms
+  windows held only small values).
