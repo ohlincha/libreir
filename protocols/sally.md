@@ -219,16 +219,23 @@ raw values).
   9 ≈ 4.7–5 V with the PC on. 5, 8 and 9 did not change during any activity. Levels 0/5 V, idle low.
 - Transputer link at 10 Mbit/s: a byte is `1 1 d0…d7 0` (LSB first, 1.1 µs); the acknowledgement on the other line
   is `1 0`. The bench acknowledges PC bytes ~1.5 µs after the stop bit (~8.4 µs for single control bytes); the PC
-  acknowledges bench bytes ~7 µs after (~0.5 µs during the data stream). The PC's high bits are short (70–80 ns)
-  with ringing: sample at 100 MHz (at 33–50 MHz they decode wrongly).
+  acknowledges bench bytes ~7 µs after (in the data stream 0.5 µs after the byte's *start*, an overlapped
+  acknowledgement, so the bench can send the next byte straight on). The PC's high bits are short (70–80 ns) with
+  ringing spikes of 10–30 ns: drop spikes by time (≤30 ns), not by a sample count; then 33 MHz decodes as well as
+  100 MHz.
 - A command: PC `C8`, the text, `0D` (`C8 "TST" 0D`). The bench sends a single `00` when the command is done:
   ~2.2 ms for `VSN`/`TST`, seconds for mechanical ones (`DTC=1` ~20 s, `SNR` 1.6–11 s). The PC answers `A8`
   (~0.2 ms later); then the bench sends `STA` 0D `00` 0D `ANS` 0D reply 0D (`VSN` → `VSNI 66V/1.86`, `TST` →
   `TST0`; `=` commands → `STA` 0D `00` 0D). Bench bytes ~22.7 µs apart.
 - Single PC bytes outside a command: `B3` once when the vendor software starts; `E0` at the end of each scan
-  (sometimes followed by `78`, meaning not known).
-- The data stream (pin 2): 16-bit little-endian values, the two bytes ~1.9 µs apart, one value every 49.7 µs at
-  `VEL` 10 kHz (98.8 µs at 5 kHz); in measurements and check signal alike.
+  (sometimes followed by `78`, meaning not known). Checked with a second, independent decoder over all 50 clean
+  captures: every byte decodes with a good stop bit, and no other byte values occur.
+- The data stream (pin 2): signed 16-bit little-endian values, the two bytes back to back (1.10 µs start to start),
+  one value every 50.0 µs at `VEL` 10 kHz (100.2 µs at 5 kHz), i.e. two values per laser fringe; in measurements and
+  check signal alike. About 30 windows of 4–12 ms held only −91…+71, with the level shifting by up to ±70 from window
+  to window (interferogram wings; no centreburst caught).
+- The end of a scan: the stream stops; ~140 µs after the last value the PC sends `E0`, in 4 of 11 cases followed by
+  `78` ~30 µs later.
 - A measurement: `TST`; 31 ms later `SNR=` the sample position; `SCL=…`; the stream with `E0` after each scan;
   `SCL=2000` after the last scan. The scan count is not sent: only the length of the stream differs. Resolution
   and velocity changes go out (`SAS`, `SCL`, `VEL`) with the next measurement. The first use after start sends
