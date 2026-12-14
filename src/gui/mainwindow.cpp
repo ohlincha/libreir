@@ -1380,17 +1380,17 @@ QString MainWindow::instrumentName() const {
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
 
-// Sally's board program, firmware and the bench's lists come with the instrument's original software: the owner points
-// LibreIR at that folder once; nothing is copied or shipped.
+// Sally's set-up file (lists, laser) comes with the instrument's original software: the owner points LibreIR at that
+// folder once; nothing is copied or shipped.
 bool MainWindow::instrumentFilesDialog() {
     if (!m_session.isAdmin() && m_session.restricted()) {
         QMessageBox::information(this, "Instrument files", "The administrator sets up Sally's instrument files.");
         return false;
     }
     QMessageBox intro(QMessageBox::Information, "Sally's instrument files",
-                      "Sally needs three files from the instrument's original software on its PC: the interface "
-                      "board's program (os2acq.t84), the bench firmware (PCI*.0*) and the bench set-up (Ifs66vs.nta or "
-                      "Ifs66vs.nti). Choose the folder that holds them (the original software's program folder).",
+                      "Sally needs one file from the instrument's original software on its PC: the bench set-up "
+                      "(Ifs66vs.nta or Ifs66vs.nti), with its lists and laser. Choose the folder that holds it (the "
+                      "original software's program folder, or a copy of the file).",
                       QMessageBox::Ok | QMessageBox::Cancel, this);
     intro.button(QMessageBox::Ok)->setText("Choose folder…");
     if (intro.exec() != QMessageBox::Ok) return false;
@@ -1399,18 +1399,14 @@ bool MainWindow::instrumentFilesDialog() {
     if (dir.isEmpty()) return false;
     sally::BoardFiles f;
     QString why;
-    if (!sally::readBoardFiles(dir, "Ifs66vs", &f, &why)) {
+    if (!sally::readBoardFiles(dir, "Ifs66vs", &f, &why, 84, true)) {
         QMessageBox::warning(this, "Instrument files", why);
         return false;
     }
-    QStringList fw;
-    for (auto it = f.firmware.cbegin(); it != f.firmware.cend(); ++it)
-        fw << QStringLiteral("%1 (%2)").arg(it.key(), sally::firmwareVersions(it.value()).join(", "));
     m_settings->setValue("sally/files", dir);
     m_session.setSallyFiles(dir);
     QMessageBox::information(this, "Instrument files",
-                             QStringLiteral("Found in %1:\n\nBoard program: %2\nFirmware: %3\nBench set-up: %4")
-                                 .arg(QDir::toNativeSeparators(dir), f.bootName, fw.join("; "), f.optionsName));
+                             QStringLiteral("Found in %1:\n\nBench set-up: %2").arg(QDir::toNativeSeparators(dir), f.optionsName));
     return true;
 }
 
