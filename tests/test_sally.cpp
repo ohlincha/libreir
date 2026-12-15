@@ -394,9 +394,17 @@ private slots:
         // on Sally (its own set-up file: ABP 16193, laser 15798; double sided, 4 cm-1): SAS 4542, rounded down to even
         QCOMPARE(SallyBench::geometry(4, 16, true, 15798, 8097).start, 4542);
         // the gain switch on in the default experiment (window 1000): from point 2, 608 wide (seen)
-        const auto sw = SallyBench::geometry(4, 128, false, 15799.71, 7954, false, 1000);
+        const auto sw = SallyBench::geometry(4, 128, false, 15799.71, 7954, 2, 1000);
         QCOMPARE(sw.switchStart, 2);
         QCOMPARE(sw.switchWidth, 608);
+        // high limit 4000 on the cable (12-15): XAS 6, one value per 1.5 fringes: SAS 4542, 4738 values = SCL 7107,
+        // gain switch window 350 values from 2194 = SGP 3291, SGW 525
+        const auto third = SallyBench::geometry(4, 32, true, 15798, 8097, 3, 350);
+        QCOMPARE(third.start, 4542);
+        QCOMPARE(third.points, 4738);
+        QCOMPARE(third.fringes, 7107);
+        QCOMPARE(third.switchStart * 3 / 2, 3291);
+        QCOMPARE(third.switchWidth * 3 / 2, 525);
     }
 
     void blocksAsOnSally() {

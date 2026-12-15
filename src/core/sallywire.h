@@ -160,7 +160,7 @@ public:
     QVector<QPair<QString, QString>> checkSetup(const ScanSettings& s) const;
     // the single channel from co-added forward and backward sweeps (backward empty: one sweep); zpd: the forward
     // sweep's nominal zero path difference (-1: its largest point); gain: the amplifier's factor, divided out
-    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int perFringe,
+    static bool transform(const QVector<double>& forward, const QVector<double>& backward, double laser, int step,
                           int zpd, double gain, const ScanSettings& s, const FtOptions& ft, Spectrum* out, QString* error);
     // the gain switch: where a sweep's values jump by about the factor at the window's edges, the values outside
     // it are divided by the factor (the direction is checked on the data; returns the ratio found, 0 if none)
