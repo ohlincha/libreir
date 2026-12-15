@@ -60,8 +60,9 @@ def waiting(port):
     return struct.unpack("<I", frame(port, "A", reply=4))[0]
 
 
-def drain(port, quiet_ms=150, limit_s=30.0):
-    """Everything the bench sends until it has been quiet for quiet_ms."""
+def drain(port, quiet_ms=150, limit_s=30.0, until=None):
+    """Everything the bench sends until it has been quiet for quiet_ms (or, with until, has sent that ending).
+    The bench can pause over 100 ms inside one reply (Sally 12-15: '1' then '\\r' later)."""
     out = b""
     t_end = time.time() + limit_s
     last = time.time()
@@ -70,6 +71,8 @@ def drain(port, quiet_ms=150, limit_s=30.0):
         if n:
             out += receive(port, n, 100) or b""
             last = time.time()
+            if until is not None and out.endswith(until):
+                break
         elif (time.time() - last) * 1000 > quiet_ms:
             break
         else:
@@ -94,7 +97,7 @@ def command(port, text, wait_s=60.0):
     log("bench 00  (done)")
     if not send(port, b"\xa8"):
         return None
-    reply = drain(port, quiet_ms=150, limit_s=10)
+    reply = drain(port, quiet_ms=500, limit_s=10)
     parts = reply.split(b"\r")
     if len(parts) < 2 or parts[0] != b"STA":
         log(f"unexpected reply to {text}")
@@ -156,17 +159,17 @@ def main():
     log("step 4: the start-up exchange")
     time.sleep(0.3)
     send(port, b"\x88")
-    if drain(port, 100, 2) != b"1\r":
+    if drain(port, 500, 3, until=b"1\r") != b"1\r":
         stop("expected '1' after 88")
     time.sleep(0.2)
     send(port, b"\xd8")
-    if drain(port, 100, 2) != b"\xd8":
+    if drain(port, 500, 3, until=b"\xd8") != b"\xd8":
         stop("expected D8 after D8")
     time.sleep(0.1)
     send(port, b"\xe0")
     time.sleep(0.1)
     send(port, b"\xb0")
-    v = drain(port, 100, 2)
+    v = drain(port, 500, 3, until=b"\r\r")
     if not v.startswith(b"TC VSN"):
         stop("expected 'TC VSN ...' after B0")
     if last < 5:
