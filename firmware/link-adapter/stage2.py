@@ -89,9 +89,9 @@ for (l, r, col, yy) in (("-L", "-R", "#222", y(22)), ("+L", "+R", "#d32f2f", y(2
     for xx in (RAIL[l], RAIL[r]):
         o.append(f'<circle cx="{xx}" cy="{yy}" r="4" fill="{col}" stroke="#222"/>')
 t((x("e") + x("f")) / 2, y(22) + 1.25 * P, "join left and right rails: − to −, + to +", 11, weight="bold", fill="#d81b60")
-# 220 ohm b3 -> b10, output wire a10 -> main h48
-res(h("b3"), h("b10"), ["#d32f2f", "#d32f2f", "#8d5524"])
-t(x("b") + 14, y(7), "220 Ω", 10.5, "start", weight="bold")
+# 100 ohm b3 -> b10 (220 was too slow through Sally's cable, 12-15), output wire a10 -> main h48
+res(h("b3"), h("b10"), ["#7b4a2a", "#222222", "#7b4a2a"])
+t(x("b") + 14, y(7), "100 Ω", 10.5, "start", weight="bold")
 
 # 10 k ohm pull-down on 1A (c2 -> left - rail, landing between rows 3 and 4)
 res(h("c2"), (RAIL["-L"], (y(3) + y(4)) / 2), ["#7b4a2a", "#222222", "#f08c00"])
