@@ -282,7 +282,7 @@ private slots:
                 const int started = sim->scansStarted();
                 Spectrum sc;
                 QVERIFY2(b->measure(s, Bench::Run(), {}, stop, nullptr, &sc, &e), qPrintable(mode + ": " + e));
-                QCOMPARE(sim->settings().value("XAS"), QString(high > 7899 ? "2" : "4"));
+                QCOMPARE(sim->settings().value("XAS"), QString(high > 7899 ? "2" : "6"));   // 4000: XAS 6 (cable 12-15)
                 QCOMPARE(sim->scansStarted() - started, mode.endsWith('D') ? 2 : 3);
                 // the source's broad band peaks near 1900 cm-1 in the simulator
                 int at = 0;
@@ -455,7 +455,12 @@ private slots:
         QVERIFY(run > c.indexOf("GNS=0"));
         // the simulator's peak at gain 1 is ~1500 of 32768: gain x16 (step 4) brings it to about 0.73 of full scale
         QCOMPARE(sim->settings().value("GNS"), QString("4"));
-        QCOMPARE(sc.meta["gain"].toDouble(), 16.0);
+        QCOMPARE(sc.meta["gain"].toDouble(), 16.0);        // as recorded on the cable 12-15: after the search's TBW, TST TST again; the position not sent again
+        const int search = int(c.indexOf("TBW", c.indexOf("GNS=0")));
+        QCOMPARE(c.mid(search + 1, 2), (QStringList{"TST", "TST"}));
+        for (int i = search + 1; i < c.size(); ++i) QVERIFY2(!c[i].startsWith("SNR="), qPrintable(c[i]));
+        // the same gain step from the peak seen on Sally (128 at gain 1 -> GNS=7)
+        QCOMPARE(SallyBench::autoGain(128 / 32768.0, 9), 7);
     }
 
     void gainSwitchUndone() {

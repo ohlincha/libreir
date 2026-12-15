@@ -99,7 +99,7 @@ wanted high limit is above laser/2, see below).
 | VEL | scanner velocity (6 = 10 kHz) | 6 |
 | GNS | signal gain (0 while the automatic gain is found, then the gain chosen) | 0, 7 |
 | SGP, SGW | the gain switch's window: start and width in laser fringes (0 without the gain switch) | 0 |
-| XAS | 4 half laser (one point per fringe), 2 full laser (both zero crossings) and in the gain search | 4 |
+| XAS | 2 full laser (both zero crossings) and in the gain search, 4 half laser (one point per fringe), 6 a third (one point per 1.5 fringes; cable 12-15, high limit 4000) | 4 |
 | SAS | the scan start in laser fringes (below) | 7842 |
 
 ## A measurement (seen; the vendor software's order)
@@ -268,6 +268,11 @@ Check Signal, and backgrounds and samples at several settings. No byte was lost 
 - **Settings seen:** resolution 16 → `SGP=801`, `SAS=7208`, `SCL=1777`; 5 kHz → `VEL=4` (one value every 100 µs),
   10 kHz → `VEL=6`; aperture 6 mm → `APT=10` (8.7 s), normal → `APT=15`; sample gain 16 → `GNS=4` (sent only for
   the sample), 8 → `GNS=3`; changer positions `SNR=0/1/2`. Slow commands' replies come a character every ~6 ms.
+- **On the cable 12-15 (link sniffer, 22 runs):** `SNR` is sent only when the position changes. Automatic gain: the
+  search (`GNS=0`, `SCM=4`, 2000 fringes, `TBW`, one scan, `E0` twice ~0.1 s apart), then `TST TST` again and the
+  run's settings at the gain found (peak 128 at gain 1 → `GNS=7`). High limit 4000: `XAS=6`, values every 1.5 fringes
+  (`SGP=3291 SGW=525 SAS=4542 SCL=7107`, 4738 values). Resolution 1 double sided is refused by the vendor software
+  too. `E0 E0` follows every run end by 2–3 s (a timer; nothing during idle).
 - **No sample, so no signal:** every scan of the day held noise only (|value| < ~140, no centreburst), and so did
   the interferograms the software saved. That is normal here: Sally was set up for diffuse reflectance, with nothing
   in the accessory, so little light reached the detector.

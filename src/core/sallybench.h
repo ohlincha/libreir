@@ -55,11 +55,15 @@ public:
         int fringes = 0;        // acquisition +0x10: points per laser fringe counted (points / 2 with the full laser)
         int switchStart = 0, switchWidth = 0;   // the gain switch's window, in points (0 without a window)
     };
-    // startBase: (ABP + 1) / 2 from the set-up file; fullLaser: both laser zero crossings sampled (a wanted high limit
+    // startBase: (ABP + 1) / 2 from the set-up file; step: laser fringes per two values (1: both zero crossings, a
+    // wanted high limit above laser/2; 2: one value per fringe; 3: one per 1.5 fringes, a high limit up to laser/3)
     // above laser/2); switchWidth: the gain switch's window in points (0 = no gain switch)
     static Geometry geometry(double resolution, double phaseResolution, bool twoSided, double laser, int startBase = 7954,
-                             bool fullLaser = false, int switchWidth = 0);
+                             int step = 2, int switchWidth = 0);
     bool fullLaser(const ScanSettings& s) const;   // the wanted high limit is above laser/2
+    // the sampling step (geometry's step) for a wanted high limit: 1 above laser/2, 2 above laser/3, else 3 (XAS 2/4/6;
+    // XAS 6 seen on the cable 12-15 with high limit 4000; finer steps were never seen, so never sent)
+    int laserStep(const ScanSettings& s) const;
     static int interferogramPoints(double resolution, double laser);
     static int ftSize(int points);
     static int modeWord(const QString& mode);

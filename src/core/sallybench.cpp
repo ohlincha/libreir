@@ -175,27 +175,29 @@ bool SallyBench::validate(const ScanSettings& s, QString* why) const {
 
 // ---- the blocks (layouts: protocols/sally.md; values as the vendor software sent them)
 SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolution, bool twoSided, double laser,
-                                          int startBase, bool fullLaser, int switchWidth) {
+                                          int startBase, int step, int switchWidth) {
     // as the vendor software works it out (seen with lasers 15798 and 15799.71, resolutions 0.25 to 32, phase resolutions
     // 32 to 256, single and double sided, half and full laser): with the full laser (both zero crossings) every count
     // below is taken over 2 laser; n = 0.9 laser / resolution sampling points; the phase interferogram has
     // 1.8 laser / phase resolution points; a single-sided interferogram is n plus half the phase points, rounded down
     // to an even count; a double-sided one 2n.
-    const int k = fullLaser ? 2 : 1;
+    // step: laser fringes per two values (1 full laser, 2 half, 3 a third: XAS 2, 4, 6); k values per fringe
+    const double k = 2.0 / step;
     const double l = k * laser;
     Geometry g;
     const double n = 0.9 * l / resolution;
     const int base = int(std::floor(n));
     g.phasePoints = int(std::floor(1.8 * l / phaseResolution));
     g.points = twoSided ? 2 * base : 2 * int(std::floor((base + g.phasePoints / 2.0) / 2));
-    g.fringes = g.points / k;
+    g.fringes = g.points * step / 2;
     g.centre = twoSided ? -base : -(g.phasePoints / 2);
     // the start of acquisition, in laser fringes: half the set-up file's peak position (ABP; 7954 for 15907, 8097 for
     // 16193) less the points before the centre (0.9 laser / phase resolution single sided, n double sided), worked out
     // in points and rounded down to an even number (seen: 7954 - 3554.9 -> 4398, 8097 - 3554.55 -> 4542; full laser
     // 15908 - 7109.87 -> 8798 -> 4399, 16194 - 14218.2 -> 1974 -> 987)
     const double before = twoSided ? n : 0.9 * l / phaseResolution;
-    g.start = 2 * int(std::floor((k * startBase - before) / 2)) / k;
+    // (XAS 6, 12-15: 2/3 * 8097 - 2369.7 -> 3028 -> 4542)
+    g.start = 2 * int(std::floor((k * startBase - before) / 2)) * step / 2;
     // the gain switch's window: half its width before the centre, rounded down to even (seen: 7109.1 - 175 -> 6934,
     // 3554.55 - 300 -> 3254, 888.6 - 175 -> 712); a window that would start before point 2 starts there and keeps its
     // end (seen: 444.3 - 500 -> -56, so 2 and 942 wide; 111.09 - 500 -> -390, so 2 and 608 wide)
@@ -212,6 +214,10 @@ SallyBench::Geometry SallyBench::geometry(double resolution, double phaseResolut
 }
 
 bool SallyBench::fullLaser(const ScanSettings& s) const { return s.wantedHigh > laserFor(1) / 2; }
+
+int SallyBench::laserStep(const ScanSettings& s) const {
+    return s.wantedHigh > laserFor(1) / 2 ? 1 : s.wantedHigh > laserFor(1) / 3 ? 2 : 3;
+}
 
 int SallyBench::interferogramPoints(double resolution, double laser) { return geometry(resolution, 128, false, laser).points; }
 
@@ -298,7 +304,7 @@ SallyBench::Round SallyBench::runRound(const ScanSettings& s, bool sample, int g
     const int k = full ? 2 : 1;
     const double range = full ? laser : laser / 2;
     const int width = s.gainSwitch ? s.gainSwitchWidth : 0;
-    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser, m_laser.startBase(), full, width);
+    const Geometry geo = geometry(s.resolution, s.phaseResolution, twoSided, laser, m_laser.startBase(), full ? 1 : 2, width);
     auto bench = [&](const char* list, const QString& ours, int dflt) {
         const QString c = code(list, ours);
         return c.isEmpty() ? dflt : c.toInt();
