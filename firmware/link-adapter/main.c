@@ -28,6 +28,8 @@
 //                            acknowledgements, late acknowledgements (4 each)        -> 'e' status counts (16)
 //   'L' on (1)               internal loopback: the receiver listens to the output pin (1) or to the input (0),
 //                            for testing without the bench or a wire                 -> 'l' status
+//   'K'                      release: one acknowledgement out, as if a bench byte had arrived (for a bench
+//                            that waits for an acknowledgement we missed; never sent on its own) -> 'k' status
 //   'V'                      name and version                                        -> 'v' length (1) text
 //   status: 0 done, 1 timed out (no acknowledgement / not enough bytes: these stay waiting), 2 error
 #include <stdio.h>
@@ -48,8 +50,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.1 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.1)"
+#define VERSION "LibreIR link adapter 0.6.2 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.2)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -597,7 +599,7 @@ int main(void) {
         uint8_t p[8];
         gpio_put(PICO_DEFAULT_LED_PIN, 1);
         // fixed payload sizes; a frame with another length is skipped whole and answered with status 2
-        int want = c == 'R' ? 6 : (c == 'G' || c == 'L') ? 1 : (c == 'A' || c == 'X' || c == 'E' || c == 'V') ? 0 : -1;
+        int want = c == 'R' ? 6 : (c == 'G' || c == 'L') ? 1 : (c == 'A' || c == 'X' || c == 'E' || c == 'K' || c == 'V') ? 0 : -1;
         if (c != 'W' && (want < 0 || len != want)) {
             usb_skip(len);
             reply((char)(c | 0x20), 2, NULL, 0);
@@ -643,6 +645,11 @@ int main(void) {
                 rx_switch(p[0] ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
                 if (!p[0]) chip_on();           // a whole, valid frame for the cable: the driver on
                 reply('l', 0, NULL, 0);
+                break;
+            case 'K':
+                chip_on();                      // a whole, valid frame for the cable: the driver on
+                ptx->irq_force = 1u;            // IRQ 0 of PIO 1: the transmitter sends one acknowledgement
+                reply('k', 0, NULL, 0);
                 break;
             case 'V': {
                 uint8_t n = (uint8_t)strlen(VERSION);
