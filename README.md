@@ -5,7 +5,7 @@ link adapter (see *New in 0.9.0*), measures a
 background and samples, computes the spectrum from the interferograms on the PC (the same way the vendor software does), shows
 absorbance or %T, controls the vacuum, and saves every measurement. It also opens spectrometer, JCAMP-DX and CSV files.
 
-**Latest release: [0.9.3](https://github.com/ohlincha/libreir/releases/latest)** (14 December 2026): Sally through the new USB link adapter, with every acquisition mode and automatic gain (no interface card needed; untested on Sally itself). Installers for Windows, macOS and Linux.
+**Latest release: [0.9.4](https://github.com/ohlincha/libreir/releases/latest)** (15 December 2026): Sally's commands as recorded on its cable (high limits up to a third of the laser, automatic gain order, changer moves only when needed); the link adapter's start-up tested on Sally, measurements not yet. Installers for Windows, macOS and Linux.
 
 **Runs on Harry: 2026-12-02 (0.2.0) and 2026-12-08 (0.4.5): connect, Check Signal, background, samples, vent/evacuate; the data match the vendor software's.** Everything else
 is untested on real hardware, including everything new in 0.3.0 and the multi-user features of 0.4.0 and the

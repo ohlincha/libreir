@@ -665,9 +665,11 @@ bool SallyWireBench::startUp(QString* error) {
 bool SallyWireBench::connectBench(QJsonObject* identity, QString* error) {
     m_started = false;
     m_sent.clear();
-    double pin8 = 0;
-    if (!m_wire->pinVolts(8, &pin8, error)) return false;
-    if (pin8 < 3.0) return fail(error, QStringLiteral("Sally seems to be off (no voltage on the cable). Switch the bench on."));
+    // the bench drives one of the cable's sense lines high while it is on (12-14: pin 8 with the card; 12-15 on the
+    // adapter: the line the adapter reads as pin 9, ~4.8 V, floating ~1.4 V with the cable off): either will do
+    double pin8 = 0, pin9 = 0;
+    if (!m_wire->pinVolts(8, &pin8, error) || !m_wire->pinVolts(9, &pin9, error)) return false;
+    if (std::max(pin8, pin9) < 3.0) return fail(error, QStringLiteral("Sally seems to be off (no voltage on the cable). Switch the bench on."));
     if (!startUp(error)) return false;
     QString vsn;
     if (!command("VSN", &vsn, error)) return false;
