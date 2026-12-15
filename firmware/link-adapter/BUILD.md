@@ -89,7 +89,7 @@ Do these at Sally, with the bench off and USB unplugged while you change wires, 
 again and send `B3` once more.
 
 **Extra parts:** a half-size breadboard with power rails (the "small board"), a 74AHCT125N (DIP-14), a 1 kΩ
-(brown-black-red), a 220 Ω (red-red-brown; the one from e48–f48 will do), a 100 nF, jumper wires.
+(brown-black-red), a 100 Ω (brown-black-brown), a 100 nF, jumper wires.
 
 **Small board power, both steps:** wire **A**: a jumper from **i1** on the main board (row 1, the Pico's VBUS pin, 5 V; **not** the main board's 3V3 rail) to the small board's left
 **+ rail**, and wire **B** from the main board's **left outer GND rail** to its left **− rail**. The left and right rails of a
@@ -121,7 +121,7 @@ row *n* holds pin 15 − *n*).
 | 7 | GND | − rail (jumper a7 → − rail) |
 | 1 | 1OE (enable, active low) | − rail (jumper a1 → − rail) |
 | 2 | 1A (input) | wire **C** from a2 to the main board **b48** (GP15, via the a20 → a48 wire); 10 kΩ from c2 to the left − rail (1A low while the Pico restarts) |
-| 3 | 1Y (output) | 220 Ω from b3 to b10 (47 Ω lost bytes through the cable: its fast edges reflect); wire **D** from a10 to the main board **h48** |
+| 3 | 1Y (output) | **100 Ω** (brown-black-brown) from b3 to b10 (47 Ω lost bytes in the short loop; 220 Ω was too slow through Sally's cable on 12-15); wire **D** from a10 to the main board **h48** |
 | 5, 9, 12 | 2A, 3A, 4A (unused inputs) | − rail: jumpers a5, j6 and j3 → − rail |
 | 4, 10, 13 | 2OE, 3OE, 4OE (unused gates off) | + rail: jumpers a4, j5 and j2 → + rail |
 | – | 100 nF | i1 (pin 14's row) to − rail, close to the chip |
