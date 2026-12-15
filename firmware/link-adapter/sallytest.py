@@ -4,6 +4,8 @@
   python3 sallytest.py PORT            run every step, stop at the first surprise
   python3 sallytest.py PORT --step 3   stop after step 3
   python3 sallytest.py PORT --desk     on the desk, no bench: internal loopback (steps 1-3 only mean anything)
+  python3 sallytest.py PORT --release  the bench is stuck: send one acknowledgement (firmware 0.6.2+), log what
+                                       arrives in the next 2 s, and stop. Only by hand, never on its own.
 
 Only what the vendor software was seen to send at its start, plus the read-only VSN and TST:
   1  the adapter, and the voltages of cable pins 8 (bench on: ~4.6 V) and 9
@@ -136,6 +138,15 @@ def main():
     for pin in (8, 9):
         mv = struct.unpack("<H", frame(port, "G", bytes([pin]), 2))[0]
         log(f"cable pin {pin}: {mv / 1000:.2f} V")
+    if "--release" in a:
+        log("release: one acknowledgement")
+        frame(port, "X")
+        frame(port, "K")
+        time.sleep(2)
+        extra = drain(port, 50, 1)
+        errors(port)
+        log("bytes after the release: " + (show(extra) if extra else "none"))
+        return
     if last < 2:
         return
 
