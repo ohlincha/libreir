@@ -30,6 +30,7 @@
 //                            for testing without the bench or a wire                 -> 'l' status
 //   'K'                      release: one acknowledgement out, as if a bench byte had arrived (for a bench
 //                            that waits for an acknowledgement we missed; never sent on its own) -> 'k' status
+//                            (1: one was already due for a bench byte, so the two went out as one)
 //   'V'                      name and version                                        -> 'v' length (1) text
 //   status: 0 done, 1 timed out (no acknowledgement / not enough bytes: these stay waiting), 2 error
 #include <stdio.h>
@@ -648,8 +649,11 @@ int main(void) {
                 break;
             case 'K':
                 chip_on();                      // a whole, valid frame for the cable: the driver on
+            {
+                bool due = ptx->irq & 1u;       // a bench byte's acknowledgement not yet sent: they would merge
                 ptx->irq_force = 1u;            // IRQ 0 of PIO 1: the transmitter sends one acknowledgement
-                reply('k', 0, NULL, 0);
+                reply('k', due ? 1 : 0, NULL, 0);
+            }
                 break;
             case 'V': {
                 uint8_t n = (uint8_t)strlen(VERSION);

@@ -141,7 +141,9 @@ def main():
     if "--release" in a:
         log("release: one acknowledgement")
         frame(port, "X")
-        frame(port, "K")
+        port.write(b"K\0\0")
+        k = port.read(2)
+        log("release sent" if k == b"k\0" else f"release: adapter answered {k.hex(' ')} (1: merged with a due one)")
         time.sleep(2)
         extra = drain(port, 50, 1)
         errors(port)
