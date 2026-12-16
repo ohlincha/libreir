@@ -98,7 +98,9 @@ private slots:
         // the film's strongest bands come out where they were put
         double x, y;
         QVERIFY(strongestBand(ab, &x, &y, 650, 750));
-        QVERIFY2(std::abs(x - 698) < 4 && std::abs(y - 0.97) < 0.1, qPrintable(QStringLiteral("%1 %2").arg(x).arg(y)));
+        QVERIFY2(std::abs(x - 698) < 4 && y > 1.5, qPrintable(QStringLiteral("%1 %2").arg(x).arg(y)));   // a 38 um film: near opaque
+        QVERIFY(strongestBand(ab, &x, &y, 1560, 1640));   // an unsaturated band: its height as put
+        QVERIFY2(std::abs(x - 1601) < 3 && y > 0.4 && y < 0.7, qPrintable(QStringLiteral("%1 %2").arg(x).arg(y)));
         QVERIFY(strongestBand(ab, &x, &y, 1400, 1550));
         QVERIFY2(std::abs(x - 1493) < 4, qPrintable(QString::number(x)));
         // vacuum: vent the sample room

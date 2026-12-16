@@ -1,4 +1,5 @@
 #include "core/harry.h"
+#include "core/simspectrum.h"
 
 #include "core/ft.h"
 #include "core/trafficlog.h"
@@ -1152,26 +1153,6 @@ QByteArray HarrySimulator::statPage() {
             rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
 }
 
-// A synthetic single channel: a warm source through KBr onto a DLaTGS detector, with CO2 and water lines; with the
-// sample in, a polystyrene-like film.
-static double simBackground(double w) {
-    if (w < 350 || w > 7600) return 0;
-    double s = 0.069 * std::exp(-std::pow((w - 1900) / 1700, 2)) * (1 - std::exp(-(w - 350) / 120));
-    s *= 1 - 0.55 * std::exp(-std::pow((w - 2349) / 12, 2)) - 0.25 * std::exp(-std::pow((w - 667) / 6, 2));
-    for (double c : {1508.0, 1540.0, 1653.0, 1696.0, 3735.0, 3755.0, 3853.0})   // a little water vapour
-        s *= 1 - 0.06 * std::exp(-std::pow((w - c) / 3, 2));
-    return std::max(0.0, s);
-}
-static double simAbsorbance(double w) {
-    struct B { double c, a, hw; };
-    static const B bands[] = {{3082, .12, 7}, {3060, .25, 7}, {3026, .38, 7}, {2923, .48, 12}, {2850, .2, 10},
-                              {1601, .22, 4}, {1583, .08, 4}, {1493, .55, 5}, {1452, .5, 6}, {1069, .1, 5},
-                              {1028, .18, 4}, {906, .08, 5}, {757, .65, 6}, {698, .95, 7}, {540, .3, 8}};
-    double a = 0.02 + 0.08 * std::pow(w / 4000, 2);   // scattering: a baseline rising to high wavenumber, as films have
-    for (const B& b : bands) a += b.a / (1 + std::pow((w - b.c) / b.hw, 2));
-    return a;
-}
-
 void HarrySimulator::keepFile(int n, const ScanSettings& s, int kind) {
     m_files[n] = s;
     m_fileSample[n] = m_sample;
@@ -1202,11 +1183,13 @@ QByteArray HarrySimulator::resultFile(int n) {
     int N = 1;
     while (N < len) N <<= 1;
     const double apt = s.apertureUm >= 8000 ? 1.0 : 0.31;
+    // air left in the beam: Harry's optics bench holds most of the path, the sample compartment the rest; Selene has no vacuum
+    auto left = [](int code) { return (code & 0xff) == 2 && !(code & 0x100) ? 0.003 : 1.0; };
+    const double air = m_model == BenchModel::Selene ? 1.0 : 0.7 * left(m_vacBench) + 0.3 * left(m_vacSample);
+    const QVector<double> sc1 = sim::singleChannel(N / 2, 2 * lwn / N, sample, air);
     QVector<cplx> y(N, cplx(0));
     for (int k = 1; k < N / 2; ++k) {
-        const double w = k * 2 * lwn / N;
-        double v = simBackground(w) * apt;
-        if (sample) v *= std::pow(10.0, -simAbsorbance(w));
+        const double v = 0.069 * sc1[k] * apt;
         y[k] = v;
         y[N - k] = v;
     }
@@ -1229,9 +1212,8 @@ QByteArray HarrySimulator::resultFile(int n) {
     if (singleChannel(ifg, p, &sc, &e)) {
         double want = 0, got = 0;
         for (int i = 0; i < sc.size(); ++i) {
-            double v = simBackground(sc.x[i]) * apt;
-            if (sample) v *= std::pow(10.0, -simAbsorbance(sc.x[i]));
-            want += v;
+            const int b = int(std::lround(sc.x[i] / (2 * lwn / N)));
+            want += b > 0 && b < sc1.size() ? 0.069 * sc1[b] * apt : 0.0;
             got += sc.y[i];
         }
         const float k = got > 0 ? float(want / got / csf) : 1.0f;
