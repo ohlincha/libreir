@@ -2,8 +2,10 @@
 ;   data byte:   1 1 d0 d1 d2 d3 d4 d5 d6 d7 0   (11 bits, LSB first)
 ;   acknowledge: 1 0                             (2 bits)
 ; The receiver runs in PIO 0 and the transmitter in PIO 1 (together they need more than one block's 32 instructions).
-; When a data byte starts, the receiver raises IRQ 0 of the next block (RP2350), and the transmitter answers it with
-; an acknowledgement on its own, as the PC's card did (0.3-0.5 us after the byte's start).
+; When a data byte has been read (after its stop bit), the receiver raises IRQ 0 of the next block (RP2350), and the
+; transmitter answers it with an acknowledgement on its own. 0.6.3: after the byte, not during it (the PC's card
+; acknowledged 0.3-0.5 us after the byte's start; our acknowledgement's edges on pin 1 then flipped bits 2-3 of the
+; byte arriving on pin 2 at Sally, 12-16). The sender waits for the acknowledgement, so later is allowed.
 .pio_version 1
 
 ; Receiver: the link sniffer's (8 PIO cycles per bit, 80 MHz at 10 Mbit/s), plus the IRQ for every data byte.
@@ -25,32 +27,32 @@ q1:
     jmp rise                ;    a spike
 high:
     set y, 7 [6]            ; 5-11
-    jmp pin data            ; 12: middle of the second bit, 1 = data byte, 0 = acknowledge
-    in x, 10                ; 13
-    push noblock            ; 14
-.wrap                       ; 15: wait for the next rise
+    jmp pin data [1]        ; 12-13: middle of the second bit, 1 = data byte, 0 = acknowledge
+    in x, 10                ; 14
+    push noblock            ; 15
+.wrap                       ; 16: wait for the next rise
 data:
-    irq next set 0          ; 13: acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
 bits:
     nop [5]                 ; 14-19, 22-27, ...
     in pins, 1              ; 20, 28, ... 76: middle of d0 .. d7
     jmp y-- bits            ; 21, ... 77
     nop [2]                 ; 78-80
     jmp pin s2              ; 81: stop bit (80-88) high? look again
-    in null, 2              ; 82
-    push noblock            ; 83
-    jmp rise                ; 84 -> wait for the next rise from 85
+ok:
+    in null, 2              ; 82 (from s2: 86)
+    push noblock            ; 83 (87)
+    irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
+    jmp rise                ; 85 (89) -> wait for the next rise (the sender waits for our acknowledgement)
 s2:
     nop [1]                 ; 82-83
     jmp pin bad             ; 84: still high: a broken frame
-    in null, 2              ; 85
-    push noblock            ; 86
-    jmp rise                ; 87 -> from 88
+    jmp ok                  ; 85: low: a good byte after all
 bad:
     in x, 1                 ; 85: s = 1
     in null, 1              ; 86
     push noblock            ; 87
-    jmp start               ; 88: wait for the line to go low first
+    irq next set 0          ; 88: acknowledge (as before 0.6.3: every data byte is acknowledged)
+    jmp start               ; 89: wait for the line to go low first
 
 ; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
 ; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0

@@ -112,8 +112,10 @@ PIO blocks, because together they need 46 instructions and a block holds 32:
 - **RX (pin 2), PIO 0:** the link sniffer's receiver (`../link-sniffer/sniff.pio`, 8 cycles per bit,
   spike-proof, stop bit checked). At cycle 13 of every data byte it raises IRQ 0 of PIO 1: "acknowledge wanted".
 - **TX (pin 1), PIO 1:** 2 cycles per bit, in a loop:
-  1. If IRQ 0 is raised: clear it and send `1 0` (an acknowledgement). This starts ~0.3–0.5 µs after the bench's
-     byte began, as the card's does.
+  1. If IRQ 0 is raised: clear it and send `1 0` (an acknowledgement). Since 0.6.3 this starts right after the
+     bench's byte has ended (~1.1 µs after it began). The card acknowledged 0.3–0.5 µs in; at Sally (12-16) our
+     acknowledgement's edges on pin 1 then flipped bits 2–3 (0→1) of the byte arriving on pin 2. The sender waits for
+     the acknowledgement, so a later one is allowed.
   2. Else, if a word waits in the TX FIFO: check IRQ 0 once more (an acknowledgement still goes first), then send
      the byte (`1 1 d0…d7 0`).
   3. An acknowledgement wanted while our own byte is on the wire goes out right after its stop bit, up to ~1.7 µs
