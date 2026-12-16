@@ -51,8 +51,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.4 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.4)"
+#define VERSION "LibreIR link adapter 0.6.4b (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.4b)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
