@@ -294,6 +294,10 @@ void WireSimulator::command(const QString& text) {
         status = "01";   // not a command the bench was seen to take
     }
     queue(QByteArray(1, 0), ms);
+    if (key == m_fault14) {   // as recorded 12-15/16: the setting's own name, then 14
+        m_pendingReply = key.toLatin1() + "\r14\r";
+        return;
+    }
     m_pendingReply = "STA\r" + status + "\r" + (answer.isEmpty() ? QByteArray() : "ANS\r" + answer + "\r");
 }
 
@@ -564,6 +568,8 @@ bool SallyWireBench::drain(int quietMs, QString* error) {
 }
 
 bool SallyWireBench::command(const QString& text, QString* answer, QString* error, int waitMs) {
+    if (m_halted)
+        return fail(error, QStringLiteral("Sally reported a fault (status 14). Switch the bench off and on, then connect again."));
     if (answer) answer->clear();
     int stray = 0;   // a byte left over from a scan (one 0xff was recorded after a check-signal scan) would be read as the answer
     if (!m_wire->waiting(&stray, error)) return false;
@@ -604,9 +610,9 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     };
     QByteArray sta, status, ans, reply;
     if (!line({}, &sta) || !line({}, &status)) return false;
-    // the bench may answer a setting with its own name and a code instead of STA: "APT 0D 14 0D" (recorded 12-15 with the
-    // vendor software, for APT, CHN and SNR; the vendor software waited 1 s and went on, and the scans that followed
-    // were good)
+    // the bench may answer a setting with its own name and a code instead of STA: "APT 0D 14 0D" (12-15, 12-16: APT, CHN,
+    // SNR). Status 14 is a bench fault: the vendor software then refused to work too, and only switching the bench off
+    // and on cleared it. We stop at once and send nothing more (Andy, 2026-12-16).
     const QByteArray key = text.section('=', 0, 0).toLatin1();
     const bool named = sta == key;
     if (sta != "STA" && !named) return failLog(error, garbled, text + ": reply began '" + QString::fromLatin1(sta) + "'");
@@ -620,11 +626,15 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     }
     if (m_log) m_log->data("in", sta + "|" + status + (ans.isEmpty() ? QByteArray() : "|ANS|" + reply));
     if (answer) *answer = QString::fromLatin1(reply);
-    if (named && status == "14" && (key == "APT" || key == "CHN" || key == "SNR")) {
-        if (m_log) m_log->note(QStringLiteral("Sally: %1 answered 14; going on after 1 s, as the vendor software does").arg(QString::fromLatin1(key)));
-        QThread::msleep(m_wire->isSimulated() ? 1 : 1000);
-        m_unconfirmed = true;   // not taken as set: sent again next time
-        return true;
+    if (status == "14") {
+        m_halted = true;
+        m_greeted.remove(m_wire->describe());   // after the bench is switched off and on: greet it again
+        QMutexLocker l(&m_healthMx);
+        m_answers << QStringLiteral("Bench fault (status 14)");
+        l.unlock();
+        return failLog(error, QStringLiteral("Sally reports a fault (status 14) and will not move %1. Nothing more is sent. "
+                                             "Note the bench's display, switch the bench off and on, then connect again.").arg(whatOf(text)),
+                       QStringLiteral("%1 -> status 14: halted").arg(text));
     }
     if (status != "00") {
         QMutexLocker l(&m_healthMx);
@@ -681,7 +691,13 @@ bool SallyWireBench::connectBench(QJsonObject* identity, QString* error) {
     double pin8 = 0, pin9 = 0;
     if (!m_wire->pinVolts(8, &pin8, error) || !m_wire->pinVolts(9, &pin9, error)) return false;
     if (std::max(pin8, pin9) < 3.0) return fail(error, QStringLiteral("Sally seems to be off (no voltage on the cable). Switch the bench on."));
-    if (!startUp(error)) return false;
+    m_halted = false;
+    // the start-up exchange once per program start and adapter, as the vendor software does once per start (not at every
+    // connect: 12-15/16 we sent it ~7 times a day)
+    if (m_wire->isSimulated() || !m_greeted.contains(m_wire->describe())) {   // each simulator is a fresh bench
+        if (!startUp(error)) return false;
+        if (!m_wire->isSimulated()) m_greeted.insert(m_wire->describe());
+    }
     QString vsn;
     if (!command("VSN", &vsn, error)) return false;
     if (vsn.isEmpty()) return failLog(error, QStringLiteral("Sally's start-up reply was not the expected one. Switch the bench off and on, then connect again."), "VSN: no answer");

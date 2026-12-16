@@ -18,6 +18,7 @@
 // file (SallyBench, whose lists, codes and geometry this class reuses).
 #include "core/sallybench.h"
 
+#include <QSet>
 #include <QElapsedTimer>
 #include <QMap>
 #include <QVector>
@@ -97,6 +98,7 @@ public:
     bool sampleIn() const { return m_sample; }
     void setStartBase(int base) { m_base = base; }   // the set-up file's (ABP + 1) / 2: where scans put the centreburst
     void setStray(bool on) { m_stray = on; }         // a 0xff after each scan's end (as once recorded)
+    void setFault14(const QString& key) { m_fault14 = key; }   // tests: this setting is answered "KEY 14" (bench fault)
     void setScanCut(int percent) { m_cut = percent; }   // tests: scans stop after this share of their values (0: none come; 100: whole)
     QMap<QString, QString> settings() const { return m_params; }   // what the bench was told (tests)
     QStringList commands() const { return m_commands; }            // every command text, in order (tests)
@@ -108,6 +110,7 @@ private:
         QByteArray bytes;
         qint64 readyMs;   // the simulated time at which the whole chunk has arrived
     };
+    QString m_fault14;
     qint64 now() const { return m_clock.elapsed(); }
     void queue(const QByteArray& b, double delayMs);
     void command(const QString& text);
@@ -186,7 +189,9 @@ private:
     int m_switchSeen = 0;   // 1: the bench was seen amplifying the wings, -1: seen not to, 0: not known yet
     std::unique_ptr<sally::Wire> m_wire;
     QMap<QString, QString> m_sent;   // the bench's settings as last confirmed
-    bool m_unconfirmed = false;      // the last command was answered 14 (gone on, not confirmed)
+    bool m_unconfirmed = false;      // a setting not confirmed: sent again next time
+    bool m_halted = false;           // the bench answered status 14: send nothing until reconnected after a power cycle
+    static inline QSet<QString> m_greeted;   // links given the start-up exchange since this program started
     QString m_benchVersion, m_check;
     QStringList m_answers;           // guarded by m_healthMx: self-test answers and refused settings
     QString m_simFaultText;          // guarded by m_healthMx

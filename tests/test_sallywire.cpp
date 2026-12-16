@@ -348,6 +348,23 @@ private slots:
         QCOMPARE(sim->settings().value("GNS"), QString("4"));   // x16, as recorded
     }
 
+    // status 14 (a bench fault, 12-15/16): stop at once, send nothing more, until connected again
+    void fault14Halts() {
+        WireSimulator* sim = nullptr;
+        auto b = bench(&sim);
+        QString e;
+        QVERIFY2(b->connectBench(nullptr, &e), qPrintable(e));
+        sim->setFault14("APT");
+        ScanSettings s = b->defaults();
+        std::atomic_bool stop{false};
+        QVERIFY(!b->checkSignal(s, {}, stop, 1, &e));
+        QVERIFY2(e.contains("status 14"), qPrintable(e));
+        const int sent = int(sim->commands().size());
+        QCOMPARE(sim->commands().last().section('=', 0, 0), QString("APT"));
+        QVERIFY(!b->checkSignal(s, {}, stop, 1, &e));
+        QCOMPARE(int(sim->commands().size()), sent);   // nothing more sent
+    }
+
     // today's whole recorded session (2026-12-14, the link sniffer): the same settings in the same order must give
     // exactly the commands the vendor software sent (the simulator passes its self-test at once: TST twice, not 4x)
     void replayRecordedSession() {

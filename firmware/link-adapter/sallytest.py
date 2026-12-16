@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """First contact with Sally through the link adapter (DESIGN.md, test plan steps 3-6). Needs pyserial.
 
-  python3 sallytest.py PORT            run every step, stop at the first surprise
+  python3 sallytest.py PORT            the adapter, listen, then VSN and TST only (the bench already greeted)
+  python3 sallytest.py PORT --first    the first run after the adapter meets the bench (power-up): also steps 3-5,
+                                       the start-up exchange, which the vendor software sends once per start
   python3 sallytest.py PORT --step 3   stop after step 3
   python3 sallytest.py PORT --desk     on the desk, no bench: internal loopback (steps 1-3 only mean anything)
   python3 sallytest.py PORT --release  the bench is stuck: send one acknowledgement (firmware 0.6.2+), log what
-                                       arrives in the next 2 s, and stop. Only by hand, never on its own.
+                                       arrives in the next 2 s, and stop. Only by hand, with André's OK.
 
 Only what the vendor software was seen to send at its start, plus the read-only VSN and TST:
   1  the adapter, and the voltages of cable pins 8 (bench on: ~4.6 V) and 9
   2  listen: nothing should arrive by itself
-  3  one byte (B3): the bench must acknowledge it
-  4  the start-up exchange: 88 -> "1", D8 -> D8, E0, B0 -> "TC VSN 1.86"
-  5  the first command: CHK501=0 -> "CHK490,..."
+  3  one byte (B3): the bench must acknowledge it                 (--first only)
+  4  the start-up exchange: 88 -> "1", D8 -> D8, E0, B0 -> "TC VSN 1.86"  (--first only)
+  5  the first command: CHK501=0 -> "CHK490,..."              (--first only)
   6  VSN -> "VSNI 66V/1.86", TST -> "TST0"
+Stops at the first status 14: no retry (see the Sally checklist). Never sends 98, 80, 90, MIN, END or RST.
 Every byte both ways goes to sallytest-<date>-<time>.log next to this script.
 """
 import os
@@ -107,6 +110,9 @@ def command(port, text, wait_s=60.0):
     status = parts[1].decode(errors="replace")
     answer = parts[3].decode(errors="replace") if len(parts) > 3 and parts[2] == b"ANS" else ""
     log(f"{text}: status {status}" + (f", answer {answer}" if answer else ""))
+    if status == "14":
+        stop(f"status 14 after {text}. Send nothing more; follow the Sally checklist (photograph, MST in the vendor "
+             "software's command window, power cycle).")
     return status, answer
 
 
@@ -119,6 +125,36 @@ def errors(port):
 def stop(why):
     log("STOP: " + why)
     sys.exit(1)
+
+
+def startup(port, last):
+    """Steps 4-5: the start-up exchange (once per power-up, as the vendor software does once per start)."""
+    log("step 4: the start-up exchange")
+    time.sleep(0.3)
+    send(port, b"\x88")
+    if drain(port, 500, 3, until=b"1\r") != b"1\r":
+        stop("expected '1' after 88")
+    time.sleep(0.2)
+    send(port, b"\xd8")
+    if drain(port, 500, 3, until=b"\xd8") != b"\xd8":
+        stop("expected D8 after D8")
+    time.sleep(0.1)
+    send(port, b"\xe0")
+    time.sleep(0.1)
+    send(port, b"\xb0")
+    v = drain(port, 500, 3, until=b"\r\r")
+    if not v.startswith(b"TC VSN"):
+        stop("expected 'TC VSN ...' after B0")
+    if last < 5:
+        return False
+
+    log("step 5: the first command, CHK501=0")
+    r = command(port, "CHK501=0")
+    if not r or r[0] != "00":
+        stop("CHK501=0 not answered as expected")
+    if last < 6:
+        return False
+    return True
 
 
 def main():
@@ -161,37 +197,17 @@ def main():
         log("bytes arrived without being asked for (see above)")
     if last < 3:
         return
+    first = "--first" in a
+    if not first:
+        log("steps 3-5 skipped: the start-up exchange is sent once per power-up (--first)")
 
-    log("step 3: one byte, B3")
-    if not send(port, b"\xb3"):
-        stop("the bench did not acknowledge B3. See DESIGN.md step 4: first pin 9 high (BUILD.md 6a), then stage 2.")
-    errors(port)
-    if last < 4:
-        return
-
-    log("step 4: the start-up exchange")
-    time.sleep(0.3)
-    send(port, b"\x88")
-    if drain(port, 500, 3, until=b"1\r") != b"1\r":
-        stop("expected '1' after 88")
-    time.sleep(0.2)
-    send(port, b"\xd8")
-    if drain(port, 500, 3, until=b"\xd8") != b"\xd8":
-        stop("expected D8 after D8")
-    time.sleep(0.1)
-    send(port, b"\xe0")
-    time.sleep(0.1)
-    send(port, b"\xb0")
-    v = drain(port, 500, 3, until=b"\r\r")
-    if not v.startswith(b"TC VSN"):
-        stop("expected 'TC VSN ...' after B0")
-    if last < 5:
-        return
-
-    log("step 5: the first command, CHK501=0")
-    r = command(port, "CHK501=0")
-    if not r or r[0] != "00":
-        stop("CHK501=0 not answered as expected")
+    if first:
+        log("step 3: one byte, B3")
+        if not send(port, b"\xb3"):
+            stop("the bench did not acknowledge B3. See DESIGN.md step 4: first pin 9 high (BUILD.md 6a), then stage 2.")
+        errors(port)
+        if last < 4 or not startup(port, last):
+            return
     if last < 6:
         return
 
@@ -206,6 +222,8 @@ def main():
         if r[1] == "TST0":
             break
         time.sleep(0.4)
+    else:
+        stop(f"TST never read TST0 (last {r[1]}): send no motor command")
     errors(port)
     log("ALL STEPS PASSED: the adapter talks to the bench. Log: " + name)
 
