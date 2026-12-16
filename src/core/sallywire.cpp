@@ -604,7 +604,12 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     };
     QByteArray sta, status, ans, reply;
     if (!line({}, &sta) || !line({}, &status)) return false;
-    if (sta != "STA") return failLog(error, garbled, text + ": reply began '" + QString::fromLatin1(sta) + "'");
+    // the bench may answer a setting with its own name and a code instead of STA: "APT 0D 14 0D" (recorded 12-15 with the
+    // vendor software, for APT, CHN and SNR; the vendor software waited 1 s and went on, and the scans that followed
+    // were good)
+    const QByteArray key = text.section('=', 0, 0).toLatin1();
+    const bool named = sta == key;
+    if (sta != "STA" && !named) return failLog(error, garbled, text + ": reply began '" + QString::fromLatin1(sta) + "'");
     QByteArray next;
     bool none = false;
     if (m_wire->receive(1, &next, m_wire->isSimulated() ? 5 : 150, nullptr, &none)) {   // an ANS follows
@@ -613,8 +618,13 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     } else if (!none) {
         return false;   // the adapter's own message
     }
-    if (m_log) m_log->data("in", "STA|" + status + (ans.isEmpty() ? QByteArray() : "|ANS|" + reply));
+    if (m_log) m_log->data("in", sta + "|" + status + (ans.isEmpty() ? QByteArray() : "|ANS|" + reply));
     if (answer) *answer = QString::fromLatin1(reply);
+    if (named && status == "14" && (key == "APT" || key == "CHN" || key == "SNR")) {
+        if (m_log) m_log->note(QStringLiteral("Sally: %1 answered 14; going on after 1 s, as the vendor software does").arg(QString::fromLatin1(key)));
+        QThread::msleep(m_wire->isSimulated() ? 1 : 1000);
+        return true;
+    }
     if (status != "00") {
         QMutexLocker l(&m_healthMx);
         m_answers << QStringLiteral("Refused: %1").arg(whatOf(text));
