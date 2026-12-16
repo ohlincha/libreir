@@ -43,7 +43,11 @@ ok:
     in null, 2              ; 82 (from s2: 86)
     push noblock            ; 83 (87)
     irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
-    jmp rise                ; 85 (89) -> wait for the next rise (the sender waits for our acknowledgement)
+    wait 1 irq 1            ; 0.6.5: deaf until our acknowledgement is over (the transmitter sets IRQ 1 here
+                            ; 100 ns after its fall): its edges on pin 1 reached pin 2 at Sally and were taken for
+                            ; a start (12-16: one stray acknowledgement, then a scan stopped). The bench cannot
+                            ; start its next byte before it has seen our acknowledgement's 0.
+    jmp rise                ; -> wait for the next rise (the sender waits for our acknowledgement)
 s2:
     nop [1]                 ; 82-83
     jmp pin bad             ; 84: still high: a broken frame
@@ -53,7 +57,8 @@ bad:
     in null, 1              ; 86
     push noblock            ; 87
     irq next set 0          ; 88: acknowledge (as before 0.6.3: every data byte is acknowledged)
-    jmp start               ; 89: wait for the line to go low first
+    wait 1 irq 1            ; until it is over (0.6.5)
+    jmp start               ; wait for the line to go low first
 
 ; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
 ; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0
@@ -67,6 +72,7 @@ idle:
     irq clear 0     side 1      ; acknowledge: 1 ...
     nop             side 1
     nop             side 0 [1]  ; ... 0
+    irq prev set 1              ; 0.6.5: over, 100 ns after the fall: the receiver (PIO 0) listens again
     jmp idle
 data:
     pull noblock                ; the next word, or X (= 0) when there is none
@@ -77,6 +83,7 @@ data:
     irq clear 0     side 1
     nop             side 1
     nop             side 0 [1]
+    irq prev set 1              ; (0.6.5, as above)
 send:
     set y, 7        side 1      ; first bit (1)
     nop             side 1 [2]  ; ... and the second (1)

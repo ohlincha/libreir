@@ -51,8 +51,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.4b (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.4b)"
+#define VERSION "LibreIR link adapter 0.6.5 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.5)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -652,6 +652,10 @@ int main(void) {
             {
                 bool due = ptx->irq & 1u;       // a bench byte's acknowledgement not yet sent: they would merge
                 ptx->irq_force = 1u;            // IRQ 0 of PIO 1: the transmitter sends one acknowledgement
+                if (!due) {                     // 0.6.5: the receiver was not waiting for this one's end: clear
+                    busy_wait_us(2);            // its "acknowledgement over" (IRQ 1 of PIO 0) so the next wait
+                    prx->irq = 1u << 1;         // is a real one
+                }
                 reply('k', due ? 1 : 0, NULL, 0);
             }
                 break;
