@@ -17,16 +17,20 @@ start:
     wait 0 pin 0
 .wrap_target
 rise:
-    wait 1 pin 0            ; cycle 0: the rise
-    nop                     ; 1
-    jmp pin q1              ; 2: still high?
-    jmp rise                ;    a spike (the line was low just now)
+    wait 1 pin 0 [1]        ; cycle 0: the rise (1)
+    jmp pin q1 [1]          ; 2: still high? (3)
+    jmp rise                ; 4: a spike (the line was low just now)
 q1:
-    nop                     ; 3
-    jmp pin high            ; 4: still high?
+    jmp pin q2 [1]          ; 4: still high? (5)
     jmp rise                ;    a spike
+q2:
+    jmp pin q3 [1]          ; 6: still high? (7)
+    jmp rise                ;    a spike
+q3:
+    jmp pin high            ; 8: still high? 0.6.4: a start must stay high 100 ns (was 50 ns), so that a spike
+    jmp rise                ;    from our own acknowledgement on pin 1 is not taken for one
 high:
-    set y, 7 [6]            ; 5-11
+    set y, 7 [2]            ; 9-11
     jmp pin data [1]        ; 12-13: middle of the second bit, 1 = data byte, 0 = acknowledge
     in x, 10                ; 14
     push noblock            ; 15
