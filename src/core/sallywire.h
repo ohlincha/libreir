@@ -186,6 +186,7 @@ private:
     int m_switchSeen = 0;   // 1: the bench was seen amplifying the wings, -1: seen not to, 0: not known yet
     std::unique_ptr<sally::Wire> m_wire;
     QMap<QString, QString> m_sent;   // the bench's settings as last confirmed
+    bool m_unconfirmed = false;      // the last command was answered 14 (gone on, not confirmed)
     QString m_benchVersion, m_check;
     QStringList m_answers;           // guarded by m_healthMx: self-test answers and refused settings
     QString m_simFaultText;          // guarded by m_healthMx

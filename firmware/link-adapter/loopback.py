@@ -37,7 +37,7 @@ def main():
         sys.exit(__doc__)
     port = serial.Serial(a[0], 115200, timeout=5)
     print(cmd(port, "V").decode())
-    cmd(port, "L", b"\x00" if "--wire" in a else b"\x01")
+    cmd(port, "L", b"\x02" if "--wire" in a else b"\x01")   # (2: the cable's pin 2, joined to pin 1)
     try:
         ok = run(port)
     finally:

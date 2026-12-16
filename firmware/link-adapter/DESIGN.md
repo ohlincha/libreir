@@ -120,6 +120,11 @@ PIO blocks, because together they need 46 instructions and a block holds 32:
      the byte (`1 1 d0…d7 0`).
   3. An acknowledgement wanted while our own byte is on the wire goes out right after its stop bit, up to ~1.7 µs
      after the bench's byte began. That can happen only if both ends start a byte at the same moment.
+- **0.6.5/0.6.6, deaf during our acknowledgement:** after a byte the receiver waits until the transmitter says its
+  acknowledgement is over (IRQ 1 of PIO 0), 50 ns after its fall (0.6.6; 100 ns in 0.6.5): at Sally (12-16) the
+  acknowledgement's edges on pin 1 reached pin 2 and were taken for a start. Restarting the receiver clears that
+  IRQ too (0.6.6). `K` puts word 2 into the transmitter's FIFO (0.6.6; was a forced IRQ). Self-test: `L` 1 (own pin)
+  or 2 (cable, pins 1-2 joined) makes the returning byte stand for the acknowledgement the receiver cannot hear.
 - **Writes and flow control:** a `W` frame arrives whole before anything is sent: a cut frame sends nothing. Core 1
   then puts one byte at a time into the TX FIFO, each only after RX has reported the bench's acknowledgement of
   the previous one. If an acknowledgement doesn't come within 200 ms, the rest of the write is dropped and LibreIR

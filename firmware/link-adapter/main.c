@@ -51,8 +51,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.5 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.5)"
+#define VERSION "LibreIR link adapter 0.6.6 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.6)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -83,6 +83,9 @@ static volatile uint32_t tx_req, tx_done;       // sequence numbers: core 0 rais
 static volatile uint8_t tx_status;
 // pausing core 1 (for 'L'): core 0 raises pause, core 1 answers paused
 static volatile bool pause_req, paused;
+// self-test ('L' 1 or 2): the receiver cannot hear our own acknowledgement (it is deaf while it goes out, 0.6.5), so
+// the byte coming back stands for it
+static volatile bool loop_mode;
 
 // ---------------------------------------------------------------- core 1: the link
 static inline void __not_in_flash_func(take_rx)(bool* waiting) {
@@ -99,6 +102,7 @@ static inline void __not_in_flash_func(take_rx)(bool* waiting) {
     } else if (w & 0x100) {
         n_broken = n_broken + 1;
     } else {
+        if (loop_mode && *waiting) *waiting = false;
         uint32_t h = rx_head, t = rx_tail;
         __dmb();
         if (h - t >= NRX) {
@@ -482,7 +486,9 @@ static void rx_config(uint pin) {
     pio_sm_init(prx, sm_rx, off_rx, &c);
     prx->fdebug = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm_rx);
     pio_interrupt_clear(ptx, 0);                // no acknowledgement left over
-    pio_sm_set_enabled(prx, sm_rx, true);
+    busy_wait_us(3);                            // 0.6.6: one under way (a byte, then an acknowledgement) ends ...
+    pio_interrupt_clear(prx, 1);                // ... and its "over" is not left for the restarted receiver: it
+    pio_sm_set_enabled(prx, sm_rx, true);       // would let it hear our next acknowledgement (all of them, after)
 }
 
 // switch the receiver's input with core 1 paused between writes
@@ -530,6 +536,7 @@ static void link_init(void) {
     pio_gpio_init(ptx, GP_TX);
     pio_sm_init(ptx, sm_tx, (uint)o_tx, &c);
     pio_interrupt_clear(ptx, 0);
+    pio_interrupt_clear(prx, 1);
     pio_sm_set_enabled(ptx, sm_tx, true);
 }
 
@@ -642,21 +649,18 @@ int main(void) {
                 reply('e', 0, r, 16);
                 break;
             }
-            case 'L':
-                rx_switch(p[0] ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
-                if (!p[0]) chip_on();           // a whole, valid frame for the cable: the driver on
+            case 'L':                           // 0: the cable; 1: own output pin; 2: the cable, pins 1-2 joined
+                loop_mode = p[0] != 0;
+                rx_switch(p[0] == 1 ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
+                if (p[0] != 1) chip_on();       // a whole, valid frame for the cable: the driver on
                 reply('l', 0, NULL, 0);
                 break;
             case 'K':
                 chip_on();                      // a whole, valid frame for the cable: the driver on
             {
-                bool due = ptx->irq & 1u;       // a bench byte's acknowledgement not yet sent: they would merge
-                ptx->irq_force = 1u;            // IRQ 0 of PIO 1: the transmitter sends one acknowledgement
-                if (!due) {                     // 0.6.5: the receiver was not waiting for this one's end: clear
-                    busy_wait_us(2);            // its "acknowledgement over" (IRQ 1 of PIO 0) so the next wait
-                    prx->irq = 1u << 1;         // is a real one
-                }
-                reply('k', due ? 1 : 0, NULL, 0);
+                bool due = ptx->irq & 1u;       // a bench byte's acknowledgement not yet sent: that one serves
+                pio_sm_put_blocking(ptx, sm_tx, 2u);   // 0.6.6: the transmitter decides (was a forced IRQ: it could
+                reply('k', due ? 1 : 0, NULL, 0);      // double an acknowledgement or leave the receiver deaf)
             }
                 break;
             case 'V': {

@@ -42,6 +42,7 @@ bits:
 ok:
     in null, 2              ; 82 (from s2: 86)
     push noblock            ; 83 (87)
+ack:
     irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
     wait 1 irq 1            ; 0.6.5: deaf until our acknowledgement is over (the transmitter sets IRQ 1 here
                             ; 100 ns after its fall): its edges on pin 1 reached pin 2 at Sally and were taken for
@@ -56,14 +57,13 @@ bad:
     in x, 1                 ; 85: s = 1
     in null, 1              ; 86
     push noblock            ; 87
-    irq next set 0          ; 88: acknowledge (as before 0.6.3: every data byte is acknowledged)
-    wait 1 irq 1            ; until it is over (0.6.5)
-    jmp start               ; wait for the line to go low first
+    wait 0 pin 0            ; 0.6.6: the line low first, then acknowledge (every data byte is acknowledged). Waiting
+    jmp ack                 ; after the acknowledgement (0.6.5) could take the next byte's start for this stop bit
 
 ; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
 ; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0
 ; = 1, bits 1..8 the byte) and goes out when the CPU has put it there (one at a time: after the previous one's
-; acknowledgement). OUT and side-set = the output pin.
+; acknowledgement). Word 2 = a manual acknowledgement ('K', 0.6.6). OUT and side-set = the output pin.
 .program link_tx
 .side_set 1 opt
 idle:
@@ -71,19 +71,19 @@ idle:
     jmp !x data
     irq clear 0     side 1      ; acknowledge: 1 ...
     nop             side 1
-    nop             side 0 [1]  ; ... 0
-    irq prev set 1              ; 0.6.5: over, 100 ns after the fall: the receiver (PIO 0) listens again
-    jmp idle
+    nop             side 0      ; ... 0
+    irq prev set 1              ; the receiver (PIO 0) listens again: 0.6.5 at 100 ns after the fall, 0.6.6 at 50 ns,
+    jmp idle                    ; so that a quick next byte from the bench is not caught late
 data:
     pull noblock                ; the next word, or X (= 0) when there is none
     out y, 1
-    jmp !y idle                 ; nothing to send
+    jmp !y kreq                 ; not a byte: nothing to send, or a manual acknowledgement
     mov x, status               ; an acknowledgement wanted meanwhile? it goes first
     jmp !x send
     irq clear 0     side 1
     nop             side 1
-    nop             side 0 [1]
-    irq prev set 1              ; (0.6.5, as above)
+    nop             side 0
+    irq prev set 1              ; (as above)
 send:
     set y, 7        side 1      ; first bit (1)
     nop             side 1 [2]  ; ... and the second (1)
@@ -91,4 +91,14 @@ bits:
     out pins, 1                 ; d0 first
     jmp y-- bits
     nop             side 0 [1]  ; stop bit (0)
+    jmp idle
+kreq:                           ; 0.6.6: 'K' puts word 2 (bit 0 = 0, bit 1 = 1) in the FIFO
+    out y, 1
+    jmp !y idle                 ; (the FIFO was empty)
+    mov x, status               ; a bench byte's acknowledgement due anyway: that one serves, no second
+    jmp !x kack
+    jmp idle
+kack:
+    nop             side 1 [1]  ; 1: no IRQ 0 to clear and no IRQ 1 to set (the receiver is not waiting for it)
+    nop             side 0 [1]  ; 0
     jmp idle

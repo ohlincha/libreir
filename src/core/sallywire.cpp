@@ -623,6 +623,7 @@ bool SallyWireBench::command(const QString& text, QString* answer, QString* erro
     if (named && status == "14" && (key == "APT" || key == "CHN" || key == "SNR")) {
         if (m_log) m_log->note(QStringLiteral("Sally: %1 answered 14; going on after 1 s, as the vendor software does").arg(QString::fromLatin1(key)));
         QThread::msleep(m_wire->isSimulated() ? 1 : 1000);
+        m_unconfirmed = true;   // not taken as set: sent again next time
         return true;
     }
     if (status != "00") {
@@ -756,8 +757,9 @@ QVector<QPair<QString, QString>> SallyWireBench::checkSetup(const ScanSettings& 
 bool SallyWireBench::put(const QString& key, const QString& value, QString* error) {
     if (value.isEmpty()) return fail(error, QStringLiteral("Sally does not offer this choice for %1.").arg(whatOf(key)));
     m_sent.remove(key);   // not known until confirmed
+    m_unconfirmed = false;
     if (!command(key + "=" + value, nullptr, error, 90000)) return false;
-    m_sent[key] = value;
+    if (!m_unconfirmed) m_sent[key] = value;
     return true;
 }
 
