@@ -45,7 +45,7 @@ ok:
 ack:
     irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
     wait 1 irq 1            ; 0.6.5: deaf until our acknowledgement is over (the transmitter sets IRQ 1 here
-                            ; 100 ns after its fall): its edges on pin 1 reached pin 2 at Sally and were taken for
+                            ; 50 ns after its fall; 100 ns in 0.6.5): its edges on pin 1 reached pin 2 at Sally and were taken for
                             ; a start (12-16: one stray acknowledgement, then a scan stopped). The bench cannot
                             ; start its next byte before it has seen our acknowledgement's 0.
     jmp rise                ; -> wait for the next rise (the sender waits for our acknowledgement)

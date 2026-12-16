@@ -125,6 +125,9 @@ PIO blocks, because together they need 46 instructions and a block holds 32:
   acknowledgement's edges on pin 1 reached pin 2 and were taken for a start. Restarting the receiver clears that
   IRQ too (0.6.6). `K` puts word 2 into the transmitter's FIFO (0.6.6; was a forced IRQ). Self-test: `L` 1 (own pin)
   or 2 (cable, pins 1-2 joined) makes the returning byte stand for the acknowledgement the receiver cannot hear.
+  0.6.7 (second review): leaving sniffer mode turns loopback off; `L` above 2 is an error; `K` sends nothing when a
+  bench byte's acknowledgement is already due. A bench byte arriving in the few µs between that check and the
+  transmitter reading `K` can still give two acknowledgements: `K` is for manual recovery only, never in a run.
 - **Writes and flow control:** a `W` frame arrives whole before anything is sent: a cut frame sends nothing. Core 1
   then puts one byte at a time into the TX FIFO, each only after RX has reported the bench's acknowledgement of
   the previous one. If an acknowledgement doesn't come within 200 ms, the rest of the write is dropped and LibreIR

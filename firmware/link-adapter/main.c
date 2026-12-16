@@ -26,11 +26,14 @@
 //   'X'                      forget the bytes waiting, start the error counts again  -> 'x' status
 //   'E'                      error counts since 'X': broken bytes, bytes lost (FIFO or buffer full), stray
 //                            acknowledgements, late acknowledgements (4 each)        -> 'e' status counts (16)
-//   'L' on (1)               internal loopback: the receiver listens to the output pin (1) or to the input (0),
-//                            for testing without the bench or a wire                 -> 'l' status
+//   'L' mode (1)             loopback: 0 off (the cable), 1 the receiver listens to our own output pin, 2 the
+//                            cable with pins 1-2 joined (a returning byte stands for the acknowledgement);
+//                            other values: error                                     -> 'l' status
 //   'K'                      release: one acknowledgement out, as if a bench byte had arrived (for a bench
 //                            that waits for an acknowledgement we missed; never sent on its own) -> 'k' status
-//                            (1: one was already due for a bench byte, so the two went out as one)
+//                            (1: one was already due for a bench byte, so the two went out as one; nothing
+//                            extra is sent then. A bench byte arriving in the few µs between that check and the
+//                            transmitter reading 'K' can still give two: 'K' is for manual recovery only)
 //   'V'                      name and version                                        -> 'v' length (1) text
 //   status: 0 done, 1 timed out (no acknowledgement / not enough bytes: these stay waiting), 2 error
 #include <stdio.h>
@@ -51,8 +54,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.6 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.6)"
+#define VERSION "LibreIR link adapter 0.6.7 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.7)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -369,6 +372,7 @@ static void to_adapter(void) {
     tx_done = tx_req;
     pause_req = false;
     paused = false;
+    loop_mode = false;                          // 0.6.7: back on the cable, a returning byte is never an acknowledgement
     rx_config(GP_RX);                           // the receiver ready before its consumer starts
     __dmb();
     multicore_launch_core1(adapter_core1);
@@ -650,6 +654,10 @@ int main(void) {
                 break;
             }
             case 'L':                           // 0: the cable; 1: own output pin; 2: the cable, pins 1-2 joined
+                if (p[0] > 2) {
+                    reply('l', 2, NULL, 0);
+                    break;
+                }
                 loop_mode = p[0] != 0;
                 rx_switch(p[0] == 1 ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
                 if (p[0] != 1) chip_on();       // a whole, valid frame for the cable: the driver on
@@ -659,7 +667,7 @@ int main(void) {
                 chip_on();                      // a whole, valid frame for the cable: the driver on
             {
                 bool due = ptx->irq & 1u;       // a bench byte's acknowledgement not yet sent: that one serves
-                pio_sm_put_blocking(ptx, sm_tx, 2u);   // 0.6.6: the transmitter decides (was a forced IRQ: it could
+                if (!due) pio_sm_put_blocking(ptx, sm_tx, 2u);   // 0.6.6: the transmitter decides (was a forced IRQ: it could
                 reply('k', due ? 1 : 0, NULL, 0);      // double an acknowledgement or leave the receiver deaf)
             }
                 break;
