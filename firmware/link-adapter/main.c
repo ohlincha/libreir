@@ -54,8 +54,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.11 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.11)"
+#define VERSION "LibreIR link adapter 0.6.12 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.12)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -210,7 +210,7 @@ static void __not_in_flash_func(adapter_core1)(void) {
 static void usb_raw(const void* buf, int n) { stdio_put_string((const char*)buf, n, false, false); }
 
 // Writes all n bytes, as the USB buffer takes them: the room check and the write happen with interrupts off, so the
-// stdio background task cannot run in between and a write is never cut short. False: the port went away or stalled.
+// stdio background task cannot run in between and a write is never cut short. False: the port went away or stalled 2 s.
 static bool usb_write(const void* buf, uint32_t n) {
     const uint8_t* p = (const uint8_t*)buf;
     absolute_time_t until = make_timeout_time_ms(2000);
@@ -221,6 +221,7 @@ static bool usb_write(const void* buf, uint32_t n) {
         if (k > n) k = n;
         if (k) usb_raw(p, (int)k);
         restore_interrupts(irq);
+        if (k) until = make_timeout_time_ms(2000);   // 0.6.12 (agy #5): 2 s without progress, not 2 s in all
         if (!up) return false;
         p += k;
         n -= k;
@@ -708,7 +709,8 @@ int main(void) {
                 }
                 loop_mode = p[0] != 0;
                 rx_switch(p[0] == 1 ? GP_TX : GP_RX);   // the PIO reads a pin's level even while it drives it
-                if (p[0] != 1) chip_on();       // a whole, valid frame for the cable: the driver on
+                if (p[0] == 1) chip_off();      // 0.6.12 (agy #6): own pin only, nothing on Sally's cable
+                else chip_on();                 // a whole, valid frame for the cable: the driver on
                 reply('l', 0, NULL, 0);
                 break;
             case 'K':
