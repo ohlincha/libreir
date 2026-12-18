@@ -36,6 +36,9 @@ def log(text):
     LOG.flush()
 
 
+READ_MAX = 16384   # the adapter's largest 'R' (main.c)
+
+
 def frame(port, c, payload=b"", reply=0):
     port.write(c.encode() + struct.pack("<H", len(payload)) + payload)
     head = port.read(2)
@@ -44,9 +47,9 @@ def frame(port, c, payload=b"", reply=0):
     if c == "V":
         return port.read(head[1])
     if head[1] != 0:
-        if c in "WR":
+        if c in "WR" and head[1] == 1:
             return None   # not acknowledged / not enough bytes (they stay waiting)
-        raise RuntimeError(f"adapter: {c!r} status {head[1]}")
+        raise RuntimeError(f"adapter: {c!r} status {head[1]}")   # 2: an error (e.g. a read over READ_MAX)
     return port.read(reply) if reply else b""
 
 
@@ -72,9 +75,12 @@ def drain(port, quiet_ms=150, limit_s=30.0, until=None):
     t_end = time.time() + limit_s
     last = time.time()
     while time.time() < t_end:
-        n = waiting(port)
+        n = min(waiting(port), READ_MAX)   # the adapter refuses reads over READ_MAX (status 2)
         if n:
-            out += receive(port, n, 100) or b""
+            got = receive(port, n, 100)
+            if got is None:   # fewer bytes than it said were waiting: note it, they stay queued
+                log(f"read of {n} bytes timed out; waiting now {waiting(port)}")
+            out += got or b""
             last = time.time()
             if until is not None and out.endswith(until):
                 break

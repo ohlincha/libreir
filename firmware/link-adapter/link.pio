@@ -21,10 +21,12 @@ rise:
     jmp pin q1 [1]          ; 2: still high? (3)
     jmp rise                ; 4: a spike (the line was low just now)
 q1:
-    jmp pin high [2]        ; 4-6: still high? A start must stay high 50 ns. 0.6.8: back from 75 ns (0.6.4b), which
-    jmp rise                ;    missed ~1 % of 100 ns acknowledgements (desk test with a bench stand-in, 12-18: the
-high:                       ;    input's own delay puts the 75 ns check on the falling edge); our own acknowledgement
-                            ;    no longer reaches the receiver (deaf while it goes out, 0.6.5)
+    jmp pin high [2]        ; 4-6: still high? A start must stay high 50 ns. 0.6.8: back from 75 ns (0.6.4b). On the
+    jmp rise                ;    desk (12-18, a second Pico as the bench) 75 ns lost about 1 in 4000 early
+high:                       ;    acknowledgements and the write stopped; 50 ns lost none. Why the high time arriving
+                            ;    is short of 100 ns was not measured (edge shape at the input, not the synchroniser,
+                            ;    which delays both edges alike). Our own acknowledgement no longer reaches the
+                            ;    receiver (deaf while it goes out, 0.6.5).
     set y, 7 [4]            ; 7-11
     jmp pin data [1]        ; 12-13: middle of the second bit, 1 = data byte, 0 = acknowledge
     in x, 10                ; 14
@@ -39,13 +41,21 @@ bits:
     jmp pin s2              ; 81: stop bit (80-88) high? look again
 ok:
     in null, 2              ; 82 (from s2: 86)
+push_ack:
     push noblock            ; 83 (87)
 ack:
     irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
+    mov y, status           ; IRQ 2 of this block: set by core 1 while a byte of ours waits for its acknowledgement
+    jmp !y deaf             ; none waiting: deaf until ours is over
+    jmp rise                ; 0.6.9: one waiting: keep listening. The bench acknowledges our byte as soon as its own
+                            ; byte is over, just when we acknowledge that byte; deaf, we missed it (desk 12-18: every
+                            ; time both sent at once; the transmitter can take 400 ns to start our acknowledgement)
+deaf:
+    irq clear 1             ; an "over" left from an acknowledgement sent while listening (it came long before this)
     wait 1 irq 1            ; 0.6.5: deaf until our acknowledgement is over (the transmitter sets IRQ 1 here
-                            ; 50 ns after its fall; 100 ns in 0.6.5): its edges on pin 1 reached pin 2 at Sally and were taken for
-                            ; a start (12-16: one stray acknowledgement, then a scan stopped). The bench cannot
-                            ; start its next byte before it has seen our acknowledgement's 0.
+                            ; 50 ns after its fall): its edges on pin 1 reached pin 2 at Sally and were taken for a
+                            ; start (12-16: one stray acknowledgement, then a scan stopped). The bench cannot start its
+                            ; next byte before it has seen our acknowledgement's 0.
     jmp rise                ; -> wait for the next rise (the sender waits for our acknowledgement)
 s2:
     nop [1]                 ; 82-83
@@ -54,9 +64,8 @@ s2:
 bad:
     in x, 1                 ; 85: s = 1
     in null, 1              ; 86
-    push noblock            ; 87
     wait 0 pin 0            ; 0.6.6: the line low first, then acknowledge (every data byte is acknowledged). Waiting
-    jmp ack                 ; after the acknowledgement (0.6.5) could take the next byte's start for this stop bit
+    jmp push_ack            ; after the acknowledgement (0.6.5) could take the next byte's start for this stop bit
 
 ; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
 ; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0

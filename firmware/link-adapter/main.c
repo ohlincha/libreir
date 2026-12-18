@@ -54,8 +54,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.8 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.8)"
+#define VERSION "LibreIR link adapter 0.6.9 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.9)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -120,6 +120,8 @@ static inline void __not_in_flash_func(take_rx)(bool* waiting) {
 
 static void __not_in_flash_func(adapter_core1)(void) {
     bool waiting = false;                       // a byte sent, its acknowledgement not yet seen
+    bool listening = false;                     // PIO 0 IRQ 2 set (0.6.9)
+    prx->irq = 1u << 2;
     uint32_t sent_at = 0, seq = 0, pos = 0, len = 0;
     bool busy = false;
     for (;;) {
@@ -131,6 +133,10 @@ static void __not_in_flash_func(adapter_core1)(void) {
             paused = false;
         }
         take_rx(&waiting);
+        if (listening && !waiting) {             // 0.6.9: the receiver may go deaf for our acknowledgements again
+            prx->irq = 1u << 2;
+            listening = false;
+        }
         uint32_t now = time_us_32();
         if (!busy && tx_req != tx_done) {        // a new write
             __dmb();
@@ -149,6 +155,10 @@ static void __not_in_flash_func(adapter_core1)(void) {
         }
         if (busy && !waiting) {
             if (pos < len) {
+                if (!loop_mode) {               // 0.6.9: keep the receiver listening while we wait (PIO 0 IRQ 2); not
+                    prx->irq_force = 1u << 2;   // in a loop test, where it would hear our own acknowledgement
+                    listening = true;
+                }
                 pio_sm_put(ptx, sm_tx, 1u | ((uint32_t)txbuf[pos++] << 1));
                 waiting = true;
                 sent_at = now;
@@ -487,6 +497,7 @@ static void rx_config(uint pin) {
     sm_config_set_in_shift(&c, true, false, 32);
     sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
     sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * BITRATE));
+    sm_config_set_mov_status(&c, STATUS_IRQ_SET, 2);   // mov y, status: IRQ 2 of PIO 0 (0.6.9: a write waits)
     pio_sm_init(prx, sm_rx, off_rx, &c);
     prx->fdebug = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm_rx);
     pio_interrupt_clear(ptx, 0);                // no acknowledgement left over
