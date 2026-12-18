@@ -14,7 +14,7 @@ breadboard build is in `BUILD.md`.
 |---|---|---|
 | 1 | adapter → bench | link out: data bytes and acknowledgements |
 | 2 | bench → adapter | link in: data bytes and acknowledgements |
-| 3, 4, 6, 7 | | ground |
+| 3, 4, 6, 7 | | ground at the bench; on the current tap board only pin 4 is wired to its ground (12-18 desk check: pin 3 reads ~118 kΩ to pin 2) |
 | 5 | | never driven: leave open |
 | 8 | bench → adapter | ~4.6 V while the bench is on: read it as "bench present" |
 | 9 | adapter → bench | 4.7–5 V from the card whenever the PC is on; meaning not known. Stage 1 leaves it open (see the test plan) |
