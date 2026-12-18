@@ -54,8 +54,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.10 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.10)"
+#define VERSION "LibreIR link adapter 0.6.11 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.11)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -66,6 +66,8 @@
                                                 // at 160 MHz (dividers 2, 8) the cable lost ~1 bit in 10000 (12-15)
 #define BITRATE 10000000u
 #define ACK_TIMEOUT_US 200000u
+#define BYTE_GAP_US 4u                  // 0.6.11: the next byte of a write ~5 us (4.6-6.6) after the bench's acknowledgement, as
+                                        // OPUS's card (12-15: median 5 us, least 1 us; we sent within 1 us)
 #define READ_MAX 16384u
 #define WRITE_MAX 4096u
 #define NRX (256u * 1024u)                      // received bytes: ~6 s of stream
@@ -93,6 +95,7 @@ static volatile bool loop_mode;
 // ---------------------------------------------------------------- core 1: the link
 static bool ack_owed;                           // 0.6.10: a bench byte came while ours waited; ours is owed
 static uint32_t owed_at;
+static uint32_t acked_at;                       // when the bench last acknowledged our byte (0.6.11)
 
 // everything the receiver has (0.6.10, agy: all of it, so that a second acknowledgement already there is not
 // taken for the next byte's)
@@ -108,7 +111,10 @@ static inline void __not_in_flash_func(take_rx)(bool* waiting) {
         if (!ack_owed) owed_at = time_us_32();
         ack_owed = true;
     } else if (w == 0x3ff) {                           // an acknowledgement from the bench
-        if (*waiting) *waiting = false;
+        if (*waiting) {
+            *waiting = false;
+            acked_at = time_us_32();
+        }
         else n_stray = n_stray + 1;             // e.g. the one at bench power-on, or one after a timeout
     } else if (w & 0x100) {
         n_broken = n_broken + 1;
@@ -181,7 +187,7 @@ static void __not_in_flash_func(adapter_core1)(void) {
             tx_done = seq;
             busy = false;
         }
-        if (busy && !waiting && !ack_owed) {
+        if (busy && !waiting && !ack_owed && (pos == 0 || now - acked_at >= BYTE_GAP_US)) {
             if (pos < len) {
                 if (!loop_mode) {               // 0.6.9: keep the receiver listening while we wait (PIO 0 IRQ 2); not
                     prx->irq_force = 1u << 2;   // in a loop test, where it would hear our own acknowledgement
