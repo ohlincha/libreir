@@ -54,8 +54,8 @@
 #error "the link adapter needs a Pico 2 (RP2350)"
 #endif
 
-#define VERSION "LibreIR link adapter 0.6.9 (Sally, version 2, with link sniffer)"
-#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.9)"
+#define VERSION "LibreIR link adapter 0.6.10 (Sally, version 2, with link sniffer)"
+#define SNIFF_VERSION "Link sniffer 0.4 (LibreIR link adapter 0.6.10)"
 #define GP_TX 15
 #define GP_OE 14                                // the 74AHCT125's enable (1OE), pulled up to 5 V: low = the driver on
 #define GP_RX 3
@@ -91,15 +91,23 @@ static volatile bool pause_req, paused;
 static volatile bool loop_mode;
 
 // ---------------------------------------------------------------- core 1: the link
+static bool ack_owed;                           // 0.6.10: a bench byte came while ours waited; ours is owed
+static uint32_t owed_at;
+
+// everything the receiver has (0.6.10, agy: all of it, so that a second acknowledgement already there is not
+// taken for the next byte's)
 static inline void __not_in_flash_func(take_rx)(bool* waiting) {
     uint32_t stall = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm_rx);
     if (prx->fdebug & stall) {                  // the PIO dropped a packet: its FIFO was full
         prx->fdebug = stall;
         n_lost = n_lost + 1;
     }
-    if (pio_sm_is_rx_fifo_empty(prx, sm_rx)) return;
+    while (!pio_sm_is_rx_fifo_empty(prx, sm_rx)) {
     uint32_t w = pio_sm_get(prx, sm_rx) >> 22;
-    if (w == 0x3ff) {                           // an acknowledgement from the bench
+    if (w == 0x3fe) {                           // our acknowledgement of the byte before is owed (link.pio)
+        if (!ack_owed) owed_at = time_us_32();
+        ack_owed = true;
+    } else if (w == 0x3ff) {                           // an acknowledgement from the bench
         if (*waiting) *waiting = false;
         else n_stray = n_stray + 1;             // e.g. the one at bench power-on, or one after a timeout
     } else if (w & 0x100) {
@@ -116,16 +124,30 @@ static inline void __not_in_flash_func(take_rx)(bool* waiting) {
             rx_head = h + 1;
         }
     }
+    }
+}
+
+// send the owed acknowledgement (0.6.10); then let it end and its edges die away before anything is taken as the
+// bench's, so that it cannot pass for the bench's acknowledgement of our next byte
+static void __not_in_flash_func(send_owed)(bool* waiting) {
+    prx->irq = 1u << 1;                         // (the transmitter sets IRQ 1 when it is over)
+    ptx->irq_force = 1u;                        // IRQ 0 of PIO 1: the transmitter sends it, after a byte under way
+    uint32_t t0 = time_us_32();
+    while (!(prx->irq & (1u << 1)) && time_us_32() - t0 < 5) tight_loop_contents();
+    busy_wait_at_least_cycles(clock_get_hz(clk_sys) / 4000000u);   // 250 ns
+    ack_owed = false;
+    take_rx(waiting);                           // with nothing waiting, an acknowledgement here counts as stray
 }
 
 static void __not_in_flash_func(adapter_core1)(void) {
     bool waiting = false;                       // a byte sent, its acknowledgement not yet seen
     bool listening = false;                     // PIO 0 IRQ 2 set (0.6.9)
     prx->irq = 1u << 2;
+    ack_owed = false;
     uint32_t sent_at = 0, seq = 0, pos = 0, len = 0;
     bool busy = false;
     for (;;) {
-        if (pause_req && !waiting && !busy) {   // only between writes
+        if (pause_req && !waiting && !busy && !ack_owed) {   // only between writes
             __dmb();
             paused = true;
             while (pause_req) tight_loop_contents();
@@ -138,6 +160,10 @@ static void __not_in_flash_func(adapter_core1)(void) {
             listening = false;
         }
         uint32_t now = time_us_32();
+        if (ack_owed && (!waiting || now - owed_at > 20)) {   // the bench acknowledged our byte (or 20 us passed:
+            send_owed(&waiting);                // a bench that waits for ours first)
+            continue;
+        }
         if (!busy && tx_req != tx_done) {        // a new write
             __dmb();
             seq = tx_req;
@@ -147,13 +173,15 @@ static void __not_in_flash_func(adapter_core1)(void) {
         }
         if (waiting && now - sent_at > ACK_TIMEOUT_US) {   // give up on this write; a late one counts as stray
             waiting = false;
+            prx->irq = 1u << 2;                 // (0.6.10, agy: not left set past the write's end)
+            listening = false;
             n_late = n_late + 1;
             tx_status = 1;
             __dmb();
             tx_done = seq;
             busy = false;
         }
-        if (busy && !waiting) {
+        if (busy && !waiting && !ack_owed) {
             if (pos < len) {
                 if (!loop_mode) {               // 0.6.9: keep the receiver listening while we wait (PIO 0 IRQ 2); not
                     prx->irq_force = 1u << 2;   // in a loop test, where it would hear our own acknowledgement
@@ -499,11 +527,14 @@ static void rx_config(uint pin) {
     sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * BITRATE));
     sm_config_set_mov_status(&c, STATUS_IRQ_SET, 2);   // mov y, status: IRQ 2 of PIO 0 (0.6.9: a write waits)
     pio_sm_init(prx, sm_rx, off_rx, &c);
+    pio_sm_exec(prx, sm_rx, pio_encode_mov_not(pio_x, pio_null));   // X = all ones (0.6.10: was in link.pio)
+    pio_interrupt_clear(prx, 2);                // no write waiting
     prx->fdebug = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm_rx);
     pio_interrupt_clear(ptx, 0);                // no acknowledgement left over
     busy_wait_us(3);                            // 0.6.6: one under way (a byte, then an acknowledgement) ends ...
     pio_interrupt_clear(prx, 1);                // ... and its "over" is not left for the restarted receiver: it
     pio_sm_set_enabled(prx, sm_rx, true);       // would let it hear our next acknowledgement (all of them, after)
+    pio_sm_exec(prx, sm_rx, pio_encode_wait_pin(false, 0));   // first the line low (stalls until it is)
 }
 
 // switch the receiver's input with core 1 paused between writes

@@ -12,9 +12,8 @@
 ; Pushes one word per packet, bits 31..22: data byte 0 s d7..d0 (s = 1: stop bit high), acknowledge all ones.
 ; IN base and JMP pin = the input pin.
 .program link_rx
-    mov x, ~null            ; all ones, for acknowledges and the broken-stop flag
-start:
-    wait 0 pin 0
+; 0.6.10: X = all ones (for acknowledges and the broken-stop flag) and the first wait for the line low are executed by
+; the CPU before the start (rx_config), to keep within 32 instructions.
 .wrap_target
 rise:
     wait 1 pin 0 [1]        ; cycle 0: the rise (1)
@@ -38,34 +37,33 @@ bits:
     in pins, 1              ; 20, 28, ... 76: middle of d0 .. d7
     jmp y-- bits            ; 21, ... 77
     nop [2]                 ; 78-80
-    jmp pin s2              ; 81: stop bit (80-88) high? look again
+    jmp pin s2 [2]          ; 81-83: stop bit (80-88) high? look again
 ok:
-    in null, 2              ; 82 (from s2: 86)
-push_ack:
-    push noblock            ; 83 (87)
+    in null, 2              ; 84 (from s2: 86)
+    push noblock            ; 85 (87)
 ack:
-    irq next set 0          ; 84 (88): acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
-    mov y, status           ; IRQ 2 of this block: set by core 1 while a byte of ours waits for its acknowledgement
-    jmp !y deaf             ; none waiting: deaf until ours is over
-    jmp rise                ; 0.6.9: one waiting: keep listening. The bench acknowledges our byte as soon as its own
-                            ; byte is over, just when we acknowledge that byte; deaf, we missed it (desk 12-18: every
-                            ; time both sent at once; the transmitter can take 400 ns to start our acknowledgement)
-deaf:
-    irq clear 1             ; an "over" left from an acknowledgement sent while listening (it came long before this)
+    mov y, status           ; 86: IRQ 2 of this block: set by core 1 while a byte of ours waits for its acknowledgement
+    jmp !y deaf             ; 87: none waiting: acknowledge now, deaf until ours is over
+    in x, 9                 ; 0.6.10: one waiting: push 0x3fe, "acknowledgement owed", and keep listening. Core 1 sends
+    push noblock            ; it once the bench has acknowledged our byte (or after 20 us): our acknowledgement's
+    jmp rise                ; edges cannot then pass for the bench's, and the bench's is not missed while we are deaf
+deaf:                       ; (0.6.9 listened during ours: agy 12-18; 0.6.8 was deaf: desk 12-18, lost every time both
+                            ; sent at once). The bench waits for our acknowledgement before its next byte.
+    irq next set 0          ; acknowledge wanted (IRQ 0 of PIO 1: the transmitter sends it)
+    irq clear 1             ; an "over" left from an acknowledgement core 1 had sent (it came long before this)
     wait 1 irq 1            ; 0.6.5: deaf until our acknowledgement is over (the transmitter sets IRQ 1 here
                             ; 50 ns after its fall): its edges on pin 1 reached pin 2 at Sally and were taken for a
-                            ; start (12-16: one stray acknowledgement, then a scan stopped). The bench cannot start its
-                            ; next byte before it has seen our acknowledgement's 0.
+                            ; start (12-16: one stray acknowledgement, then a scan stopped).
     jmp rise                ; -> wait for the next rise (the sender waits for our acknowledgement)
 s2:
-    nop [1]                 ; 82-83
     jmp pin bad             ; 84: still high: a broken frame
     jmp ok                  ; 85: low: a good byte after all
 bad:
     in x, 1                 ; 85: s = 1
     in null, 1              ; 86
+    push noblock            ; 87: counted at once (0.6.10, agy: also when the line then stays high)
     wait 0 pin 0            ; 0.6.6: the line low first, then acknowledge (every data byte is acknowledged). Waiting
-    jmp push_ack            ; after the acknowledgement (0.6.5) could take the next byte's start for this stop bit
+    jmp ack                 ; after the acknowledgement (0.6.5) could take the next byte's start for this stop bit
 
 ; Transmitter: 2 PIO cycles per bit (20 MHz at 10 Mbit/s). RP2350 only: STATUS is set to IRQ 0, so `mov x, status`
 ; gives all ones when an acknowledgement is wanted. Acknowledgements go first; a byte waits in the TX FIFO (word: bit 0
