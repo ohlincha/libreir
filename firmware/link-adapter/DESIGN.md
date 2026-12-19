@@ -115,6 +115,7 @@ the breadboard that passed the desk tests and the 78 400-test soak (0.6.11/0.6.1
 | Pin 8 | 10 kΩ / 10 kΩ → GP26 (2.3 V with the bench on) |
 | Ground | pins 3, 4, 6, 7 → GND; nothing to the shell |
 | Pins 5, 9 | not connected |
+| Sniffer (kept) | a male DB-9 wired pin for pin to the female (the PC card's cable); pin 1 → 1 kΩ + 2 kΩ to GND → GP2. The firmware's sniffer mode reads GP2 (pin 1) and GP3 (pin 2) with the driver off |
 
 USB first, then the bench cable (the divider feeds GP3 even with the Pico unpowered). Desk-test with the stand-in
 and an overnight soak before Sally.
