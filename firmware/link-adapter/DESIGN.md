@@ -103,6 +103,22 @@ goes onto the bench.
 | 100 nF decoupling at each chip | 1 (at the 74LVC245, VCC to GND) | 2 |
 | Optional: USB isolator (ADuM3160 type, Full Speed) between the PC and the adapter | – | if ground noise shows |
 
+## Soldered board (planned 12-19; untested)
+
+The line-probe parts (74HC4051, bias network, 100 kΩ measuring dividers, capture wires) go; the driver stays as on
+the breadboard that passed the desk tests and the 78 400-test soak (0.6.11/0.6.12):
+
+| Function | Parts |
+|---|---|
+| Pin 1 out | GP15 → both inputs of two 74AHCT125 gates (5 V from VBUS), each output through 47 Ω, joined → pin 1; both OE (1OE and 2OE) on GP14 with 10 kΩ to 5 V (on the breadboard 2OE is tied to ground, so `L 1` turns only gate 1 off); 10 kΩ pin 1 → GND; 100 nF at the chip |
+| Pin 2 in | 1 kΩ series + 2 kΩ to GND → GP3 (replaces the 74LVC245 and its 10 kΩ pull-down; untested) |
+| Pin 8 | 10 kΩ / 10 kΩ → GP26 (2.3 V with the bench on) |
+| Ground | pins 3, 4, 6, 7 → GND; nothing to the shell |
+| Pins 5, 9 | not connected |
+
+USB first, then the bench cable (the divider feeds GP3 even with the Pico unpowered). Desk-test with the stand-in
+and an overnight soak before Sally.
+
 ## Firmware (version 2)
 
 The firmware is for the Pico 2 only: it uses the RP2350's PIO version 1 (`mov x, status` on an IRQ flag, an IRQ to
