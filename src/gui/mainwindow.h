@@ -34,6 +34,7 @@ class PlotWidget;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    bool signedIn() const { return m_signedIn; }
     MainWindow(const QString& serverName, const QString& settingsFile = {}, const QString& dataRoot = {},
                QWidget* parent = nullptr);
     ir::Session* session() { return &m_session; }

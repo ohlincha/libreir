@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
         const QString tmp = QDir(QDir::tempPath()).filePath(QStringLiteral("LibreIR-demo"));
         if (settingsFile.isEmpty()) settingsFile = tmp + QStringLiteral("/settings.ini");
         if (root.isEmpty()) root = tmp + QStringLiteral("/data");
-        if (serverName.isEmpty()) serverName = QStringLiteral("libreir-demo");
+        if (!cl.isSet(server)) serverName = QStringLiteral("libreir-demo");   // (the option has a default)
         if (!qEnvironmentVariableIsSet("LIBREIR_SHOT_USER")) qputenv("LIBREIR_SHOT_USER", "guest");
     }
     MainWindow w(serverName, settingsFile, root);
@@ -84,7 +84,9 @@ int main(int argc, char** argv) {
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
     if (cl.isSet(demo)) w.setDemoPending();   // the simulator; a background and a sample once someone signs in
     if (cl.isSet(demo) && qEnvironmentVariableIsSet("LIBREIR_SHOT_USER"))   // screenshots (demo only): sign in as this user (folder name, or admin)
-        QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER")); });
+        QTimer::singleShot(100, &w, [&w] {
+            if (!w.signedIn()) w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER"));   // (not over a quicker hand)
+        });
 
     const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
     if (!shot.isEmpty()) {
