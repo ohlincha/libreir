@@ -590,6 +590,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         }
         m_driver = std::move(drv);
         m_simFault = QStringLiteral("none");
+        m_simFilmByHand = false;   // a new simulator: the film follows background and sample again
         m_identity = id;
         m_scope = {};
         m_direct = {};
@@ -850,6 +851,9 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
         ft = m_ft;   // the run's calculation, for its progress files and its result
     }
     const QString base0 = base;
+    // the simulator puts its test film in for a sample and takes it out for the background, as an operator would
+    // (unless the film was set by hand); here, before the job, so it cannot cross a change made by hand during it
+    if (m_driver && m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(!isBackground);
     startJob(isBackground ? "background" : "measure", [this, s, ft, name, base0, isBackground](QString* e) {
         auto progress = [this](int done, int total, const BenchStatus& st) {
             {
@@ -861,9 +865,6 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
         };
-        // the simulator puts its test film in for a sample and takes it out for the background, as an operator would
-        // (unless the film was set by hand)
-        if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(!isBackground);
         // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as the vendor software)
         const int runs = isBackground ? 1 : s.repeat;
         QElapsedTimer repeatClock;

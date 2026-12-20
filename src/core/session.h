@@ -180,7 +180,7 @@ private:
     bool m_admin = false, m_requireUser = false;
     QJsonObject m_method;   // the method loaded last: name, path, settings
     double m_simScale = 1;
-    bool m_simFilmByHand = false;   // "sim sample=" used: the film no longer follows background/sample
+    std::atomic_bool m_simFilmByHand{false};   // "sim sample=" used: the film no longer follows background/sample
     int m_pollMs = 2500;
     // idle status polling: at most one request queued; after failures, wait longer (2.5 s doubling to 40 s) and
     // register again (cfg.htm) once the bench answers, as the vendor software does on connect

@@ -172,6 +172,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     m_comms->setPlaceholderText("No traffic with an instrument yet.");
     v->addWidget(m_comms);
     m_main = root;
+    m_session.setSimTimeScale(0.05);   // the simulators run 20x faster than the benches (a background in seconds)
     m_login = new LoginPage;
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_login);
@@ -213,8 +214,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
             static const QRegularExpression title(QStringLiteral("<TITLE>+([^<]*)<"), QRegularExpression::CaseInsensitiveOption);
             const auto m = title.match(en.text);
             if (m.hasMatch() && m.captured(1) == "OStat") continue;   // the status page, polled while idle
-            bar << head + (m.hasMatch() ? QStringLiteral("page %1 (%2 bytes)").arg(m.captured(1)).arg(en.text.size())
-                                        : en.text.left(160));
+            bar << head + (m.hasMatch() ? QStringLiteral("page %1").arg(m.captured(1)) : en.text.left(160));
         }
         if (!bar.isEmpty()) m_comms->appendPlainText(bar.mid(std::max<qsizetype>(0, bar.size() - 300)).join(QLatin1Char(10)));
         if (!lines.isEmpty()) m_log->appendPlainText(lines.join(QLatin1Char(10)));
@@ -1438,7 +1438,6 @@ void MainWindow::connectDialog() {
     const QString inst = m_instBox->currentData().toString();
     m_settings->setValue("gui/instrument", inst);
     if (inst == "sim" || inst == "sally-sim" || inst == "selene-sim") {
-        m_session.setSimTimeScale(0.05);   // 20x faster than the bench: a background in seconds
         run({{"cmd", "connect"}, {"host", inst}});
         return;
     }
