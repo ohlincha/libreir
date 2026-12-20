@@ -235,7 +235,7 @@ QJsonObject Session::commandHelp() {
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
-        {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | save=PATH.csv: spectra side by side "
+        {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | step=N (0: automatic) | angle=DEG | save=PATH.csv: spectra side by side "
                     "(the Compare tab)"},
         {"baseline", "method=none|rubberband|points [points=[cm-1,...]] [add=cm-1] [remove=cm-1] [clear=true]: baseline "
                      "correction of what is shown (A and %T; the raw data are kept)"},
@@ -306,7 +306,7 @@ QJsonObject Session::state() const {
     {
         QJsonArray c;
         for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}});
-        o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}};
+        o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}, {"step", m_cmpStep}, {"angle", m_cmpAngle}};
     }
     QJsonObject st = m_status.toJson();
     if (m_statusTime > 0) st["age_s"] = std::round((nowEpoch() - m_statusTime) * 10) / 10;
@@ -1312,11 +1312,13 @@ QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Process
     QVector<Spectrum> raw;
     QString ord;
     bool offset;
+    double fixedStep;
     {
         QMutexLocker l(&m_mutex);
         raw = m_cmp;
         ord = m_ordinate;
         offset = m_cmpOffset;
+        fixedStep = m_cmpStep;
     }
     const Baseline b = baseline();
     const Processing pr = with ? *with : processing();
@@ -1331,8 +1333,10 @@ QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Process
             if (std::isfinite(y)) { lo = std::min(lo, y); hi = std::max(hi, y); }
         out << c;
     }
+    if (stacked) m_cmpStepUsed = 0;
     if (stacked && offset && out.size() > 1 && hi > lo) {   // stacked: the first at the bottom (A) or top (%T)
-        const double step = 0.6 * (hi - lo);
+        const double step = fixedStep > 0 ? fixedStep : 0.6 * (hi - lo);
+        m_cmpStepUsed = step;
         for (int i = 0; i < out.size(); ++i) {
             const double d = (ord == kPercentT ? -1 : 1) * step * i;
             for (double& y : out[i].y) y += d;
@@ -1369,6 +1373,8 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
         m_cmp.clear();
     }
     if (r.contains("offset")) m_cmpOffset = r["offset"].toBool();
+    if (r.contains("step")) m_cmpStep = std::max(0.0, r["step"].toDouble());   // 0: automatic
+    if (r.contains("angle")) m_cmpAngle = std::clamp(r["angle"].toInt(), 0, 60);
     if (r.contains("save")) {   // one CSV: a wavenumber and a value column per spectrum
         const QVector<Spectrum> c = compared();
         if (c.isEmpty()) return err("nothing to save");

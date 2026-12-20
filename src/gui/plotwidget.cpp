@@ -248,12 +248,13 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     // curves
     p.save();
     p.setClipRect(r.adjusted(-2, -2, 2, 2));
+    double dx = 0;   // the sideways shift of the curve being drawn (px)
     auto curve = [&](const Spectrum& s, const QColor& c, double w) {
         QPainterPath path;
         bool pen = false;
         for (int i = 0; i < s.size(); ++i) {
             if (!std::isfinite(s.y[i])) { pen = false; continue; }
-            const QPointF q(X(s.x[i]), Y(s.y[i]));
+            const QPointF q(X(s.x[i]) + dx, Y(s.y[i]));
             if (pen) path.lineTo(q); else path.moveTo(q);
             pen = true;
         }
@@ -261,8 +262,12 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.drawPath(path);
     };
     curve(m_prev, th.faint, 1.5);
-    for (int i = 0; i < m_overlay.size(); ++i)
+    const double stepPx = m_sideAngle > 0 && m_sideStep > 0 ? std::abs(Y(m_sideStep) - Y(0)) : 0;
+    for (int i = 0; i < m_overlay.size(); ++i) {
+        dx = stepPx * std::tan(m_sideAngle * M_PI / 180) * (i + 1);
         curve(m_overlay[i], i < m_overlayColours.size() ? m_overlayColours[i] : th.faint, 1.4);
+    }
+    dx = 0;
     curve(m_main, m_mainColour.isValid() ? m_mainColour : th.accent, m_overlay.isEmpty() ? 2.5 : 2.2);
     p.restore();
     for (const QPointF& a : m_anchors) {   // baseline points
@@ -281,7 +286,8 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setFont(pf);
         for (const PeakMark& k : m_peaks) {   // only those inside the view (zoomed: the rest are off it)
             if (k.x < m_x0 || k.x > m_x1 || !std::isfinite(k.y) || k.y < m_y0 || k.y > m_y1) continue;
-            const double px = X(k.x), py = Y(k.y), dir = k.below ? 1 : -1;
+            const double side = m_sideAngle > 0 && m_sideStep > 0 ? std::abs(Y(m_sideStep) - Y(0)) * std::tan(m_sideAngle * M_PI / 180) : 0;
+            const double px = X(k.x) + side * k.series, py = Y(k.y), dir = k.below ? 1 : -1;
             p.setPen(QPen(k.colour, 1.4));
             p.drawLine(QPointF(px, py + dir * 4), QPointF(px, py + dir * 12));
             const QString t = QString::number(k.x, 'f', 0);

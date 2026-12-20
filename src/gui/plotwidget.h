@@ -17,6 +17,9 @@ public:
     void setShowLambdaMax(bool on);
     // A series of spectra: drawn oldest first in the given colours (red → blue), the main spectrum on top.
     void setOverlay(const QVector<ir::Spectrum>& spectra, const QVector<QColor>& colours);
+    // stacked with an angle: overlay i is also drawn (i + 1)·step·tan(angle) px to the right (step: the offset in the
+    // plot's units), as a waterfall; 0: no sideways shift
+    void setSideways(double step, int angleDeg) { m_sideStep = step; m_sideAngle = angleDeg; update(); }
     void setMainColour(const QColor& c);       // invalid: the theme's accent
     // Picked wavelengths, drawn as vertical lines in their colours.
     void setMarkers(const QVector<double>& nm, const QVector<QColor>& colours);
@@ -27,6 +30,7 @@ public:
         double x, y;
         QColor colour;
         bool below;
+        int series = 0;   // 0: the main spectrum; i: overlay i − 1 (shifted sideways with it)
     };
     void setPeaks(const QVector<PeakMark>& peaks);
     void setAnchors(const QVector<QPointF>& points, const QColor& colour);   // dots (baseline points)                  // a single click emits wavelengthClicked
@@ -52,6 +56,8 @@ protected:
     bool event(QEvent*) override;
 
 private:
+    double m_sideStep = 0;
+    int m_sideAngle = 0;
     QRectF plotRect() const;
     double toPx(double wavenumber) const;
     double fromPx(double px) const;

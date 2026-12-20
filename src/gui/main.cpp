@@ -202,6 +202,9 @@ int main(int argc, char** argv) {
                     s->handle({{"cmd", "compare"}, {"add", "result"}});
                     s->handle({{"cmd", "set"}, {"ordinate", "A"}});
                     s->handle({{"cmd", "compare"}, {"offset", true}});
+                    if (qEnvironmentVariableIsSet("LIBREIR_CMP_ANGLE"))   // the waterfall: step and angle typed in
+                        s->handle({{"cmd", "compare"}, {"step", qEnvironmentVariable("LIBREIR_CMP_STEP").toDouble()},
+                                   {"angle", qEnvironmentVariableIntValue("LIBREIR_CMP_ANGLE")}});
                     for (QTabBar* t : w.findChildren<QTabBar*>())
                         if (t->count() > 2 && t->tabText(2) == "Compare") t->setCurrentIndex(2);
                 }

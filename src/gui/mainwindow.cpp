@@ -501,6 +501,28 @@ QWidget* MainWindow::buildCentre() {
         if (on != m_session.compareOffset()) run({{"cmd", "compare"}, {"offset", on}});
     });
     cb->addWidget(m_cmpOffset);
+    // the offset and angle as numbers (the same figure again later): shown while Offset is on
+    m_cmpStep = new QDoubleSpinBox;
+    m_cmpStep->setRange(0, 10000);
+    m_cmpStep->setDecimals(3);
+    m_cmpStep->setSpecialValueText("Auto");
+    m_cmpStep->setPrefix("step ");
+    m_cmpStep->setKeyboardTracking(false);
+    m_cmpStep->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_cmpStep->setFixedWidth(110);
+    m_cmpStep->setToolTip("The offset between neighbouring spectra, in the plot's units (A or %T); 0: automatic");
+    connect(m_cmpStep, &QDoubleSpinBox::valueChanged, this, [this](double v) { run({{"cmd", "compare"}, {"step", v}}); });
+    cb->addWidget(m_cmpStep);
+    m_cmpAngle = new QSpinBox;
+    m_cmpAngle->setRange(0, 60);
+    m_cmpAngle->setSuffix("°");
+    m_cmpAngle->setPrefix("angle ");
+    m_cmpAngle->setKeyboardTracking(false);
+    m_cmpAngle->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_cmpAngle->setFixedWidth(104);
+    m_cmpAngle->setToolTip("Each spectrum also shifted sideways, as a waterfall (0°: straight up)");
+    connect(m_cmpAngle, &QSpinBox::valueChanged, this, [this](int v) { run({{"cmd", "compare"}, {"angle", v}}); });
+    cb->addWidget(m_cmpAngle);
     auto* saveAll = chip("Save all as CSV");
     saveAll->setCheckable(false);
     saveAll->setProperty("small", true);
@@ -2016,8 +2038,13 @@ void MainWindow::refresh() {
     m_ordA->setChecked(st["ordinate"].toString() == "A");
     m_ordT->setChecked(st["ordinate"].toString() == "%T");
     {
-        QSignalBlocker ob(m_cmpOffset);
-        m_cmpOffset->setChecked(st["compare"].toObject()["offset"].toBool());
+        QSignalBlocker ob(m_cmpOffset), sb(m_cmpStep), ab(m_cmpAngle);
+        const QJsonObject cmp = st["compare"].toObject();
+        m_cmpOffset->setChecked(cmp["offset"].toBool());
+        if (!m_cmpStep->hasFocus()) m_cmpStep->setValue(cmp["step"].toDouble());
+        if (!m_cmpAngle->hasFocus()) m_cmpAngle->setValue(cmp["angle"].toInt());
+        m_cmpStep->setVisible(m_cmpOffset->isChecked());
+        m_cmpAngle->setVisible(m_cmpOffset->isChecked());
     }
     {
         const QJsonObject bl = st["baseline"].toObject();
@@ -2139,7 +2166,7 @@ void MainWindow::showSpectra() {
         for (int i = 0; i < cpk.size(); ++i) {
             const bool below = c[i].ordinate == kPercentT || c[i].meta["y_label"].toString().startsWith("d²");
             for (const Peak& k : cpk[i]) {
-                marks << PlotWidget::PeakMark{k.x, k.y, th.series(i), below};
+                marks << PlotWidget::PeakMark{k.x, k.y, th.series(i), below, int(i)};
                 snrs << k.snr;
             }
         }
@@ -2159,6 +2186,7 @@ void MainWindow::showSpectra() {
         for (int i = 1; i < c.size(); ++i) cols << th.series(i);
         m_plot->setMainColour(th.series(0));
         m_plot->setOverlay(c.size() > 1 ? c.mid(1) : QVector<Spectrum>{}, cols);
+        m_plot->setSideways(m_session.compareOffset() ? m_session.compareStepUsed() : 0, m_session.compareAngle());
         m_plot->setSpectra(c.isEmpty() ? Spectrum() : c.first(), {});
         if (c.isEmpty()) m_plot->setPlaceholder("Nothing to compare yet. Add the result, or open files.");
         m_title->setText(QStringLiteral("Compare · %1 spectr%2").arg(c.size()).arg(c.size() == 1 ? "um" : "a"));
@@ -2173,6 +2201,7 @@ void MainWindow::showSpectra() {
         return;
     }
     m_plot->setMainColour({});
+    m_plot->setSideways(0, 0);
     m_plot->setOverlay({}, {});
     m_plot->setPeaks({});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample

@@ -159,6 +159,8 @@ private:
     QWidget* m_cmpBar = nullptr;           // Compare tab: one chip per spectrum, add, offset, save
     class QLayout* m_cmpChips = nullptr;   // a FlowLayout: the chips wrap onto more lines
     QPushButton* m_cmpOffset = nullptr;
+    class QDoubleSpinBox* m_cmpStep = nullptr;   // the offset between spectra (0: automatic)
+    class QSpinBox* m_cmpAngle = nullptr;        // degrees sideways
     void rebuildCompareChips();
     QProgressBar* m_progress = nullptr;
     // panel

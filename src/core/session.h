@@ -56,6 +56,9 @@ public:
     QVector<Spectrum> compared(QVector<QVector<Peak>>* peaks = nullptr, const Processing* with = nullptr,
                                bool stacked = true) const;
     bool compareOffset() const { return m_cmpOffset; }
+    double compareStep() const { return m_cmpStep; }    // the offset between spectra (ordinate units; 0: automatic)
+    int compareAngle() const { return m_cmpAngle; }     // degrees: each spectrum also shifted sideways (drawn so)
+    double compareStepUsed() const { return m_cmpStepUsed; }   // the offset compared() last applied (0: none)
     Spectrum background() const;
     Spectrum sampleChannel() const;
     Spectrum result() const;   // the last sample's result (A or %T), as measured
@@ -161,6 +164,9 @@ private:
     Processing m_processing;
     QVector<Spectrum> m_cmp;   // as opened or measured (raw)
     bool m_cmpOffset = false;
+    double m_cmpStep = 0;   // 0: automatic (0.6 of the range)
+    int m_cmpAngle = 0;
+    mutable std::atomic<double> m_cmpStepUsed{0};
     QString m_root, m_operator = "Guest", m_sampleName = "sample";
     // LibreIR's own FT (zero filling, apodization; never sent to the bench) and the measurement files it is applied to
     // again when they change: the last background and sample (Harry, Selene), and the spectrometer file opened
