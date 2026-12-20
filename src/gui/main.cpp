@@ -13,6 +13,7 @@
 #include "gui/theme.h"
 
 #include <algorithm>
+#include <QDir>
 #include <QApplication>
 #include <QDialog>
 #include <QHelpEvent>
@@ -66,7 +67,16 @@ int main(int argc, char** argv) {
     QApplication::setStyle(QStyleFactory::create("Fusion"));
     app.installEventFilter(new ToolTips(&app));
     Theme::apply(&app, cl.isSet(theme) ? cl.value(theme) : QStringLiteral("dark"));
-    MainWindow w(cl.value(server), cl.value(settings), cl.value(dataRoot));
+    // a demo never uses the user's settings, data or API name: its own in temp unless given, signed in as Guest
+    QString serverName = cl.value(server), settingsFile = cl.value(settings), root = cl.value(dataRoot);
+    if (cl.isSet(demo)) {
+        const QString tmp = QDir(QDir::tempPath()).filePath(QStringLiteral("LibreIR-demo"));
+        if (settingsFile.isEmpty()) settingsFile = tmp + QStringLiteral("/settings.ini");
+        if (root.isEmpty()) root = tmp + QStringLiteral("/data");
+        if (serverName.isEmpty()) serverName = QStringLiteral("libreir-demo");
+        if (!qEnvironmentVariableIsSet("LIBREIR_SHOT_USER")) qputenv("LIBREIR_SHOT_USER", "guest");
+    }
+    MainWindow w(serverName, settingsFile, root);
     // applied again once the window exists: on X11 the font set before it (Inter) was replaced by the desktop's
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
     w.show();
