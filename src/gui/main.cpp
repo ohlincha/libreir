@@ -13,6 +13,8 @@
 #include "gui/theme.h"
 
 #include <algorithm>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QDir>
 #include <QApplication>
 #include <QDialog>
@@ -80,7 +82,14 @@ int main(int argc, char** argv) {
     MainWindow w(serverName, settingsFile, root);
     // applied again once the window exists: on X11 the font set before it (Inter) was replaced by the desktop's
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
-    w.show();
+    if (const QString scr = qEnvironmentVariable("LIBRE_SCREEN"); !scr.isEmpty())   // demonstrations: on this screen
+        for (QScreen* sc : QGuiApplication::screens())
+            if (sc->name() == scr) w.move(sc->availableGeometry().topLeft() + QPoint(40, 40));
+    if (qEnvironmentVariableIsSet("LIBRE_MAXIMIZED")) {   // demonstrations: the whole screen
+        w.showMaximized();
+        // again once mapped: some window managers drop the first request
+        QTimer::singleShot(400, &w, [&w] { w.setWindowState(w.windowState() | Qt::WindowMaximized); });
+    } else w.show();
     if (!cl.positionalArguments().isEmpty())
         w.session()->handle({{"cmd", "open"}, {"path", cl.positionalArguments().first()}});
     if (cl.isSet(demo)) w.setDemoPending();   // the simulator; a background and a sample once someone signs in
