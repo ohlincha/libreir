@@ -2262,6 +2262,7 @@ void MainWindow::setDemoPending() {
 
 void MainWindow::signIn(const User& user, bool admin) {
     if (m_signedIn) signOut("signed out");
+    if (m_signedIn) return;   // (signing out was refused: a measurement or a dialog)
     m_user = user;
     m_signedIn = true;
     const QString slug = admin ? QStringLiteral("admin") : user.slug;

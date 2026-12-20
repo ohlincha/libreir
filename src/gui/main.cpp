@@ -74,7 +74,8 @@ int main(int argc, char** argv) {
         if (settingsFile.isEmpty()) settingsFile = tmp + QStringLiteral("/settings.ini");
         if (root.isEmpty()) root = tmp + QStringLiteral("/data");
         if (!cl.isSet(server)) serverName = QStringLiteral("libreir-demo");   // (the option has a default)
-        if (!qEnvironmentVariableIsSet("LIBREIR_SHOT_USER")) qputenv("LIBREIR_SHOT_USER", "guest");
+        if (!qEnvironmentVariableIsSet("LIBREIR_SHOT_USER") && !qEnvironmentVariable("LIBREIR_SHOT").contains("newuser:"))
+            qputenv("LIBREIR_SHOT_USER", "guest");
     }
     MainWindow w(serverName, settingsFile, root);
     // applied again once the window exists: on X11 the font set before it (Inter) was replaced by the desktop's
@@ -85,7 +86,8 @@ int main(int argc, char** argv) {
     if (cl.isSet(demo)) w.setDemoPending();   // the simulator; a background and a sample once someone signs in
     if (cl.isSet(demo) && qEnvironmentVariableIsSet("LIBREIR_SHOT_USER"))   // screenshots (demo only): sign in as this user (folder name, or admin)
         QTimer::singleShot(100, &w, [&w] {
-            if (!w.signedIn()) w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER"));   // (not over a quicker hand)
+            if (!w.signedIn() && !QApplication::activeModalWidget())   // (not over a quicker hand or an open dialog)
+                w.signInBySlug(qEnvironmentVariable("LIBREIR_SHOT_USER"));
         });
 
     const QString shot = qEnvironmentVariable("LIBREIR_SHOT");
