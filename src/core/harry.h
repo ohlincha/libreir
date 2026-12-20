@@ -213,6 +213,7 @@ private:
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
 // the simulators' test film (polystyrene-like), absorbance at w cm-1; shared by every simulated bench
 double simFilmAbsorbance(double w);
+void setSimFilm(const QString& name);   // the simulators' test film: "protein"/"BSA", else polystyrene
 
 class HarrySimulator {
 public:

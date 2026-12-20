@@ -83,6 +83,10 @@ private:
 // A simulated bench on the wire: the recorded dialogue (unknown commands refused), and interferograms with a
 // centreburst (a sample's bands when the simulated sample is in), the gain and the gain switch applied. Times scaled
 // by timeScale (1 = real time, 0 = at once).
+// Demonstrations: each simulated scan takes f times as long (the rest of the dialogue keeps its pace).
+void setSimScanPace(double f);
+double simScanPace();
+
 class WireSimulator : public Wire {
 public:
     explicit WireSimulator(double timeScale = 1.0, double laser = 15798.0);

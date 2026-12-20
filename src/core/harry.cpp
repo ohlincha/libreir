@@ -1,3 +1,4 @@
+#include <atomic>
 #include "core/harry.h"
 
 #include "core/ft.h"
@@ -1162,8 +1163,23 @@ static double simBackground(double w) {
         s *= 1 - 0.06 * std::exp(-std::pow((w - c) / 3, 2));
     return std::max(0.0, s);
 }
+namespace {
+std::atomic<int> g_simFilm{0};   // 0 polystyrene, 1 protein
+}
+void setSimFilm(const QString& name) {
+    const QString n = name.toLower();
+    g_simFilm = n.contains("protein") || n.contains("bsa") ? 1 : 0;
+}
 double simFilmAbsorbance(double w) {
     struct B { double c, a, hw; };
+    if (g_simFilm == 1) {   // a dried protein (BSA) film: amide A, B, I, II, III and the CH bands
+        static const B prot[] = {{3290, .55, 110}, {3070, .12, 40}, {2960, .18, 14}, {2935, .14, 16},
+                                 {2875, .08, 12},  {1655, .90, 22}, {1545, .55, 22}, {1452, .15, 14},
+                                 {1395, .13, 16},  {1310, .06, 20}, {1240, .12, 30}, {1080, .06, 30}};
+        double a = 0.02 + 0.06 * std::pow(w / 4000, 2);
+        for (const B& b : prot) a += b.a / (1 + std::pow((w - b.c) / b.hw, 2));
+        return a;
+    }
     static const B bands[] = {{3082, .12, 7}, {3060, .25, 7}, {3026, .38, 7}, {2923, .48, 12}, {2850, .2, 10},
                               {1601, .22, 4}, {1583, .08, 4}, {1493, .55, 5}, {1452, .5, 6}, {1069, .1, 5},
                               {1028, .18, 4}, {906, .08, 5}, {757, .65, 6}, {698, .95, 7}, {540, .3, 8}};

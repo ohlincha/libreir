@@ -1,3 +1,4 @@
+#include <atomic>
 #include "core/sallywire.h"
 
 #include "core/ft.h"
@@ -345,11 +346,17 @@ QByteArray WireSimulator::scan(bool backward) {
     return out;
 }
 
+namespace {
+std::atomic<double> g_scanPace{1.0};
+}
+void setSimScanPace(double f) { g_scanPace = f > 0 ? f : 1.0; }
+double simScanPace() { return g_scanPace; }
+
 void WireSimulator::startScans() {
     const bool both = m_params.value("SCM") == "3";   // forward-backward: a forward and a backward scan
     const int fringes = m_params.value("SCL", "2000").toInt();
     const double kHz = QMap<QString, double>{{"4", 5}, {"5", 7.5}, {"6", 10}, {"7", 20}, {"8", 40}}.value(m_params.value("VEL", "6"), 10);
-    const double scanMs = fringes / kHz;   // kHz laser fringes per millisecond
+    const double scanMs = fringes / kHz * simScanPace();   // kHz laser fringes per millisecond
     ++m_scansStarted;
     if (m_cut < 100) {   // a scan that stops part-way (tests)
         const QByteArray s = scan(false);

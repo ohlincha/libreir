@@ -1,7 +1,9 @@
 #include "gui/mainwindow.h"
 #include "gui/healthdialog.h"
 
+#include "core/harry.h"
 #include "core/sally.h"
+#include "core/sallywire.h"
 
 #include "core/methods.h"
 #include "core/spectrum.h"
@@ -2237,15 +2239,23 @@ void MainWindow::showSpectra() {
 }
 
 void MainWindow::runDemo() {
+    // about 15 s: connect, a background, then the sample with its scans arriving live: the dialogue at 1/20 of real
+    // time, the scans themselves slower, at a pace one can follow
     m_session.setSimTimeScale(0.05);
+    ir::sally::setSimScanPace(15);
     if (!m_session.isConnected()) {
         m_session.handle({{"cmd", "connect"}, {"host", qEnvironmentVariable("LIBREIR_DEMO_HOST", "sim")}});
         m_session.waitIdle(30000);
     }
+    m_session.handle({{"cmd", "set"}, {"live_view", true}});   // each scan shown as it arrives
+    m_live->setChecked(true);
+    m_tabs->setCurrentIndex(1);   // the background: the beam's single channel, building up scan by scan
     m_session.handle({{"cmd", "background"}});
     m_session.waitIdle(60000);
-    m_session.handle({{"cmd", "sample"}, {"name", "polystyrene"}});
-    m_sample->setText("polystyrene");
+    m_tabs->setCurrentIndex(0);   // the sample: its absorbance
+    ir::setSimFilm(QStringLiteral("protein"));   // amide I and II: the bands every biochemist knows
+    m_session.handle({{"cmd", "sample"}, {"name", "BSA film"}});
+    m_sample->setText("BSA film");
     m_session.handle({{"cmd", "measure"}});
     m_session.waitIdle(60000);
     refresh();
@@ -2257,6 +2267,7 @@ void MainWindow::runDemo() {
 void MainWindow::setDemoPending() {
     m_demoPending = true;
     m_session.setSimTimeScale(0.05);
+    ir::sally::setSimScanPace(15);
     m_session.handle({{"cmd", "connect"}, {"host", qEnvironmentVariable("LIBREIR_DEMO_HOST", "sim")}});
 }
 
