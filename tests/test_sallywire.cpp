@@ -129,9 +129,9 @@ private slots:
                 if (std::abs(a.x[i] - nu) < std::abs(a.x[best] - nu)) best = i;
             return a.y[best];
         };
-        QVERIFY2(absAt(1730) > 0.3, qPrintable(QString::number(absAt(1730))));   // the simulated sample's bands
-        QVERIFY2(absAt(2920) > 0.25, qPrintable(QString::number(absAt(2920))));
-        QVERIFY2(std::abs(absAt(2100)) < 0.05, qPrintable(QString::number(absAt(2100))));   // and none between
+        QVERIFY2(absAt(1493) > 0.3, qPrintable(QString::number(absAt(1493))));   // the test film's (polystyrene) bands
+        QVERIFY2(absAt(2923) > 0.25, qPrintable(QString::number(absAt(2923))));
+        QVERIFY2(std::abs(absAt(2100)) < 0.1, qPrintable(QString::number(absAt(2100))));   // and only the film's baseline between
     }
 
     void oddScanCount() {

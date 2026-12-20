@@ -1,6 +1,7 @@
 #include "core/sallywire.h"
 
 #include "core/ft.h"
+#include "core/harry.h"
 #include "core/trafficlog.h"
 
 #include <QDateTime>
@@ -315,13 +316,10 @@ QByteArray WireSimulator::scan(bool backward) {
         const double dnu = 2 * m_laser / step / n;   // cm-1 per bin
         for (int j = 1; j < n / 2; ++j) {
             const double nu = j * dnu;
-            if (nu < 450 || nu > 5000 || nu >= m_laser / step) continue;
-            double b = std::exp(-std::pow((nu - 1900) / 1400, 2)) * (1 - std::exp(-(nu - 450) / 150));
+            if (nu < 380 || nu > 5000 || nu >= m_laser / step) continue;
+            double b = std::exp(-std::pow((nu - 1900) / 1400, 2)) * (1 - std::exp(-(nu - 380) / 150));
             b *= 1 - 0.25 * std::exp(-std::pow((nu - 2350) / 12, 2));   // CO2
-            if (sample)
-                for (auto [c, w, d] : {std::tuple{2920.0, 15.0, 0.6}, {2850.0, 12.0, 0.5}, {1730.0, 10.0, 0.7},
-                                       {1450.0, 12.0, 0.4}, {1100.0, 25.0, 0.5}})
-                    b *= 1 - d * std::exp(-std::pow((nu - c) / w, 2));
+            if (sample) b *= std::pow(10.0, -simFilmAbsorbance(nu));   // the same test film as the other simulators
             a[j] = a[n - j] = b;
         }
         fft(a);   // real and symmetric: its transform is the interferogram, centred on point 0
@@ -1031,6 +1029,7 @@ bool SallyWireBench::measure(const ScanSettings& s, const Run& run, const Progre
     sc->title = run.sample ? QStringLiteral("Sample") : QStringLiteral("Background");
     sc->time = QDateTime::currentDateTime();
     sc->meta["scans"] = done;
+    sc->meta["resolution"] = s.resolution;
     sc->meta["gain"] = gain;
     if (wanted < 0) sc->meta["gain_found"] = true;
     if (switchWidth > 0) sc->meta["gain_switch_step"] = step;

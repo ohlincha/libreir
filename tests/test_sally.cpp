@@ -206,8 +206,8 @@ private slots:
         const Spectrum a = s.shown();
         QCOMPARE(a.ordinate, kAbs);
         double x, y;
-        QVERIFY(strongestBand(a, &x, &y, 1650, 1800));   // the simulated sample's band at 1730 cm-1
-        QVERIFY2(std::abs(x - 1730) < 4, qPrintable(QString::number(x)));
+        QVERIFY(strongestBand(a, &x, &y, 1470, 1520));   // the test film's (polystyrene) band at 1493 cm-1
+        QVERIFY2(std::abs(x - 1493) < 4, qPrintable(QString::number(x)));
         QVERIFY2(y > 0.3, qPrintable(QString::number(y)));
         // automatic gain: the one-scan search first
         QVERIFY(s.handle({{"cmd", "set"}, {"gain_background", -1}})["ok"].toBool());

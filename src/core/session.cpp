@@ -426,7 +426,10 @@ QJsonObject Session::handle(const QJsonObject& r) {
             if (!QStringList{"none", "warning", "error"}.contains(f)) return err("fault=none|warning|error");
             if (m_busy) return err("busy with " + m_job);
         }
-        if (r.contains("sample")) m_driver->setSimSample(r["sample"].toBool());   // the film may go in or out during a run
+        if (r.contains("sample")) {   // the film may go in or out during a run; set by hand, it stays as set
+            m_simFilmByHand = true;
+            m_driver->setSimSample(r["sample"].toBool());
+        }
         if (!r.contains("fault")) return ok({{"sample", m_driver->simSampleIn()}, {"fault", m_simFault}});
         m_simFault = f;
         startJob("health", [this, f](QString* e) {   // on the worker, which also runs the simulator
@@ -858,6 +861,9 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
         };
+        // the simulator puts its test film in for a sample and takes it out for the background, as an operator would
+        // (unless the film was set by hand)
+        if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(!isBackground);
         // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as the vendor software)
         const int runs = isBackground ? 1 : s.repeat;
         QElapsedTimer repeatClock;

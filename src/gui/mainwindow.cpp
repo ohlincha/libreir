@@ -154,6 +154,23 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     body->addWidget(buildCentre(), 1);
     body->addWidget(right);
     v->addLayout(body, 1);
+    // the comms bar: the last exchanges with the instrument, always in view (the whole log: Instrument > Traffic log)
+    m_comms = new QPlainTextEdit;
+    m_comms->setObjectName("commsBar");
+    m_comms->setReadOnly(true);
+    m_comms->setMaximumBlockCount(300);
+    m_comms->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_comms->setFocusPolicy(Qt::NoFocus);
+    m_comms->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    {
+        QFont f(QStringLiteral("monospace"));
+        f.setStyleHint(QFont::Monospace);
+        f.setPointSizeF(m_comms->font().pointSizeF() * 0.9);
+        m_comms->setFont(f);
+        m_comms->setFixedHeight(QFontMetrics(f).lineSpacing() * 3 + 10);
+    }
+    m_comms->setPlaceholderText("No traffic with an instrument yet.");
+    v->addWidget(m_comms);
     m_main = root;
     m_login = new LoginPage;
     m_stack = new QStackedWidget;
@@ -183,20 +200,24 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     auto* t = new QTimer(this);   // traffic log, ages
     connect(t, &QTimer::timeout, this, [this] {
         refresh();
-        if (!m_logDock->isVisible()) {
-            m_logSeq = m_session.log()->lastSeq();
-            return;
-        }
         const auto entries = m_session.log()->since(m_logSeq, 2000);
         if (entries.isEmpty()) return;
         m_logSeq = entries.last().seq;
-        QStringList lines;
+        QStringList lines, bar;
         for (const auto& en : entries) {
             if (en.kind != "note" && en.text.contains("stat.htm")) continue;   // the idle status polling
-            lines << QDateTime::fromMSecsSinceEpoch(qint64(en.t * 1000)).toString("HH:mm:ss.zzz") + "  " +
-                         (en.kind == "out" ? "→ " : en.kind == "in" ? "← " : "· ") + en.text.left(300);
+            const QString head = QDateTime::fromMSecsSinceEpoch(qint64(en.t * 1000)).toString("HH:mm:ss.zzz") + "  " +
+                                 (en.kind == "out" ? "→ " : en.kind == "in" ? "← " : "· ");
+            lines << head + en.text.left(300);
+            // the comms bar: one short line each; a web page answer by its title only
+            static const QRegularExpression title(QStringLiteral("<TITLE>+([^<]*)<"), QRegularExpression::CaseInsensitiveOption);
+            const auto m = title.match(en.text);
+            if (m.hasMatch() && m.captured(1) == "OStat") continue;   // the status page, polled while idle
+            bar << head + (m.hasMatch() ? QStringLiteral("page %1 (%2 bytes)").arg(m.captured(1)).arg(en.text.size())
+                                        : en.text.left(160));
         }
-        if (!lines.isEmpty()) m_log->appendPlainText(lines.join('\n'));
+        if (!bar.isEmpty()) m_comms->appendPlainText(bar.mid(std::max<qsizetype>(0, bar.size() - 300)).join(QLatin1Char(10)));
+        if (!lines.isEmpty()) m_log->appendPlainText(lines.join(QLatin1Char(10)));
     });
     t->start(1000);
     // auto sign-out: any input in the program is activity, and so is a running job
@@ -972,10 +993,6 @@ QWidget* MainWindow::buildLeftPanel() {
     sv->setContentsMargins(0, 4, 0, 0);
     sv->setSpacing(8);
     sv->addWidget(section("Simulator"));
-    m_simFilm = new QCheckBox("Test film in the beam");
-    m_simFilm->setToolTip("Insert the simulator's polystyrene film.");
-    connect(m_simFilm, &QCheckBox::toggled, this, [this](bool on) { run({{"cmd", "sim"}, {"sample", on}}, false); });
-    sv->addWidget(m_simFilm);
     {
         auto* fr = new QHBoxLayout;
         fr->addWidget(label("Bench reports", "info"));
@@ -1421,6 +1438,7 @@ void MainWindow::connectDialog() {
     const QString inst = m_instBox->currentData().toString();
     m_settings->setValue("gui/instrument", inst);
     if (inst == "sim" || inst == "sally-sim" || inst == "selene-sim") {
+        m_session.setSimTimeScale(0.05);   // 20x faster than the bench: a background in seconds
         run({{"cmd", "connect"}, {"host", inst}});
         return;
     }
@@ -1843,8 +1861,6 @@ void MainWindow::refresh() {
         }
     }
     {
-        QSignalBlocker b(m_simFilm);
-        m_simFilm->setChecked(st["sim_sample"].toBool());
         QSignalBlocker b2(m_simFault);
         m_simFault->setCurrentIndex(std::max(0, m_simFault->findData(st["health"].toObject()["sim_fault"].toString("none"))));
         m_simFault->setEnabled(!busy);

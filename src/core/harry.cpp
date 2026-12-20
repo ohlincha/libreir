@@ -1162,7 +1162,7 @@ static double simBackground(double w) {
         s *= 1 - 0.06 * std::exp(-std::pow((w - c) / 3, 2));
     return std::max(0.0, s);
 }
-static double simAbsorbance(double w) {
+double simFilmAbsorbance(double w) {
     struct B { double c, a, hw; };
     static const B bands[] = {{3082, .12, 7}, {3060, .25, 7}, {3026, .38, 7}, {2923, .48, 12}, {2850, .2, 10},
                               {1601, .22, 4}, {1583, .08, 4}, {1493, .55, 5}, {1452, .5, 6}, {1069, .1, 5},
@@ -1206,7 +1206,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     for (int k = 1; k < N / 2; ++k) {
         const double w = k * 2 * lwn / N;
         double v = simBackground(w) * apt;
-        if (sample) v *= std::pow(10.0, -simAbsorbance(w));
+        if (sample) v *= std::pow(10.0, -simFilmAbsorbance(w));
         y[k] = v;
         y[N - k] = v;
     }
@@ -1230,7 +1230,7 @@ QByteArray HarrySimulator::resultFile(int n) {
         double want = 0, got = 0;
         for (int i = 0; i < sc.size(); ++i) {
             double v = simBackground(sc.x[i]) * apt;
-            if (sample) v *= std::pow(10.0, -simAbsorbance(sc.x[i]));
+            if (sample) v *= std::pow(10.0, -simFilmAbsorbance(sc.x[i]));
             want += v;
             got += sc.y[i];
         }

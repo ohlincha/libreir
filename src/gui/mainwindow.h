@@ -164,7 +164,6 @@ private:
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
     QLabel* m_scansLabel = nullptr;
-    QCheckBox* m_simFilm = nullptr;
     QComboBox* m_simFault = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
                 *m_clear = nullptr, *m_abort = nullptr;
@@ -179,6 +178,7 @@ private:
     QPushButton *m_ventS = nullptr, *m_evacS = nullptr, *m_ventB = nullptr, *m_evacB = nullptr;
     QComboBox* m_methodBox = nullptr;
     // log
+    QPlainTextEdit* m_comms = nullptr;   // the comms bar at the bottom
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;
     QMap<QString, QPointer<QDialog>> m_help;        // open help windows by page
