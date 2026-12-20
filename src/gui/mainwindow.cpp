@@ -2287,6 +2287,9 @@ void MainWindow::runDemo() {
     m_sample->setText("BSA film");
     m_session.handle({{"cmd", "measure"}});
     m_session.waitIdle(60000);
+    // the next measurements as the simulator makes them by default (polystyrene, scans at their own pace)
+    ir::setSimFilm(QString());
+    ir::sally::setSimScanPace(1);
     refresh();
     showSpectra();
 }
