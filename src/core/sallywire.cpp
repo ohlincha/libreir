@@ -314,22 +314,20 @@ QByteArray WireSimulator::scan(bool backward) {
         while (n < 2 * values) n *= 2;
         QVector<cplx> a(n);
         const double dnu = 2 * m_laser / step / n;   // cm-1 per bin
+        double bgPeak = 0;   // the background's centreburst (its spectrum's sum): sample and background on one scale
         for (int j = 1; j < n / 2; ++j) {
             const double nu = j * dnu;
             if (nu < 380 || nu > 5000 || nu >= m_laser / step) continue;
             double b = std::exp(-std::pow((nu - 1900) / 1400, 2)) * (1 - std::exp(-(nu - 380) / 150));
             b *= 1 - 0.25 * std::exp(-std::pow((nu - 2350) / 12, 2));   // CO2
+            bgPeak += 2 * b;
             if (sample) b *= std::pow(10.0, -simFilmAbsorbance(nu));   // the same test film as the other simulators
             a[j] = a[n - j] = b;
         }
         fft(a);   // real and symmetric: its transform is the interferogram, centred on point 0
         QVector<float> ifg(values);
-        double peak = 0;
-        for (int i = 0; i < values; ++i) {
-            ifg[i] = float(a[((i - zpd) % n + n) % n].real());
-            peak = std::max(peak, double(std::abs(ifg[i])));
-        }
-        for (float& v : ifg) v = float(v / (peak > 0 ? peak : 1));
+        for (int i = 0; i < values; ++i) ifg[i] = float(a[((i - zpd) % n + n) % n].real());
+        for (float& v : ifg) v = float(v / (bgPeak > 0 ? bgPeak : 1));
         m_ifgCache.insert(key, ifg);
     }
     const QVector<float>& ifg = m_ifgCache[key];

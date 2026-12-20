@@ -163,9 +163,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     m_comms->setFocusPolicy(Qt::NoFocus);
     m_comms->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     {
-        QFont f(QStringLiteral("monospace"));
-        f.setStyleHint(QFont::Monospace);
-        f.setPointSizeF(m_comms->font().pointSizeF() * 0.9);
+        const QFont f = Theme::mono(12);
         m_comms->setFont(f);
         m_comms->setFixedHeight(QFontMetrics(f).lineSpacing() * 3 + 10);
     }
@@ -2246,7 +2244,6 @@ void MainWindow::runDemo() {
     }
     m_session.handle({{"cmd", "background"}});
     m_session.waitIdle(60000);
-    m_session.handle({{"cmd", "sim"}, {"sample", true}});
     m_session.handle({{"cmd", "sample"}, {"name", "polystyrene"}});
     m_sample->setText("polystyrene");
     m_session.handle({{"cmd", "measure"}});
