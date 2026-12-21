@@ -40,9 +40,9 @@ namespace sally {
 // ======================================================================= the link adapter
 
 AdapterWire::AdapterWire(const QString& portName) : m_name(portName) {
-    bool ok = false;
-    const int g = qEnvironmentVariableIntValue("LIBREIR_SALLY_GAP_MS", &ok);
-    if (ok) m_gapMs = std::clamp(g, 0, 1000);
+    bool ok = false;   // decimal ms, 0 = off, at most 1000; anything else keeps 12
+    const qlonglong g = qEnvironmentVariable("LIBREIR_SALLY_GAP_MS").trimmed().toLongLong(&ok, 10);
+    if (ok && g >= 0) m_gapMs = int(std::min<qlonglong>(g, 1000));
 }
 AdapterWire::~AdapterWire() = default;
 
@@ -59,6 +59,7 @@ QString AdapterWire::describe() const {
 
 bool AdapterWire::open(QString* error) {
     m_port = std::make_unique<QSerialPort>();
+    m_sinceReply.invalidate();
     m_port->setPortName(m_name);
     m_port->setBaudRate(115200);   // USB: the rate is not used
     if (!m_port->open(QIODevice::ReadWrite)) return fail(error, QStringLiteral("Cannot open %1: %2").arg(m_name, m_port->errorString()));
@@ -131,7 +132,8 @@ bool AdapterWire::frame(char cmd, const QByteArray& payload, int hostWaitMs, int
 bool AdapterWire::send(const QByteArray& bytes, QString* error) {
     // the pause after the bench's last reply, as its own software keeps: only before a new command (C8 text 0D);
     // the A8 after the bench's 00, E0 78 and E0 keep their own timing
-    if (m_gapMs > 0 && m_sinceReply.isValid() && !bytes.isEmpty() && quint8(bytes[0]) == 0xC8) {
+    if (m_gapMs > 0 && m_sinceReply.isValid() && !bytes.isEmpty() && quint8(bytes[0]) == 0xC8 && m_port &&
+        m_port->isOpen() && !m_lost) {
         const qint64 left = m_gapMs - m_sinceReply.elapsed();
         if (left > 0) QThread::msleep(quint64(left));
         m_sinceReply.invalidate();
@@ -192,6 +194,7 @@ bool AdapterWire::waiting(int* n, QString* error) {
 bool AdapterWire::clear(QString* error) {
     int st = 0;
     if (!frame('X', {}, 2000, 0, nullptr, &st, error)) return false;
+    m_sinceReply.start();   // bytes the bench sent may have been dropped: the pause counts from now
     return st == 0 || fail(error, QStringLiteral("The link adapter reported a fault (%1). Unplug it, plug it in and connect again.").arg(st));
 }
 
