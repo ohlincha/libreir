@@ -40,9 +40,9 @@ namespace sally {
 // ======================================================================= the link adapter
 
 AdapterWire::AdapterWire(const QString& portName) : m_name(portName) {
-    bool ok = false;   // decimal ms, 0 = off, at most 1000; anything else keeps 12
+    bool ok = false;   // decimal ms: below 12 or not a number keeps 12 (never shorter than the bench's own software keeps), above 1000 is 1000
     const qlonglong g = qEnvironmentVariable("LIBREIR_SALLY_GAP_MS").trimmed().toLongLong(&ok, 10);
-    if (ok && g >= 0) m_gapMs = int(std::min<qlonglong>(g, 1000));
+    if (ok && g >= 12) m_gapMs = int(std::min<qlonglong>(g, 1000));
 }
 AdapterWire::~AdapterWire() = default;
 

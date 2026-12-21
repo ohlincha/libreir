@@ -79,7 +79,7 @@ private:
     std::unique_ptr<QSerialPort> m_port;
     bool m_lost = false;   // an answer did not come whole: the USB stream is out of step until reopened
     // the bench's own software waits ~12 ms after each reply before the next command; we do the same
-    // (LIBREIR_SALLY_GAP_MS, default 12, 0 = no wait)
+    // (LIBREIR_SALLY_GAP_MS may lengthen it, up to 1000; never shorter)
     int m_gapMs = 12;
     QElapsedTimer m_sinceReply;   // started when bytes came from the bench; invalid until then
 };
