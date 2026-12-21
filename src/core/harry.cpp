@@ -1166,6 +1166,7 @@ static double simBackground(double w) {
 namespace {
 std::atomic<int> g_simFilm{0};   // 0 polystyrene, 1 protein
 }
+int simFilm() { return g_simFilm; }
 void setSimFilm(const QString& name) {
     const QString n = name.toLower();
     g_simFilm = n.contains("protein") || n.contains("bsa") ? 1 : 0;

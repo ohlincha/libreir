@@ -309,7 +309,8 @@ QByteArray WireSimulator::scan(bool backward) {
     const int values = m_params.value("SCL", "2000").toInt() * 2 / step;
     const int zpd = std::clamp((m_base - m_params.value("SAS", QString::number(m_base - 1001)).toInt()) * 2 / step, 0, values - 1);
     const bool sample = m_sample;
-    const QString key = QStringLiteral("%1/%2/%3/%4").arg(values).arg(zpd).arg(sample).arg(step);
+    // (the film too: a sample's interferogram changes with it)
+    const QString key = QStringLiteral("%1/%2/%3/%4/%5").arg(values).arg(zpd).arg(sample).arg(step).arg(sample ? ir::simFilm() : -1);
     if (!m_ifgCache.contains(key)) {
         int n = 1024;
         while (n < 2 * values) n *= 2;
