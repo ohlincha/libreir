@@ -39,7 +39,11 @@ namespace sally {
 
 // ======================================================================= the link adapter
 
-AdapterWire::AdapterWire(const QString& portName) : m_name(portName) {}
+AdapterWire::AdapterWire(const QString& portName) : m_name(portName) {
+    bool ok = false;
+    const int g = qEnvironmentVariableIntValue("LIBREIR_SALLY_GAP_MS", &ok);
+    if (ok) m_gapMs = std::clamp(g, 0, 1000);
+}
 AdapterWire::~AdapterWire() = default;
 
 QStringList AdapterWire::adapters() {
@@ -125,6 +129,13 @@ bool AdapterWire::frame(char cmd, const QByteArray& payload, int hostWaitMs, int
 }
 
 bool AdapterWire::send(const QByteArray& bytes, QString* error) {
+    // the pause after the bench's last reply, as its own software keeps: only before a new command (C8 text 0D);
+    // the A8 after the bench's 00, E0 78 and E0 keep their own timing
+    if (m_gapMs > 0 && m_sinceReply.isValid() && !bytes.isEmpty() && quint8(bytes[0]) == 0xC8) {
+        const qint64 left = m_gapMs - m_sinceReply.elapsed();
+        if (left > 0) QThread::msleep(quint64(left));
+        m_sinceReply.invalidate();
+    }
     for (int o = 0; o < bytes.size(); o += 4096) {   // the adapter takes at most 4096 bytes per write
         const QByteArray part = bytes.mid(o, 4096);
         int st = 0;
@@ -152,6 +163,7 @@ bool AdapterWire::receive(int n, QByteArray* out, int timeoutMs, QString* error,
             if (!frame('R', le32(quint32(part)) + le16(t), 2 * t + part / 10 + 5000, part, &b, &st, error)) return false;
             if (st == 0) {
                 *out += b;
+                m_sinceReply.start();
                 break;
             }
             if (st == 1 && left > t) {

@@ -78,6 +78,10 @@ private:
     QString m_name, m_version;
     std::unique_ptr<QSerialPort> m_port;
     bool m_lost = false;   // an answer did not come whole: the USB stream is out of step until reopened
+    // the bench's own software waits ~12 ms after each reply before the next command; we do the same
+    // (LIBREIR_SALLY_GAP_MS, default 12, 0 = no wait)
+    int m_gapMs = 12;
+    QElapsedTimer m_sinceReply;   // started when bytes came from the bench; invalid until then
 };
 
 // A simulated bench on the wire: the recorded dialogue (unknown commands refused), and interferograms with a
