@@ -45,6 +45,8 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
 // JCAMP-DX (4.24/5): XYPOINTS, PEAK TABLE, or XYDATA=(X++(Y..Y)) plain or compressed (SQZ, DIF, DUP), as the vendor software exports.
 bool readJcamp(const QString& path, Spectrum* out, QString* error);
 bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error);
+// meta["measured_on"], when the file itself, the sidecar next to a bench's own file, or the simulator's serial number says so
+void readOrigin(const QString& path, Spectrum* s);
 bool readSpectrumFile(const QString& path, Spectrum* out, QString* error,
                       const FtOptions* ft = nullptr);   // spectrometer, JCAMP-DX or CSV (by content)
 bool saveSpectrumFile(const Spectrum& s, const QString& path, QString* error);   // .jdx/.dx: JCAMP-DX, else CSV

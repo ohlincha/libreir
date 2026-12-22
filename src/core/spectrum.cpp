@@ -6,6 +6,7 @@
 #include "core/specfile.h"
 
 #include <QFile>
+#include <QJsonDocument>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QTextStream>
@@ -378,12 +379,27 @@ bool readJcamp(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
+void readOrigin(const QString& path, Spectrum* s) {
+    if (s->meta.contains("measured_on")) return;
+    const QFileInfo info(path);
+    QFile side(info.path() + "/" + info.completeBaseName() + ".json");
+    if (info.suffix() == "0" && side.open(QIODevice::ReadOnly)) {
+        const QString on = QJsonDocument::fromJson(side.readAll()).object()["meta"].toObject()["measured_on"].toString();
+        if (!on.isEmpty()) s->meta["measured_on"] = on;
+    }
+    if (!s->meta.contains("measured_on") && s->meta["srn"].toString().trimmed() == "SIM") s->meta["measured_on"] = "the simulator";
+}
+
 bool readSpectrumFile(const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     const QByteArray head = f.read(4);
     f.close();
-    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) return readSpecFileSpectrum(path, out, error, ft);
+    if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) {
+        if (!readSpecFileSpectrum(path, out, error, ft)) return false;
+        readOrigin(path, out);
+        return true;
+    }
     if (head.startsWith("##")) return readJcamp(path, out, error);
     return readCsv(path, out, error);
 }

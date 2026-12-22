@@ -14,7 +14,7 @@ using M = BenchModel;
 
 struct Served {   // a bench on the network; serial: another serial number than the simulator's (Harry's form)
     explicit Served(M m, const QString& serial = {}, quint16 port = 0) {
-        auto sim = std::make_shared<HarrySimulator>(m);
+        sim = std::make_shared<HarrySimulator>(m);
         sim->setTimeScale(0.01);
         emu = std::make_unique<HttpEmulator>(sim);
         if (!serial.isEmpty()) {
@@ -30,6 +30,7 @@ struct Served {   // a bench on the network; serial: another serial number than 
         if (m == M::Teaching) host = teaching::kKey + "@" + host;
     }
     QTemporaryDir pages;
+    std::shared_ptr<HarrySimulator> sim;
     std::unique_ptr<HttpEmulator> emu;
     QString host;
     bool ok = false;
@@ -115,6 +116,51 @@ private slots:
         QVERIFY(!bg(s).contains("other_bench"));
     }
 
+    void anotherBenchBetweenTwoRuns() {   // seen from the result file's own serial number
+        QTemporaryDir dir;
+        Session s(dir.path());
+        setUp(s);
+        Served harry(M::Harry);
+        QVERIFY(job(s, {{"cmd", "connect"}, {"host", harry.host}}));
+        QVERIFY(job(s, {{"cmd", "background"}}));
+        harry.sim->setSerial("999");
+        QVERIFY(s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY(s.state()["last_error"].toString().contains("another bench"));
+        QVERIFY(s.result().isEmpty());
+    }
+
+    void theLinkIsLostAndBack() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        setUp(s);
+        auto harry = std::make_unique<Served>(M::Harry, "356");
+        const quint16 port = harry->emu->port();
+        QVERIFY(job(s, {{"cmd", "connect"}, {"host", harry->host}}));
+        QVERIFY(job(s, {{"cmd", "background"}}));
+        harry.reset();
+        QVERIFY(s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY(!s.state()["last_ok"].toBool());
+        QVERIFY(bg(s)["valid"].toBool());
+        harry = std::make_unique<Served>(M::Harry, "356", port);   // the same bench: measured at once, the background kept
+        QVERIFY(harry->ok);
+        QVERIFY(job(s, {{"cmd", "measure"}}));
+        // lost again, and another bench answers: the sample is not measured against the old background
+        harry.reset();
+        QVERIFY(s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000));
+        Served other(M::Harry, "123", port);
+        QStringList asked;
+        other.emu->onExchange = [&](const QJsonObject& o) { asked << o["request"].toString(); };
+        QVERIFY(s.handle({{"cmd", "measure"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY2(s.state()["last_error"].toString().contains("another bench"), qPrintable(s.state()["last_error"].toString()));
+        QVERIFY(asked.filter("WRK=1").isEmpty());
+        QCOMPARE(bg(s)["other_bench"].toString(), QString("Harry, serial number 356"));
+        QCOMPARE(s.sampleBackground().meta["measured_on"].toString(), QString("Harry, serial number 356"));   // with its own
+    }
+
     void anotherBenchAfterALostLink() {
         QTemporaryDir dir;
         Session s(dir.path());
@@ -151,6 +197,15 @@ private slots:
             QVERIFY2(r["ok"].toBool(), ext);
             QVERIFY2(!r.contains("note"), ext);
         }
+        QVERIFY(QFile::copy(base + ".0", dir.filePath("alone.0")));   // knows only that it was simulated
+        QVERIFY(!s.handle({{"cmd", "open"}, {"path", dir.filePath("alone.0")}}).contains("note"));
+        s.handle({{"cmd", "open"}, {"path", base + ".0"}});   // calculated again: still known
+        QVERIFY(s.handle({{"cmd", "set"}, {"zero_filling", 4}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "save"}, {"path", dir.filePath("again.csv")}})["ok"].toBool());
+        Spectrum again;
+        QVERIFY(readSpectrumFile(dir.filePath("again.csv"), &again, nullptr));
+        QCOMPARE(again.meta["measured_on"].toString(), QString("the simulator (Harry)"));
+        QVERIFY(s.handle({{"cmd", "set"}, {"zero_filling", 2}})["ok"].toBool());
         Served harry(M::Harry, "356");
         QVERIFY(job(s, {{"cmd", "connect"}, {"host", harry.host}}));
         for (const char* ext : {".csv", ".jdx", ".0"}) {

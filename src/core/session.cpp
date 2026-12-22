@@ -212,6 +212,11 @@ Spectrum Session::resultBackground() const {
     QMutexLocker l(&m_mutex);
     return m_resultBg;
 }
+Spectrum Session::sampleBackground() const {
+    QMutexLocker l(&m_mutex);
+    // (the check with the built-in polystyrene has a background of its own, and so has a sample from another bench)
+    return !m_sampleSc.isEmpty() && (m_sampleElsewhere || m_sampleSc.meta.contains("film_check")) ? m_resultBg : m_background;
+}
 Spectrum Session::sampleChannel() const {
     QMutexLocker l(&m_mutex);
     return m_sampleSc;
@@ -486,7 +491,11 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
     QMetaObject::invokeMethod(m_workerObj, [this, job, work] {
         QString e;
         // (another bench may have been found at the address after this job was asked for)
-        const bool good = m_wrongBench && job != "connect" ? (e = kWrongBench, false) : work(&e);
+        // after a lost link nothing is measured before the bench has said again which one it is
+        const bool measures = job == "measure" || job == "background" || job == "film_check";
+        if (measures && m_pollFails > 0) pollStatus();
+        if (measures && m_pollFails > 0 && !m_wrongBench) e = "the link to the spectrometer was lost: check the cable, and that it is on";
+        const bool good = !e.isEmpty() ? false : m_wrongBench && job != "connect" ? (e = kWrongBench, false) : work(&e);
         QMetaObject::invokeMethod(this, [this, job, good, e] {
             {
                 QMutexLocker l(&m_mutex);
@@ -541,8 +550,10 @@ void Session::pollStatus() {
         m_wrongBench = !good && e.contains("expected spectrometer");   // benches share an address: a cable was moved
         if (good) {
             QMutexLocker bl(&m_mutex);
-            adoptBench(*m_driver, id);
+            const bool other = adoptBench(*m_driver, id);
             m_identity = id;
+            bl.unlock();
+            if (other) QMetaObject::invokeMethod(this, [this] { emit spectrumChanged(); });   // its background is gone
         }
         m_log.note(good ? QStringLiteral("link back: registered again") : "link back, registering failed: " + e);
     }
@@ -592,20 +603,29 @@ void Session::noteVacuum() {   // a vacuum_state event when the sample compartme
 
 // A background belongs to the bench it was measured on (model, serial number, simulated or not): with another bench it
 // goes, and the operator is asked for a new one. The same bench again keeps it.
-void Session::adoptBench(const Bench& bench, const QJsonObject& id) {
+bool Session::adoptBench(const Bench& bench, const QJsonObject& id) {
     const QString kind = bench.kind(), serial = id["serial"].toString(),
                   name = kind == teaching::kKey ? teaching::kName : kind.left(1).toUpper() + kind.mid(1),
-                  key = QStringList{kind, id["instrument"].toString(), serial, bench.isSimulated() ? "simulated" : "real"}.join('|'),
+                  // (Sally gives no serial number: the port of its link stands for it)
+                  key = QStringList{kind, id["instrument"].toString(), serial, id["link"].toString(), bench.isSimulated() ? "simulated" : "real"}.join('|'),
                   label = bench.isSimulated() ? "the simulator (" + name + ")" : serial.isEmpty() ? name : name + ", serial number " + serial;
-    if (key != m_benchSeen) {
-        if (!m_background.isEmpty()) m_bgFrom = m_background.meta["measured_on"].toString();
+    const bool other = key != m_benchSeen;
+    if (other) {
+        if (!m_background.isEmpty()) {
+            m_bgFrom = m_background.meta["measured_on"].toString();
+            m_bgFromKey = m_benchSeen;
+        }
+        m_fileSerial.clear();
+        m_sampleElsewhere = !m_sampleSc.isEmpty();
         m_background = Spectrum();
         m_bgFile.clear();
         ++m_measured;   // a calculation under way must not bring it back
     }
-    if (m_bgFrom == label) m_bgFrom.clear();
+    if (m_bgFromKey == key) m_bgFrom.clear();
+    else if (m_bgFrom == label) m_bgFrom = "another " + name;   // the same words for two benches
     m_benchSeen = key;
     m_benchLabel = label;
+    return other;
 }
 
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
@@ -798,6 +818,7 @@ bool Session::applyFt(const FtOptions& ft, const QString& ord, QString* error) {
     Spectrum file;
     if (!fileBytes.isEmpty()) {   // a spectrometer file computed from its interferogram again (as it was read)
         if (!specFileSpectrum(fileBytes, path, &file, error, &ft)) return false;
+        readOrigin(path, &file);
         haveFile = true;
     }
     {
@@ -961,6 +982,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                     res.meta["live"] = true;
                     res.meta["scans"] = n;
                     m_sampleSc = sc;
+                    m_sampleElsewhere = false;
                     m_result = res;
                     m_resultBg = m_background;
                     m_sampleFile.clear();   // a preview: not computed again (the finished run replaces it)
@@ -976,6 +998,15 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             }
             // (Harry, Selene: the driver computed it with the run's zero filling and apodization; Sally: its own)
             const bool keepFile = m_driver->kind() != "sally";
+            {   // the file's own serial number: the same in every file of this bench
+                QMutexLocker l(&m_mutex);
+                const QString sn = sc.meta["srn"].toString();
+                if (m_fileSerial.isEmpty()) m_fileSerial = sn;
+                if (!sn.isEmpty() && sn != m_fileSerial) {
+                    *e = "the result comes from another bench (serial number " + sn + "): disconnect and connect again";
+                    return false;
+                }
+            }
             sc.title = runName;
             sc.time = QDateTime::currentDateTime();
             sc.meta["settings"] = s.toJson();
@@ -1016,6 +1047,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                     m_shownKind = "background";
                 } else {
                     m_sampleSc = sc;
+                    m_sampleElsewhere = false;
                     m_result = result;
                     m_sampleFile = keepFile ? file : QByteArray();
                     m_sampleLow = s.low;
@@ -1137,6 +1169,7 @@ QJsonObject Session::cmdFilmCheck() {
             QMutexLocker l(&m_mutex);   // shown as a sample with its own background; the operator's background stays
             ++m_measured;
             m_filmCheck = report;
+            m_sampleElsewhere = false;
             m_sampleSc = sc[1];
             m_result = result;
             m_sampleFile = file[1];
@@ -1377,22 +1410,15 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
         QFile f(path);
         if (f.open(QIODevice::ReadOnly)) bytes = f.readAll();
     }
-    // where it was measured, when the file (or the sidecar next to a bench's own file) says so
-    if (!s.meta.contains("measured_on")) {
-        QFile side(QFileInfo(path).path() + "/" + QFileInfo(path).completeBaseName() + ".json");
-        if (QFileInfo(path).suffix() == "0" && side.open(QIODevice::ReadOnly)) {
-            const QString on = QJsonDocument::fromJson(side.readAll()).object()["meta"].toObject()["measured_on"].toString();
-            if (!on.isEmpty()) s.meta["measured_on"] = on;
-        }
-    }
     const QString serial = s.meta["srn"].toString().remove(' ');
-    if (!s.meta.contains("measured_on") && serial == "SIM") s.meta["measured_on"] = "the simulator";
     QString note;
     {
         QMutexLocker l(&m_mutex);
         const QString on = s.meta["measured_on"].toString(), now = m_connected ? m_benchLabel : QString(),
                       serialNow = m_connected ? m_identity["serial"].toString().remove(' ') : QString();
-        if (!on.isEmpty() && on != now && (!now.isEmpty() || on.startsWith("the simulator")))
+        // (a file may know no more than that it was simulated)
+        const bool same = on == now || (on == "the simulator" && now.startsWith(on));
+        if (!on.isEmpty() && !same && (!now.isEmpty() || on.startsWith("the simulator")))
             note = "This spectrum was measured on " + on + (now.isEmpty() ? QString() : ", not on the connected bench") + ".";
         else if (on.isEmpty() && !serial.isEmpty() && !serialNow.isEmpty() && serial != serialNow)
             note = "This spectrum was measured on another bench (serial number " + serial + ").";

@@ -1542,7 +1542,7 @@ QByteArray HarrySimulator::resultFile(int n) {
                   {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
                   {"SSP", 1}, {"SSM", 1}, {"FOC", teach ? 33.0 : m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
                   {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
-                  {"INS", teach ? teaching::kName : QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
+                  {"INS", teach ? teaching::kName : QString("VERTEX 80V")}, {"SRN", m_serial}, {"HUM", 0}, {"PRS", 0.0}};
     SpecBlock acq;
     acq.type = specfile::kAcquisition;
     acq.isParams = true;

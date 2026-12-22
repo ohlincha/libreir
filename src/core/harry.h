@@ -240,6 +240,7 @@ public:
     QByteArray handle(const QString& pathAndQuery, QString* contentType, int* status);
     void setTimeScale(double s) { m_scale = s > 0 ? s : 1e-6; }
     void setSample(bool in) { m_sample = in; }
+    void setSerial(const QString& s) { m_serial = s; }   // in its result files (tests)
     bool sampleIn() const { return m_sample; }
     // emulating for the vendor software: its sample runs ask for progress files (DDM=1), its backgrounds do not; the film follows that
     void setSampleFollowsDdm(bool on) { m_sampleFollowsDdm = on; }
@@ -257,6 +258,7 @@ private:
     BenchModel m_model;
     int m_scopePanel = 0x05;   // Selene's microscope: IR (bit 0) and reflection (bit 2) set; the real bits are not known yet
     double m_scale = 1;
+    QString m_serial = QStringLiteral("SIM");
     std::atomic_bool m_sample{false};   // the film may be moved from the GUI thread during a run
     bool m_sampleFollowsDdm = false;
     // measurement

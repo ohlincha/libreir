@@ -61,6 +61,7 @@ public:
     double compareStepUsed() const { return m_cmpStepUsed; }   // the offset compared() last applied (0: none)
     Spectrum background() const;
     Spectrum resultBackground() const;   // the background the result was made with
+    Spectrum sampleBackground() const;   // the background to show with the sample channel (its own, if it is not of this bench)
     Spectrum sampleChannel() const;
     Spectrum result() const;   // the last sample's result (A or %T), as measured
     void setSimTimeScale(double s) { m_simScale = s; }
@@ -147,9 +148,12 @@ private:
     QString m_host, m_job, m_lastJob, m_lastError;
     bool m_lastOk = true;
     QJsonObject m_identity;
-    void adoptBench(const Bench& bench, const QJsonObject& identity);   // under m_mutex: drops a background from another one
+    bool adoptBench(const Bench& bench, const QJsonObject& identity);   // under m_mutex: drops a background from another one (true: another bench than before)
     QString m_benchSeen;                    // the bench last connected: kind, model, serial number, simulated or not
     QString m_benchLabel;                   // the same for the operator: "Harry, serial number 356", "the simulator (Harry)"
+    QString m_bgFromKey;                    // m_bgFrom's m_benchSeen
+    QString m_fileSerial;                   // the serial number in this bench's result files (the first one seen)
+    bool m_sampleElsewhere = false;         // the sample shown was measured on another bench than the connected one
     QString m_bgFrom;                       // where a background dropped with its bench came from (until a new one)
     std::atomic_bool m_wrongBench{false};   // after a lost link another bench answered: nothing is sent to it
     QJsonObject m_filmCheck;   // the last check with the built-in polystyrene (this connection)

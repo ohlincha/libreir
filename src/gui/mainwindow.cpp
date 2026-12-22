@@ -2297,10 +2297,7 @@ void MainWindow::showSpectra() {
     m_plot->setPeaks({});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
         const Spectrum sc = m_session.sampleChannel();
-        // (the check with the built-in polystyrene has a background of its own, and so has a sample from another bench)
-        const Spectrum now = m_session.background();
-        const bool own = sc.meta.contains("film_check") || (!sc.isEmpty() && (now.isEmpty() || now.meta["measured_on"] != sc.meta["measured_on"]));
-        const Spectrum bg = own ? m_session.resultBackground() : now;
+        const Spectrum bg = m_session.sampleBackground();
         m_plot->setShowLambdaMax(false);
         m_plot->setSpectra(sc.isEmpty() ? bg : sc, sc.isEmpty() ? Spectrum() : bg);
         m_title->setText(sc.isEmpty() ? (bg.isEmpty() ? QStringLiteral("No single channels yet") : bg.title)

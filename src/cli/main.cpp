@@ -118,7 +118,10 @@ int main(int argc, char** argv) {
             fwrite(b.constData(), 1, b.size(), stdout);
             return 0;
         }
-        print({{"ok", true}, {"spectrum", s.toJson(args["points"].toBool(false))}});
+        QJsonObject o{{"ok", true}, {"spectrum", s.toJson(args["points"].toBool(false))}};
+        const QString on = s.meta["measured_on"].toString();
+        if (on.startsWith("the simulator")) o["note"] = "This spectrum was measured on " + on + ".";
+        print(o);
         return 0;
     }
     if (cmd == "convert") {
