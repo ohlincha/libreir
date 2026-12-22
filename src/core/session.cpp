@@ -287,7 +287,7 @@ static QJsonArray phaseList(const Bench* b) {
 ScanSettings Session::keptSettings(const QJsonObject& o) const {
     ScanSettings s = ScanSettings::fromJson(o, ScanSettings());
     if (m_driver) m_driver->fit(&s);
-    else if (m_settingsKind == teaching::kKey) teaching::fit(&s);   // disconnected: its settings are still the window's
+    else if (m_settingsKind == alfie::kKey) alfie::fit(&s);   // disconnected: its settings are still the window's
     return s;
 }
 
@@ -605,7 +605,7 @@ void Session::noteVacuum() {   // a vacuum_state event when the sample compartme
 // goes, and the operator is asked for a new one. The same bench again keeps it.
 bool Session::adoptBench(const Bench& bench, const QJsonObject& id) {
     const QString kind = bench.kind(), serial = id["serial"].toString(),
-                  name = kind == teaching::kKey ? teaching::kName : kind.left(1).toUpper() + kind.mid(1),
+                  name = kind == alfie::kKey ? alfie::kName : kind.left(1).toUpper() + kind.mid(1),
                   // (Sally gives no serial number: the port of its link stands for it)
                   key = QStringList{kind, id["instrument"].toString(), serial, id["link"].toString(), bench.isSimulated() ? "simulated" : "real"}.join('|'),
                   label = bench.isSimulated() ? "the simulator (" + name + ")" : serial.isEmpty() ? name : name + ", serial number " + serial;

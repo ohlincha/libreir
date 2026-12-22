@@ -32,14 +32,14 @@ std::unique_ptr<Bench> makeBench(const QString& host, double simTimeScale, Traff
         }
         return std::make_unique<HarryBench>(addr, simTimeScale, log, BenchModel::Selene);
     }
-    if (host.startsWith(teaching::kKey, Qt::CaseInsensitive)) {   // its address is Harry's too: the driver checks which it is
+    if (host.startsWith(alfie::kKey, Qt::CaseInsensitive)) {   // its address is Harry's too: the driver checks which it is
         const bool sim = host.endsWith("-sim", Qt::CaseInsensitive);
-        const QString addr = sim ? teaching::kKey + "-sim" : host.section('@', 1).trimmed();
+        const QString addr = sim ? alfie::kKey + "-sim" : host.section('@', 1).trimmed();
         if (addr.isEmpty() || (!sim && addr.contains("sim", Qt::CaseInsensitive))) {
-            if (error) *error = teaching::kName + "'s address: " + teaching::kKey + "@<address>";
+            if (error) *error = alfie::kName + "'s address: " + alfie::kKey + "@<address>";
             return nullptr;
         }
-        return std::make_unique<HarryBench>(addr, simTimeScale, log, BenchModel::Teaching);
+        return std::make_unique<HarryBench>(addr, simTimeScale, log, BenchModel::Alfie);
     }
     return std::make_unique<HarryBench>(host, simTimeScale, log);
 }

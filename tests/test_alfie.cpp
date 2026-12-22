@@ -1,13 +1,13 @@
-// The teaching bench: its measure request against its own lists, its pages (both ways a page can be written), the
+// The alfie bench: its measure request against its own lists, its pages (both ways a page can be written), the
 // warnings in plain words, a session on the simulated bench, the check with the built-in polystyrene.
-// LIBREIR_TEACHING_PAGES=<folder with the bench's saved pages>: also those (they name the instrument: never in the repo).
+// LIBREIR_ALFIE_PAGES=<folder with the bench's saved pages>: also those (they name the instrument: never in the repo).
 #include "core/bench.h"
 #include "core/emulator.h"
 #include "core/filmcheck.h"
 #include "core/harry.h"
 #include "core/health.h"
 #include "core/session.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QDirIterator>
 #include <QJsonArray>
@@ -38,7 +38,7 @@ public:
     std::function<void(const QString&, QByteArray*)> change;
 };
 
-class TestTeaching : public QObject {
+class TestAlfie : public QObject {
     Q_OBJECT
     static void job(Session& s, const QJsonObject& r) {
         const QJsonObject a = s.handle(r);
@@ -49,31 +49,31 @@ class TestTeaching : public QObject {
     static void connectSim(Session& s) {
         s.setSimTimeScale(0.01);
         s.setPollInterval(0);
-        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "-sim"}});
+        job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "-sim"}});
     }
 
 private slots:
     void request() {
-        const ScanSettings s = harry::defaults(M::Teaching);
+        const ScanSettings s = harry::defaults(M::Alfie);
         QString why;
-        QVERIFY2(harry::validate(s, &why, M::Teaching), qPrintable(why));
-        const QString q = harry::measureRequest(s, false, 1, -1, M::Teaching);
+        QVERIFY2(harry::validate(s, &why, M::Alfie), qPrintable(why));
+        const QString q = harry::measureRequest(s, false, 1, -1, M::Alfie);
         QCOMPARE(q, QString("/cmd.htm?WRK=1&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=4.000000&SRC=101&HPF=1&BMS=1"
                             "&DTC=0xFE60&VEL=7.5&AQM=DD&HFW=8000.000000&LFW=0.000000&SON=0&PGN=1&OPF=0&CMA=44&COR=1&CHN=1&SOT=0"
                             "&NSS=16&RDX=0&FSS=0&TSR=256&REP=1"));
-        QVERIFY(harry::checkRequest(q, &why, false, M::Teaching));
-        QVERIFY(teaching::notListed(q.section('?', 1)).isEmpty());
+        QVERIFY(harry::checkRequest(q, &why, false, M::Alfie));
+        QVERIFY(alfie::notListed(q.section('?', 1)).isEmpty());
         // a sample is the same request; only the film's filter differs in the check
-        QCOMPARE(harry::measureRequest(s, true, 1, -1, M::Teaching), q);
+        QCOMPARE(harry::measureRequest(s, true, 1, -1, M::Alfie), q);
         // Harry's request has parameters this bench does not list, and the other way round it is refused on Harry
         const QString harrys = harry::measureRequest(ScanSettings());
-        QCOMPARE(teaching::notListed(harrys.section('?', 1)),
+        QCOMPARE(alfie::notListed(harrys.section('?', 1)),
                  (QStringList{"AMD", "LPF", "APT", "PHR", "LCL", "LCH", "GNS", "DDM", "DLR"}));
-        QVERIFY(!harry::checkRequest(harrys, &why, false, M::Teaching));
+        QVERIFY(!harry::checkRequest(harrys, &why, false, M::Alfie));
         QVERIFY(!harry::checkRequest(q, &why, false, M::Harry));
         QVERIFY(!harry::checkRequest(q, &why, false, M::Selene));
         // every setting it may take goes out and is let through
-        for (const QString& res : harry::resolutions(M::Teaching)) {
+        for (const QString& res : harry::resolutions(M::Alfie)) {
             ScanSettings t = s;
             t.resolution = res.toDouble();
             t.minutes = 2;
@@ -85,8 +85,8 @@ private slots:
             t.delayMeasure = 5;
             t.repeat = 3;
             t.repeatDelay = 60;
-            const QString w = harry::measureRequest(t, true, 2, 40, M::Teaching);
-            QVERIFY2(harry::checkRequest(w, &why, false, M::Teaching), qPrintable(w + ": " + why));
+            const QString w = harry::measureRequest(t, true, 2, 40, M::Alfie);
+            QVERIFY2(harry::checkRequest(w, &why, false, M::Alfie), qPrintable(w + ": " + why));
             QVERIFY(w.contains("&DEL=40&") && w.contains("&SOT=1&MIN=2.000000&") && w.endsWith("&REP=2"));
         }
     }
@@ -96,68 +96,68 @@ private slots:
         for (const char* bad : {"/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=ITC%3d1", "/cmd.htm?WRK=8&ABP=-1", "/cmd.htm?WRK=8&BRK=1",
                                 "/cmd.htm?WRK=8&UNI=MOT56%3d1", "/upload.htm", "/cfg.htm?UTC=1796112536&TIZ=3600&DAL=0&IAM=DCG9YQ4J",
                                 "/../w1.0", "/w1.0?x=1", "/cmd.htm?WRK=1&UWN=1"})
-            QVERIFY2(!harry::checkRequest(bad, &why, false, M::Teaching), bad);
+            QVERIFY2(!harry::checkRequest(bad, &why, false, M::Alfie), bad);
         for (const char* good : {"/opuslinks.htm", "/cfg.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/datafile.htm",
                                  "/cmd.htm?WRK=8&BRK=2", "/w123.0"})
-            QVERIFY2(harry::checkRequest(good, &why, false, M::Teaching), good);
-        QVERIFY(harry::checkRequest("/cmd.htm?WRK=8&BRK=1", &why, true, M::Teaching));
-        QVERIFY(harry::checkRequest(teaching::registerRequest(1796112536, -3600), &why, false, M::Teaching));
+            QVERIFY2(harry::checkRequest(good, &why, false, M::Alfie), good);
+        QVERIFY(harry::checkRequest("/cmd.htm?WRK=8&BRK=1", &why, true, M::Alfie));
+        QVERIFY(harry::checkRequest(alfie::registerRequest(1796112536, -3600), &why, false, M::Alfie));
         QVERIFY(!harry::checkRequest("/cfg.htm", &why, false, M::Harry));   // Harry: as before
         QVERIFY(!harry::checkRequest("/datafile.htm", &why, false, M::Harry));
-        ScanSettings s = harry::defaults(M::Teaching);
+        ScanSettings s = harry::defaults(M::Alfie);
         s.source = 103;
-        QVERIFY(!harry::validate(s, &why, M::Teaching));
-        s = harry::defaults(M::Teaching);
+        QVERIFY(!harry::validate(s, &why, M::Alfie));
+        s = harry::defaults(M::Alfie);
         s.apertureUm = 4000;
-        QVERIFY(!harry::validate(s, &why, M::Teaching));
-        s = harry::defaults(M::Teaching);
+        QVERIFY(!harry::validate(s, &why, M::Alfie));
+        s = harry::defaults(M::Alfie);
         s.resolution = 1;
-        QVERIFY(!harry::validate(s, &why, M::Teaching));
-        QVERIFY(!harry::validate(ScanSettings(), &why, M::Teaching));
-        QVERIFY(!harry::validate(harry::defaults(M::Teaching), &why, M::Harry));
+        QVERIFY(!harry::validate(s, &why, M::Alfie));
+        QVERIFY(!harry::validate(ScanSettings(), &why, M::Alfie));
+        QVERIFY(!harry::validate(harry::defaults(M::Alfie), &why, M::Harry));
     }
 
     // a page as a browser saves it (lower case, quotes, broken lines) and as Harry's server writes it
     void pagesBothWays() {
-        const QByteArray saved = teaching::simStaticPage("/cfg.htm", "none", {});
+        const QByteArray saved = alfie::simStaticPage("/cfg.htm", "none", {});
         QByteArray raw = saved;
         raw.replace("<td id=\"", "<TD ID=").replace("\">", ">").replace("</td>", "</TD>");
         for (const QByteArray& p : {saved, raw}) {
             QString why;
-            QVERIFY2(teaching::knownBench(p, &why), qPrintable(why));
-            const Choices c = harry::choicesFrom(teaching::values(p));
+            QVERIFY2(alfie::knownBench(p, &why), qPrintable(why));
+            const Choices c = harry::choicesFrom(alfie::values(p));
             QCOMPARE(c["DTC"].size(), 1);
             QCOMPARE(c["DTC"][0].code, QString("65120"));
             QCOMPARE(c["OPF"].size(), 3);
             QCOMPARE(c["BRK"][2].name, QString("Skip current \"Waiting for Delay\""));
-            QCOMPARE(teaching::values(p)["KLWN"], QString("11600.000000"));
+            QCOMPARE(alfie::values(p)["KLWN"], QString("11600.000000"));
         }
         QString why, a, b;
         QByteArray other = saved;
         other.replace("*!65120=", "*!16416=");
-        QVERIFY(!teaching::knownBench(other, &why) && why.contains("DTC"));
+        QVERIFY(!alfie::knownBench(other, &why) && why.contains("DTC"));
         other = saved;
         other.replace("\"HFW\"", "\"XXX\"");
-        QVERIFY(!teaching::knownBench(other, &why) && why.contains("HFW"));
+        QVERIFY(!alfie::knownBench(other, &why) && why.contains("HFW"));
         const QByteArray st = "<tr><td>IStatus</td>\n<td id=\"MSTCO\">IDL</td></tr><tr><td>x</td><td id=\"NERR\">18</td></tr>";
         QCOMPARE(harry::parseStatus(st, true)["MSTCO"], QString("IDL"));
         QCOMPARE(harry::parseStatus(st, true)["NERR"], QString("18"));
         QVERIFY(harry::parseStatus(st).isEmpty());   // Harry's driver does not take it for Harry's
-        QVERIFY(teaching::identity(teaching::simStaticPage("/opuslinks.htm", "none", {}), &a, &b));
+        QVERIFY(alfie::identity(alfie::simStaticPage("/opuslinks.htm", "none", {}), &a, &b));
         QCOMPARE(b, QString("SIM"));
         // the other benches at the same address are recognised as not this one
         QString type;
         int status = 0;
         for (M m : {M::Harry, M::Selene})
-            QVERIFY(!teaching::identity(HarrySimulator(m).handle("/opuslinks.htm", &type, &status), &a, &b));
-        QVERIFY(harry::instrumentName(teaching::simStaticPage("/opuslinks.htm", "none", {})).isEmpty());
+            QVERIFY(!alfie::identity(HarrySimulator(m).handle("/opuslinks.htm", &type, &status), &a, &b));
+        QVERIFY(harry::instrumentName(alfie::simStaticPage("/opuslinks.htm", "none", {})).isEmpty());
     }
 
     void connectingOnlyReads() {
-        auto sim = std::make_shared<HarrySimulator>(M::Teaching);
+        auto sim = std::make_shared<HarrySimulator>(M::Alfie);
         sim->setTimeScale(0.01);
         Wire io(sim);
-        HarryDriver d(&io, M::Teaching);
+        HarryDriver d(&io, M::Alfie);
         QJsonObject id;
         QString e;
         QVERIFY2(d.connectBench(&id, &e), qPrintable(e));
@@ -173,7 +173,7 @@ private slots:
         QByteArray file;
         Spectrum sc;
         HarryDriver::Run run;
-        const ScanSettings s = harry::defaults(M::Teaching);
+        const ScanSettings s = harry::defaults(M::Alfie);
         QVERIFY2(d.measure(s, run, nullptr, stop, &file, &sc, &e), qPrintable(e));
         QVERIFY2(d.measure(s, run, nullptr, stop, &file, &sc, &e), qPrintable(e));
         QCOMPARE(io.sent.filter("/cfg.htm?UTC=").size(), 1);
@@ -181,8 +181,8 @@ private slots:
         QCOMPARE(io.sent.filter("WRK=1&").size(), 2);
         QVERIFY(io.sent.filter("WRK=8").isEmpty());
         // the wavenumbers come from the file's own laser, never Harry's
-        QCOMPARE(sc.meta["laser_wavenumber"].toDouble(), teaching::kSimLaser);
-        QVERIFY(std::abs((sc.x[0] - sc.x[1]) - 2 * teaching::kSimLaser / 16384) < 1e-9);
+        QCOMPARE(sc.meta["laser_wavenumber"].toDouble(), alfie::kSimLaser);
+        QVERIFY(std::abs((sc.x[0] - sc.x[1]) - 2 * alfie::kSimLaser / 16384) < 1e-9);
         QVERIFY(!sc.meta.contains("aperture_mm"));
     }
 
@@ -213,16 +213,16 @@ private slots:
                  SpecFile f;
                  parseSpecFile(*b, &f, nullptr);
                  for (SpecBlock& x : f.blocks)
-                     if (x.params.contains("HFL")) x.params["HFL"] = teaching::kSimLaser / 2;
+                     if (x.params.contains("HFL")) x.params["HFL"] = alfie::kSimLaser / 2;
                  *b = writeSpecFile(f);
              }},
             {"held by another computer", "another computer",
              [](const QString& pq, QByteArray* b) { if (pq.startsWith("/cfg.htm?")) b->replace("<td id=\"MSTR\">Yes", "<td id=\"MSTR\">No"); }}};
         for (const Case& c : cases) {
-            auto sim = std::make_shared<HarrySimulator>(M::Teaching);
+            auto sim = std::make_shared<HarrySimulator>(M::Alfie);
             sim->setTimeScale(0.1);   // long enough to be seen running on a slow computer
             Wire io(sim);
-            HarryDriver d(&io, M::Teaching);
+            HarryDriver d(&io, M::Alfie);
             QJsonObject id;
             QString e;
             QVERIFY2(d.connectBench(&id, &e), qPrintable(e));
@@ -230,7 +230,7 @@ private slots:
             std::atomic_bool stop{false};
             QByteArray file;
             Spectrum sc;
-            QVERIFY(!d.measure(harry::defaults(M::Teaching), HarryDriver::Run(), nullptr, stop, &file, &sc, &e));
+            QVERIFY(!d.measure(harry::defaults(M::Alfie), HarryDriver::Run(), nullptr, stop, &file, &sc, &e));
             QVERIFY2(e.contains(c.expect), qPrintable(e));
             bool kept = false;   // a result that cannot be read is kept
             for (const QString& k : d.pages().keys()) kept = kept || k.startsWith('w');
@@ -241,8 +241,8 @@ private slots:
         }
         // the operator's Stop or Abort before anything was sent: nothing is
         for (bool abort : {false, true}) {
-            Wire io(std::make_shared<HarrySimulator>(M::Teaching));
-            HarryDriver d(&io, M::Teaching);
+            Wire io(std::make_shared<HarrySimulator>(M::Alfie));
+            HarryDriver d(&io, M::Alfie);
             QJsonObject id;
             QString e;
             QVERIFY(d.connectBench(&id, &e));
@@ -251,7 +251,7 @@ private slots:
             run.abort = &ab;
             QByteArray file;
             Spectrum sc;
-            QVERIFY(!d.measure(harry::defaults(M::Teaching), run, nullptr, stop, &file, &sc, &e));
+            QVERIFY(!d.measure(harry::defaults(M::Alfie), run, nullptr, stop, &file, &sc, &e));
             QCOMPARE(e, QString(abort ? "aborted" : "stopped"));
             QVERIFY(io.sent.filter("WRK=").isEmpty() && io.sent.filter("UTC=").isEmpty());
         }
@@ -274,7 +274,7 @@ private slots:
         connectSim(s);
         // the operator's Abort is not a failure to report
         s.setSimTimeScale(0.5);   // long enough to be caught running
-        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "-sim"}});
+        job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "-sim"}});
         QVERIFY(s.handle({{"cmd", "background"}})["ok"].toBool());
         QVERIFY(s.handle({{"cmd", "abort"}, {"confirm", true}})["ok"].toBool());
         QVERIFY(s.waitIdle(30000));
@@ -289,7 +289,7 @@ private slots:
         QVERIFY2(harry.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
         Session n(dir.path());
         n.setPollInterval(0);
-        QVERIFY(n.handle({{"cmd", "connect"}, {"host", teaching::kKey + "@127.0.0.1:" + QString::number(harry.port())}})["ok"].toBool());
+        QVERIFY(n.handle({{"cmd", "connect"}, {"host", alfie::kKey + "@127.0.0.1:" + QString::number(harry.port())}})["ok"].toBool());
         QVERIFY(n.waitIdle(30000));
         QVERIFY(!n.isConnected());
         QVERIFY2(n.state()["last_error"].toString().contains("bench-pages-"), qPrintable(n.state()["last_error"].toString()));
@@ -298,7 +298,7 @@ private slots:
         QVERIFY(kept.hasNext());
         QString e;
         Wire io(std::make_shared<HarrySimulator>(M::Harry));
-        HarryDriver d(&io, M::Teaching);
+        HarryDriver d(&io, M::Alfie);
         QJsonObject id;
         QVERIFY(!d.connectBench(&id, &e));
         QVERIFY(e.contains("expected spectrometer"));
@@ -308,22 +308,22 @@ private slots:
 
     // what is sent is held against the connected bench's own list, not only LibreIR's
     void againstItsOwnList() {
-        auto listed = teaching::values(teaching::simStaticPage("/cfg.htm", "none", {}));
-        ScanSettings s = harry::defaults(M::Teaching);
+        auto listed = alfie::values(alfie::simStaticPage("/cfg.htm", "none", {}));
+        ScanSettings s = harry::defaults(M::Alfie);
         s.filter = 1;
         s.waitReady = 34;
         QString why;
-        QVERIFY2(teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why), qPrintable(why));
+        QVERIFY2(alfie::fitsLists(harry::measureRequest(s, false, 1, -1, M::Alfie), listed, &why), qPrintable(why));
         listed["OPF"] = "*!0=Open@";
-        QVERIFY(!teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why) && why.contains("OPF=1"));
+        QVERIFY(!alfie::fitsLists(harry::measureRequest(s, false, 1, -1, M::Alfie), listed, &why) && why.contains("OPF=1"));
         s.filter = 0;
         s.minutes = 1;
         listed.remove("MIN");
-        QVERIFY(!teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why) && why.contains("MIN"));
+        QVERIFY(!alfie::fitsLists(harry::measureRequest(s, false, 1, -1, M::Alfie), listed, &why) && why.contains("MIN"));
     }
 
     void backgroundStaysWithItsBench() {
-        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Teaching); s->setTimeScale(0.01); return s; }());
+        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Alfie); s->setTimeScale(0.01); return s; }());
         QString why;
         QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
         QTemporaryDir dir;
@@ -332,19 +332,19 @@ private slots:
         job(s, {{"cmd", "background"}});
         connectSim(s);
         QVERIFY(s.state()["background"].toObject()["valid"].toBool());   // the same simulator again
-        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
+        job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
         QVERIFY(!s.state()["background"].toObject()["valid"].toBool());
         QVERIFY(!s.state()["capabilities"].toObject()["direct_command"].toBool());
     }
 
     void strictSimulator() {
-        HarrySimulator sim(M::Teaching);
+        HarrySimulator sim(M::Alfie);
         QString type;
         int status = 0;
         QVERIFY(!sim.handle(harry::measureRequest(ScanSettings()), &type, &status).contains("Call stat.htm"));
         QCOMPARE(harry::parseStatus(sim.handle("/stat.htm", &type, &status), true)["MSTCO"], QString("IDL"));
         QVERIFY(sim.handle("/msg.htm", &type, &status).contains("AMD"));
-        QVERIFY(sim.handle(harry::measureRequest(harry::defaults(M::Teaching), false, 1, -1, M::Teaching), &type, &status).contains("Call stat.htm"));
+        QVERIFY(sim.handle(harry::measureRequest(harry::defaults(M::Alfie), false, 1, -1, M::Alfie), &type, &status).contains("Call stat.htm"));
     }
 
     void warningsInPlainWords() {
@@ -378,10 +378,10 @@ private slots:
         Session s(dir.path());
         connectSim(s);
         const QJsonObject st = s.state(), cap = st["capabilities"].toObject();
-        QCOMPARE(st["instrument"].toString(), teaching::kKey);
+        QCOMPARE(st["instrument"].toString(), alfie::kKey);
         QVERIFY(!cap["vacuum"].toBool() && !cap["check_signal"].toBool() && !cap["microscope"].toBool());
         QVERIFY(cap["film_check"].toBool());
-        QCOMPARE(cap["resolutions"].toArray().size(), harry::resolutions(M::Teaching).size());
+        QCOMPARE(cap["resolutions"].toArray().size(), harry::resolutions(M::Alfie).size());
         QVERIFY(!cap["choices"].toObject().contains("APT") && !cap["choices"].toObject().contains("GNS"));
         // the window sends every field it has: what the bench does not have is left out, not refused
         const QJsonObject r = s.handle({{"cmd", "set"}, {"resolution", 2}, {"scans", 4}, {"aperture_um", 4000}, {"velocity", 7.5},
@@ -405,7 +405,7 @@ private slots:
         Spectrum again;
         QString e;
         QVERIFY2(readSpectrumFile(it.next(), &again, &e), qPrintable(e));
-        QCOMPARE(again.meta["laser_wavenumber"].toDouble(), teaching::kSimLaser);
+        QCOMPARE(again.meta["laser_wavenumber"].toDouble(), alfie::kSimLaser);
     }
 
     void filmCheck() {
@@ -442,7 +442,7 @@ private slots:
         // a fault is not explained away by a milder message
         const QJsonObject fault{{"diag", QJsonArray{QJsonObject{{"id", "DIAG_RDY"}, {"name", "Ready"}, {"result", "ERROR"}}}},
                                 {"messages", QJsonArray{QJsonObject{{"id", "60139"}, {"code", 60139}, {"text", "x"}}}}};
-        const QJsonObject ready = partOf(health::evaluate(teaching::kKey, true, fault, BenchStatus()), "ready");
+        const QJsonObject ready = partOf(health::evaluate(alfie::kKey, true, fault, BenchStatus()), "ready");
         QCOMPARE(ready["level"].toString(), QString("red"));
         QVERIFY(!QJsonDocument(ready).toJson().contains("Not a fault"));
         // not on the other benches
@@ -465,7 +465,7 @@ private slots:
                 double a = 0, sum = 0;   // seen through a Gaussian of this width
                 for (double d = -2 * width; d <= 2 * width + 1e-9; d += width / 4) {
                     const double g = std::exp(-d * d / (width * width) * 2.77);
-                    a += g * (film ? teaching::builtInFilm(w + d, 1) : 0);
+                    a += g * (film ? alfie::builtInFilm(w + d, 1) : 0);
                     sum += g;
                 }
                 const double t = std::pow(10.0, -a / sum) + noise / 100 * n(rng);
@@ -500,17 +500,17 @@ private slots:
     }
 
     void savedPages() {   // the real bench's pages, when they are on this computer
-        const QString dir = qEnvironmentVariable("LIBREIR_TEACHING_PAGES");
-        if (dir.isEmpty()) QSKIP("LIBREIR_TEACHING_PAGES not set");
+        const QString dir = qEnvironmentVariable("LIBREIR_ALFIE_PAGES");
+        if (dir.isEmpty()) QSKIP("LIBREIR_ALFIE_PAGES not set");
         auto read = [&](const char* n) {
             QFile f(dir + "/" + n);
             return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
         };
         QString a, b, why;
-        QVERIFY(teaching::identity(read("opuslinks.htm"), &a, &b));
-        QVERIFY2(teaching::knownBench(read("cfg.htm"), &why), qPrintable(why));
+        QVERIFY(alfie::identity(read("opuslinks.htm"), &a, &b));
+        QVERIFY2(alfie::knownBench(read("cfg.htm"), &why), qPrintable(why));
         // the simulator lists exactly what the bench lists, for every parameter LibreIR sends or offers
-        const auto real = teaching::values(read("cfg.htm")), sim = teaching::values(teaching::simStaticPage("/cfg.htm", "none", {}));
+        const auto real = alfie::values(read("cfg.htm")), sim = alfie::values(alfie::simStaticPage("/cfg.htm", "none", {}));
         for (auto it = sim.begin(); it != sim.end(); ++it) {
             if (it.key() == "BRK" || it.key() == "+_ITC") continue;
             QCOMPARE(it.value(), real.value(it.key()));
@@ -520,12 +520,12 @@ private slots:
         QVERIFY(!harry::parseStatus(read("stat.htm"), true).contains("DAFI"));
         const QJsonObject report{{"diag", harry::parseDiagnosticRows(read("diag.htm"))}, {"messages", harry::parseMessages(read("msg.htm"))}};
         QCOMPARE(report["messages"].toArray().size(), 3);
-        const QJsonObject h = health::evaluate(teaching::kKey, true, report, BenchStatus());
+        const QJsonObject h = health::evaluate(alfie::kKey, true, report, BenchStatus());
         QCOMPARE(h["level"].toString(), QString("yellow"));
         for (const QJsonValue& p : h["parts"].toArray()) QVERIFY(p.toObject()["state"].toString() != "Unknown");
         for (const char* id : {"source", "laser", "ready"}) QCOMPARE(partOf(h, id)["level"].toString(), QString("yellow"));
         // the whole of a first try over the network, with the bench's own pages: connect, background, the check
-        auto bench = std::make_shared<HarrySimulator>(M::Teaching);
+        auto bench = std::make_shared<HarrySimulator>(M::Alfie);
         bench->setTimeScale(0.02);
         HttpEmulator emu(bench);
         emu.setPagesDir(dir);
@@ -533,7 +533,7 @@ private slots:
         QTemporaryDir data;
         Session s(data.path());
         s.setPollInterval(0);
-        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
+        job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
         QCOMPARE(s.state()["health"].toObject()["level"].toString(), QString("yellow"));
         job(s, {{"cmd", "background"}});
         job(s, {{"cmd", "film_check"}});
@@ -541,5 +541,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestTeaching)
-#include "test_teaching.moc"
+QTEST_MAIN(TestAlfie)
+#include "test_alfie.moc"

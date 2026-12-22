@@ -34,9 +34,9 @@ class TrafficLog;
 // The benches that speak this HTTP form. Harry: a vacuum bench (lists recorded 2026-12-01). Selene: a small purged bench
 // with an IR microscope (Eos) on its right exit; its lists from the vendor's instrument files and a VM recording
 // (2026-12-09), untested on the bench: one source, no vacuum, CHN picks the sample compartment or the microscope.
-// Teaching: the teaching lab's small transmission bench (teaching.h), untested on the bench: one source, one detector,
+// Alfie: the teaching lab's small transmission bench (alfie.h), untested on the bench: one source, one detector,
 // no aperture, no vacuum, a diode laser, a polystyrene film in its filter wheel.
-enum class BenchModel { Harry, Selene, Teaching };
+enum class BenchModel { Harry, Selene, Alfie };
 
 // ---- transport: one GET, one answer (the bench closes the connection: HTTP/1.0)
 class HttpTransport {
@@ -128,13 +128,13 @@ bool validate(const ScanSettings& s, QString* why, M m = M::Harry);   // every v
 // The single channel of a measurement file again, with other zero filling / apodization (LibreIR's own FT; nothing is
 // sent): over [low, high] cm-1, as the driver computes it after a measurement.
 bool singleChannelFromFile(const QByteArray& file, double low, double high, const FtOptions& ft, Spectrum* sc, QString* error);
-QMap<QString, QString> parseStatus(const QByteArray& html, bool anyForm = false);   // stat.htm: ID -> value (anyForm: Teaching's page, quoted or not)
+QMap<QString, QString> parseStatus(const QByteArray& html, bool anyForm = false);   // stat.htm: ID -> value (anyForm: Alfie's page, quoted or not)
 QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
 QJsonArray parseDiagnosticRows(const QByteArray& html); // /diag.htm: [{id, name, result, color}] in page order
 QJsonArray parseMessages(const QByteArray& html, int max = 20);   // /msg.htm: [{id, text, color}] (the first max)
 Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
-Choices choicesFrom(const QMap<QString, QString>& values);   // the same from ID -> text (teaching::values)
+Choices choicesFrom(const QMap<QString, QString>& values);   // the same from ID -> text (alfie::values)
 Choices allowedChoices(M m = M::Harry);   // the codes LibreIR may send: the bench's cfg lists, AQM and CMA only as sent
 Choices offeredChoices(const Choices& bench, M m = M::Harry);   // what to offer: the bench's lists within the allowed ones
 QJsonObject choicesToJson(const Choices& c);
@@ -202,18 +202,18 @@ public:
     // Refresh does). {diag: parseDiagnosticRows, messages: parseMessages, checked: ISO time}
     bool checkHealth(QString* error);
     QJsonObject healthReport() const;
-    // Teaching: the pages read (name -> bytes), for a report when something is not as expected
+    // Alfie: the pages read (name -> bytes), for a report when something is not as expected
     QMap<QString, QByteArray> pages() const { return m_pages; }
-    bool hasFilm() const { return m_film; }        // Teaching: polystyrene in its filter list
+    bool hasFilm() const { return m_film; }        // Alfie: polystyrene in its filter list
     void forgetPages() { m_pages.clear(); }   // once saved: a result among them belongs to who measured it
 
 private:
     void keepHealth(const QByteArray& msg, const QByteArray& diag);
-    bool readyTeaching(const Run& run, const std::atomic_bool& stop, BenchStatus* before, QString* error);
-    bool connectTeaching(QJsonObject* identity, QString* error);
+    bool readyAlfie(const Run& run, const std::atomic_bool& stop, BenchStatus* before, QString* error);
+    bool connectAlfie(QJsonObject* identity, QString* error);
     bool measureRun(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                     QByteArray* specFile, Spectrum* singleChannel, QString* error);
-    void explainFailure(int errorsBefore, QString* error);   // Teaching: the bench's own pages after a failed run
+    void explainFailure(int errorsBefore, QString* error);   // Alfie: the bench's own pages after a failed run
     mutable QMutex m_healthMx;
     QJsonObject m_health;
     bool req(const QString& pq, QByteArray* body, QString* error, int timeoutMs = 8000, QString* type = nullptr);
@@ -222,10 +222,10 @@ private:
     BenchModel m_model;
     Choices m_choices;
     std::atomic_bool m_film{false};
-    QString m_heading;                    // Teaching: model and serial number at the connect (checked before every run)
-    QMap<QString, QString> m_listed;      // Teaching: its configuration page (every request is held against it)
-    bool m_registered = false;            // Teaching: this program has announced itself (before the first measurement)
-    QMap<QString, QByteArray> m_pages;    // Teaching: the bench's last pages, whole
+    QString m_heading;                    // Alfie: model and serial number at the connect (checked before every run)
+    QMap<QString, QString> m_listed;      // Alfie: its configuration page (every request is held against it)
+    bool m_registered = false;            // Alfie: this program has announced itself (before the first measurement)
+    QMap<QString, QByteArray> m_pages;    // Alfie: the bench's last pages, whole
 };
 
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
@@ -283,7 +283,7 @@ private:
     int m_vacFromB = 2, m_vacFromS = 2;
     int m_errFlag = 336;
     QString m_fault = QStringLiteral("none");
-    QStringList m_refused;   // Teaching: parameters it did not know (its message page lists them)
+    QStringList m_refused;   // Alfie: parameters it did not know (its message page lists them)
 };
 
 class SimHttpTransport : public HttpTransport {

@@ -1,4 +1,4 @@
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QDateTime>
 #include <QRegularExpression>
@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace ir::teaching {
+namespace ir::alfie {
 
 static bool no(QString* why, const QString& m) {
     if (why) *why = m;
@@ -388,4 +388,4 @@ double builtInFilm(double w, int filter) {
     return 0.03 + a * (filter == 2 ? 1.3 : 1.0);
 }
 
-}  // namespace ir::teaching
+}  // namespace ir::alfie

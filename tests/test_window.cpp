@@ -29,14 +29,14 @@ private slots:
         std::unique_ptr<MainWindow> w(window());
         QStringList keys;
         for (int i = 0; i < menu(*w)->count(); ++i) keys << menu(*w)->itemData(i).toString();
-        QCOMPARE(keys, (QStringList{"files", "harry", "sally", "selene", "teaching", "simulator"}));
+        QCOMPARE(keys, (QStringList{"files", "harry", "sally", "selene", "alfie", "simulator"}));
         QVERIFY(menu(*w)->filesOnly());
         QVERIFY(!connectButton(*w)->isVisible());
         QVERIFY(!w->session()->isConnected() && !w->session()->isActive());
     }
     void aSpectrometerNeedsConnect() {
         std::unique_ptr<MainWindow> w(window());
-        for (const char* k : {"harry", "sally", "selene", "teaching"}) {
+        for (const char* k : {"harry", "sally", "selene", "alfie"}) {
             menu(*w)->choose(k);
             QTest::qWait(50);
             QVERIFY(connectButton(*w)->isVisible());
@@ -80,7 +80,7 @@ private slots:
         std::unique_ptr<MainWindow> w(window());
         menu(*w)->choose(InstrumentMenu::simulatorKey());
         auto* model = w->findChild<QComboBox*>("simModel");
-        for (const char* k : {"sally", "selene", "teaching", "harry"}) {
+        for (const char* k : {"sally", "selene", "alfie", "harry"}) {
             QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
             const int i = model->findText(k, Qt::MatchFixedString);
             QVERIFY(i >= 0);

@@ -1,6 +1,6 @@
-# The teaching bench: the protocol
+# Alfie: the protocol
 
-A small transmission bench in the teaching lab (the name *Teaching* is a placeholder). No command has been sent to it by
+A small transmission bench in the teaching lab. No command has been sent to it by
 LibreIR, and no traffic between it and its original software has been recorded. What is known comes from:
 
 - its own pages, saved in a browser on 2026-12-22 (`opuslinks.htm`, `cfg.htm`, `opt_comp.htm`, `diag.htm`, `msg.htm`, `stat.htm`),
@@ -91,7 +91,7 @@ If the two directions are already averaged, LibreIR sees it from the number of p
 `diag.htm` (seen): Scanner, Detectors, Diode Laser, IR Source, Automation Units, Instrument Ready; OK, or WARNING on yellow (#FFFF60). The saved
 spectra carry the same kind of warnings, so the bench measures with them. Its word for a fault is unknown.
 `msg.htm` (seen): a table with `ERTI` time, `ECOD` code, `ELVL` level, `ESEN` sender, `ECMD` command, `EMSG` text. Codes seen, with LibreIR's
-plain words in `src/core/teaching.cpp` (`message`):
+plain words in `src/core/alfie.cpp` (`message`):
 
 | Code | Reported | For the spectra (inferred) |
 |---|---|---|
@@ -119,7 +119,7 @@ Bring: a laptop with LibreIR and an Ethernet port, a camera. The instrument resp
 1. **Before:** on the bench's own PC, close its program. Photograph the bench's lamps. Note where the network cable goes.
 2. Move the cable from that PC to the laptop. Laptop: fixed address 10.10.0.100, mask 255.255.255.0, no gateway (*Help → Network set-up*).
    Wi-Fi off. `ping 10.10.0.1` answers.
-3. LibreIR: *Instrument → Traffic log* on. Choose *Teaching*, **Connect** (this only reads). Expected: a yellow dot. *Diagnostics*:
+3. LibreIR: *Instrument → Traffic log* on. Choose *Alfie*, **Connect** (this only reads). Expected: a yellow dot. *Diagnostics*:
    Source, Laser, Bench ready and Messages yellow, the rest green. Photograph it. **If it differs, stop here** and keep the pages.
 4. In a browser, save `http://10.10.0.1/datafile.htm` and `http://10.10.0.1/report.htm` (never seen).
 5. Sample compartment empty and closed. Resolution 4 cm⁻¹, 16 scans, **Measure background** once. Expected: about 20 s, then a single channel

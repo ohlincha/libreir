@@ -8,7 +8,7 @@
 #include "core/session.h"
 #include "core/selenetest.h"
 #include "core/spectrum.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QDir>
 #include <QCoreApplication>
@@ -40,7 +40,7 @@ R"(Output: one JSON object per line.
                                 the Selene test (no camera here; the program's Help menu has it with the camera)
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
-  emulate --http PORT [--bench harry|selene|teaching] [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
+  emulate --http PORT [--bench harry|selene|alfie] [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
                                 the simulated bench as a real HTTP server (for the vendor software or LibreIR on another
                                 computer); every exchange printed as JSON. --pages: serve static pages
                                 (cfg.htm, ...) from files. The film is in for runs with DDM=1 (the vendor software's samples),
@@ -157,10 +157,10 @@ int main(int argc, char** argv) {
     }
     if (cmd == "emulate") {
         const QString bench = args["bench"].toString("harry");
-        if (!QStringList{"harry", "selene", teaching::kKey}.contains(bench)) return fail("--bench: harry, selene or " + teaching::kKey);
-        const BenchModel model = bench == teaching::kKey ? BenchModel::Teaching : bench == "selene" ? BenchModel::Selene : BenchModel::Harry;
+        if (!QStringList{"harry", "selene", alfie::kKey}.contains(bench)) return fail("--bench: harry, selene or " + alfie::kKey);
+        const BenchModel model = bench == alfie::kKey ? BenchModel::Alfie : bench == "selene" ? BenchModel::Selene : BenchModel::Harry;
         auto sim = std::make_shared<HarrySimulator>(model);
-        sim->setSampleFollowsDdm(model != BenchModel::Teaching);   // (that one is never asked for progress files)
+        sim->setSampleFollowsDdm(model != BenchModel::Alfie);   // (that one is never asked for progress files)
         if (args.contains("time_scale")) sim->setTimeScale(args["time_scale"].toDouble(1));
         HttpEmulator emu(sim);
         emu.setPagesDir(args["pages"].toString());

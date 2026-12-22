@@ -1,6 +1,6 @@
 #include "core/health.h"
 #include "core/sally.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QDateTime>
 #include <QStringList>
@@ -128,9 +128,9 @@ Level sallyLevel(const QString& text, QString* p) {
     return Level::Yellow;   // not known: shown as read
 }
 
-// ---- Teaching: "WARNING" on the diagnostics page is a warning (seen; the bench measures with it), and its messages have
+// ---- Alfie: "WARNING" on the diagnostics page is a warning (seen; the bench measures with it), and its messages have
 // codes: the known ones go to their part in plain words, with what they mean for the spectra
-static QJsonArray teachingParts(const QJsonObject& report, const BenchStatus& st) {
+static QJsonArray alfieParts(const QJsonObject& report, const BenchStatus& st) {
     struct Said {
         QJsonArray values;
         QStringList advice;
@@ -147,7 +147,7 @@ static QJsonArray teachingParts(const QJsonObject& report, const BenchStatus& st
             list.append(value(QStringLiteral("Message"), m["text"].toString()));
             continue;
         }
-        const teaching::Message* k = teaching::message(code);
+        const alfie::Message* k = alfie::message(code);
         const QString at = m["time"].toString().isEmpty() ? QString() : m["time"].toString() + "  ";
         list.append(value(code ? QStringLiteral("Message %1").arg(code) : QStringLiteral("Message"),
                           at + (k ? QString::fromUtf8(k->text) : m["text"].toString())));
@@ -253,8 +253,8 @@ QJsonObject evaluate(const QString& kind, bool connected, const QJsonObject& rep
         return o;
     }
 
-    if (kind == teaching::kKey) {
-        for (const QJsonValue& p : teachingParts(report, st)) add(p.toObject());
+    if (kind == alfie::kKey) {
+        for (const QJsonValue& p : alfieParts(report, st)) add(p.toObject());
         o["level"] = levelName(worst);
         o["parts"] = parts;
         return o;

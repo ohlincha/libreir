@@ -2,7 +2,7 @@
 // One bench as Session drives it. Harry (HTTP) and Sally (the interface board over its link) each implement it; the
 // settings are the same ScanSettings, with each bench's own codes in the lists it offers (choices()).
 #include "core/harry.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QJsonObject>
 #include <QString>
@@ -72,11 +72,11 @@ public:
     virtual QString simFault() const { return QStringLiteral("none"); }
 };
 
-// Harry, Selene and Teaching: the HTTP driver and its simulator
+// Harry, Selene and Alfie: the HTTP driver and its simulator
 class HarryBench : public Bench {
 public:
     HarryBench(const QString& host, double simTimeScale, TrafficLog* log, BenchModel model = BenchModel::Harry);
-    QString kind() const override { return m_model == BenchModel::Teaching ? teaching::kKey : m_model == BenchModel::Selene ? QStringLiteral("selene") : QStringLiteral("harry"); }
+    QString kind() const override { return m_model == BenchModel::Alfie ? alfie::kKey : m_model == BenchModel::Selene ? QStringLiteral("selene") : QStringLiteral("harry"); }
     QString describe() const override { return m_io->describe(); }
     bool isSimulated() const override { return m_io->isSimulated(); }
     bool connectBench(QJsonObject* identity, QString* error) override { return m_driver->connectBench(identity, error); }
@@ -94,7 +94,7 @@ public:
     bool microscope(const QString& what, QString* answer, QString* error) override {
         return m_driver->microscope(what, answer, error);
     }
-    bool hasDirectCommand() const override { return m_model != BenchModel::Teaching; }   // not before its command form is seen there
+    bool hasDirectCommand() const override { return m_model != BenchModel::Alfie; }   // not before its command form is seen there
     bool directCommand(const QString& command, QString* answer, QString* error) override {
         return m_driver->directCommand(command, answer, error);
     }
@@ -104,12 +104,12 @@ public:
     ScanSettings defaults() const override { return harry::defaults(m_model); }
     bool hasVacuum() const override { return m_model == BenchModel::Harry; }
     bool hasCheckSignal() const override { return m_model == BenchModel::Harry; }   // not seen on Selene
-    void fit(ScanSettings* s) const override { if (m_model == BenchModel::Teaching) teaching::fit(s); }
+    void fit(ScanSettings* s) const override { if (m_model == BenchModel::Alfie) alfie::fit(s); }
     bool hasFilmCheck() const override { return m_driver->hasFilm(); }
     QMap<QString, QByteArray> pages() const override { return m_driver->pages(); }
     void forgetPages() override { m_driver->forgetPages(); }
     QStringList unusedSettings() const override {
-        if (m_model == BenchModel::Teaching) return teaching::unusedSettings();
+        if (m_model == BenchModel::Alfie) return alfie::unusedSettings();
         QStringList u{"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction"};
         if (m_model == BenchModel::Harry) u << "channel";
         else u << "detector";   // Selene: set with the beam (sample compartment or microscope), not on its own
@@ -130,7 +130,7 @@ private:
 };
 
 // A bench from a connect request's host: "sim" (simulated Harry), "sally-sim" (simulated Sally), "selene-sim"
-// (simulated Selene), "selene@<address>" (Selene), "teaching-sim", "teaching@<address>" likewise, else Harry's address
+// (simulated Selene), "selene@<address>" (Selene), "alfie-sim", "alfie@<address>" likewise, else Harry's address
 std::unique_ptr<Bench> makeBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& sallyFiles,
                                  QString* error);
 

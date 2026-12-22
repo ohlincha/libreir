@@ -3,7 +3,7 @@
 // simulated ones served over TCP, which LibreIR takes for real.)
 #include "core/emulator.h"
 #include "core/session.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 
 #include <QJsonArray>
 #include <QTemporaryDir>
@@ -27,7 +27,7 @@ struct Served {   // a bench on the network; serial: another serial number than 
         ok = emu->listen(QHostAddress::LocalHost, port, &e);
         host = "127.0.0.1:" + QString::number(emu->port());
         if (m == M::Selene) host = "selene@" + host;
-        if (m == M::Teaching) host = teaching::kKey + "@" + host;
+        if (m == M::Alfie) host = alfie::kKey + "@" + host;
     }
     QTemporaryDir pages;
     std::shared_ptr<HarrySimulator> sim;
@@ -54,13 +54,13 @@ class TestBackground : public QObject {
 
 private slots:
     void everyChangeOfBench() {
-        Served harry(M::Harry), other(M::Harry, "123"), selene(M::Selene), teach(M::Teaching);
+        Served harry(M::Harry), other(M::Harry, "123"), selene(M::Selene), teach(M::Alfie);
         QVERIFY(harry.ok && other.ok && selene.ok && teach.ok);
         struct B { QString host, name; };
         const QList<B> benches{{"sim", "the simulator (Harry)"}, {"sally-sim", "the simulator (Sally)"},
-                               {"selene-sim", "the simulator (Selene)"}, {teaching::kKey + "-sim", "the simulator (" + teaching::kName + ")"},
+                               {"selene-sim", "the simulator (Selene)"}, {alfie::kKey + "-sim", "the simulator (" + alfie::kName + ")"},
                                {harry.host, "Harry, serial number SIM"}, {other.host, "Harry, serial number 123"},
-                               {selene.host, "Selene, serial number SIM"}, {teach.host, teaching::kName + ", serial number SIM"}};
+                               {selene.host, "Selene, serial number SIM"}, {teach.host, alfie::kName + ", serial number SIM"}};
         QTemporaryDir dir;
         for (const B& from : benches)
             for (const B& to : benches) {

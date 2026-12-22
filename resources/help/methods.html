@@ -3,7 +3,7 @@
 data (interferograms, single channels) are never changed: everything below is applied to what is shown.</p>
 
 <h3>From interferogram to single channel</h3>
-<p>For Harry, Selene and @TEACHING@, LibreIR computes the spectrum from the interferograms itself, as the instrument's own
+<p>For Harry, Selene and @ALFIE@, LibreIR computes the spectrum from the interferograms itself, as the instrument's own
 software does [1]:</p>
 <ul>
 <li>Each sweep (forward and backward) is <b>apodized</b> over its whole length (a single-sided sweep: over a window
@@ -16,7 +16,7 @@ not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than
 samples the same spectrum more coarsely.</li>
 <li>The zero path difference is moved to the first point and the sweep Fourier-transformed. The <b>magnitude</b> of
 the transform is used (no phase correction), then the sweeps are averaged. The point spacing follows from the laser
-wavenumber (@TEACHING@ has a diode laser: its value is read from each result file).</li>
+wavenumber (@ALFIE@ has a diode laser: its value is read from each result file).</li>
 </ul>
 <p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own on
 files recorded on Harry, to about 6 × 10<sup>−5</sup> RMS relative to the channel's maximum. The magnitude adds the
@@ -84,7 +84,7 @@ resolution limits hold for a film about 35 µm thick, so a thinner one fails the
 checks of the same bench rather than with the limit.</p>
 
 <h3>Files</h3>
-<p>Spectra are written as CSV and JCAMP-DX [8]. Harry's, Selene's and @TEACHING@'s own files keep the interferograms, so a
+<p>Spectra are written as CSV and JCAMP-DX [8]. Harry's, Selene's and @ALFIE@'s own files keep the interferograms, so a
 spectrum can be calculated again later with other settings; Sally's hold the single channel only.</p>
 
 <h3>References</h3>

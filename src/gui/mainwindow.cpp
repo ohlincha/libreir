@@ -11,7 +11,7 @@
 #include "gui/adminwindow.h"
 #include "gui/cameraview.h"
 #include "core/selenetest.h"
-#include "core/teaching.h"
+#include "core/alfie.h"
 #include "gui/filmdialog.h"
 #include "gui/loginpage.h"
 #include "gui/plotwidget.h"
@@ -284,7 +284,7 @@ QWidget* MainWindow::buildHeader() {
     row->addWidget(brand);
     // connect bar: the spectrometer, Connect/Disconnect, the connection state
     m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"},
-                                    {ir::teaching::kKey, ir::teaching::kName}});
+                                    {ir::alfie::kKey, ir::alfie::kName}});
     m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
     m_instBox->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
@@ -1018,7 +1018,7 @@ QWidget* MainWindow::buildLeftPanel() {
         m_simModel->addItem("Harry", "sim");
         m_simModel->addItem("Sally", "sally-sim");
         m_simModel->addItem("Selene", "selene-sim");
-        m_simModel->addItem(ir::teaching::kName, ir::teaching::kKey + "-sim");
+        m_simModel->addItem(ir::alfie::kName, ir::alfie::kKey + "-sim");
         m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(simulatorHost())));
         connect(m_simModel, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
             if (m_session.isActive()) return refresh();
@@ -1194,7 +1194,7 @@ void MainWindow::buildMenus() {
                            "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "Tested with: Harry (connection, background, sample, vacuum). Sally (link adapter), Selene, " + ir::teaching::kName + ": simulator only.<br><br>"
+                           "Tested with: Harry (connection, background, sample, vacuum). Sally (link adapter), Selene, " + ir::alfie::kName + ": simulator only.<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
     });
@@ -1357,7 +1357,7 @@ void MainWindow::showHelp(const QString& page, const QString& title) {
     auto* b = new QTextBrowser;
     b->setObjectName("helpText");
     b->setOpenExternalLinks(true);
-    b->setHtml(QString::fromUtf8(f.readAll()).replace("@TEACHING@", ir::teaching::kName));
+    b->setHtml(QString::fromUtf8(f.readAll()).replace("@ALFIE@", ir::alfie::kName));
     l->addWidget(b, 1);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
@@ -1368,7 +1368,7 @@ void MainWindow::showHelp(const QString& page, const QString& title) {
 
 void MainWindow::showNetworkHelp() {
     static const char* text = R"(
-<h3>Network set-up (Harry, Selene, @TEACHING@)</h3>
+<h3>Network set-up (Harry, Selene, @ALFIE@)</h3>
 <p>Each bench has its own cable, and only one can be connected at a time: they all have the same address. The bench has the address <b>10.10.0.1</b> on its Ethernet port and gives out no addresses, so the computer's
 Ethernet port needs a fixed address: <b>10.10.0.100</b>, mask <b>255.255.255.0</b>, no gateway and no DNS.
 Connect the cable from the bench to the computer, then:</p>
@@ -1410,7 +1410,7 @@ give the computer an address in the same network.</p>
     auto* lay = new QVBoxLayout(&d);
     auto* tb = new QTextBrowser;
     tb->setOpenExternalLinks(true);
-    tb->setHtml(QString::fromUtf8(text).replace("@TEACHING@", ir::teaching::kName));
+    tb->setHtml(QString::fromUtf8(text).replace("@ALFIE@", ir::alfie::kName));
     lay->addWidget(tb);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -1441,7 +1441,7 @@ QString MainWindow::notConnectedText() const {
 
 QString MainWindow::instrumentName() const {
     const QString inst = m_settings->value("gui/instrument").toString();
-    if (inst == ir::teaching::kKey) return ir::teaching::kName;
+    if (inst == ir::alfie::kKey) return ir::alfie::kName;
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
 
@@ -1490,7 +1490,7 @@ bool MainWindow::onInstrumentChosen(const QString& to) {
 // which spectrometer the simulator plays (left panel, Simulator)
 QString MainWindow::simulatorHost() const {
     const QString h = m_settings->value("gui/simulator").toString();
-    return h == "sally-sim" || h == "selene-sim" || h == ir::teaching::kKey + "-sim" ? h : QStringLiteral("sim");
+    return h == "sally-sim" || h == "selene-sim" || h == ir::alfie::kKey + "-sim" ? h : QStringLiteral("sim");
 }
 
 void MainWindow::connectSimulator() {
@@ -1523,12 +1523,12 @@ void MainWindow::connectDialog() {
     d.setWindowTitle("Connect");
     auto* v = new QVBoxLayout(&d);
     auto* f = new QFormLayout;
-    const bool selene = inst == "selene", teaching = inst == ir::teaching::kKey;
-    const QString hostKey = selene || teaching ? inst + "/host" : "gui/host";
+    const bool selene = inst == "selene", alfie = inst == ir::alfie::kKey;
+    const QString hostKey = selene || alfie ? inst + "/host" : "gui/host";
     auto* host = new QLineEdit(m_settings->value(hostKey, "10.10.0.1").toString());
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
-    f->addRow(teaching ? ir::teaching::kName + " at" : selene ? QString("Selene at") : QString("Harry at"), host);
+    f->addRow(alfie ? ir::alfie::kName + " at" : selene ? QString("Selene at") : QString("Harry at"), host);
     QComboBox *stagePort = nullptr, *camera = nullptr;
     if (selene) {
         stagePort = new QComboBox;
@@ -1563,7 +1563,7 @@ void MainWindow::connectDialog() {
     if (m_session.isAdmin()) m_settings->setValue(hostKey, host->text());
     if (stagePort && m_session.isAdmin()) m_settings->setValue("selene/stage", stagePort->currentData().toString());
     if (camera && m_session.isAdmin()) m_settings->setValue("selene/camera", camera->currentData().toString());
-    run({{"cmd", "connect"}, {"host", (selene || teaching ? inst + "@" : QString()) + host->text().trimmed()}});
+    run({{"cmd", "connect"}, {"host", (selene || alfie ? inst + "@" : QString()) + host->text().trimmed()}});
 }
 
 // Selene's stage: the simulator with Selene's simulator, else the port the administrator chose (if any)
@@ -1734,7 +1734,7 @@ void MainWindow::advancedDialog() {
         optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
         optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
         optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
-        const double wantedMax = st["instrument"].toString() == ir::teaching::kKey ? 11000 : 15800;   // below its laser
+        const double wantedMax = st["instrument"].toString() == ir::alfie::kKey ? 11000 : 15800;   // below its laser
         QLabel* rangeSec = section("Acquired range");
         optics->addRow(rangeSec);
         rangeSecs << rangeSec;
@@ -1946,7 +1946,7 @@ void MainWindow::refresh() {
     {   // the menu shows what is connected (also from the local API); a simulator that has gone is files only again
         const QString kind = st["instrument"].toString();
         const QString shown = connected ? (simulated ? InstrumentMenu::simulatorKey()
-                                                     : kind == "sally" || kind == "selene" || kind == ir::teaching::kKey ? kind : QStringLiteral("harry"))
+                                                     : kind == "sally" || kind == "selene" || kind == ir::alfie::kKey ? kind : QStringLiteral("harry"))
                               : m_instBox->simulator() && !busy && !m_switching ? InstrumentMenu::filesKey() : m_instBox->key();
         if (shown != m_instBox->key()) m_instBox->select(shown);
         if (simulated) {

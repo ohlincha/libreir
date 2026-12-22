@@ -1,19 +1,19 @@
 #pragma once
 // The teaching lab's small transmission bench: the same web server form as Harry (harry.h), other lists. What is seen,
-// inferred and unknown: protocols/teaching.md. Built from the bench's own pages and from files its original software
+// inferred and unknown: protocols/alfie.md. Built from the bench's own pages and from files its original software
 // had saved; no command has been sent to it yet.
 //
-// Its name is a placeholder until the bench gets one. Key and name are these two constants (menu, simulator, messages,
-// help, settings, host prefix); by hand only: README.md, AGENTS.md, protocols/teaching.md and the file names.
+// Key and name are these two constants (menu, simulator, messages,
+// help, settings, host prefix); by hand only: README.md, AGENTS.md, protocols/alfie.md and the file names.
 #include "core/harry.h"
 
 #include <QJsonObject>
 #include <QStringList>
 
-namespace ir::teaching {
+namespace ir::alfie {
 
-inline const QString kKey = QStringLiteral("teaching");
-inline const QString kName = QStringLiteral("Teaching");
+inline const QString kKey = QStringLiteral("alfie");
+inline const QString kName = QStringLiteral("Alfie");
 
 Choices choices();            // the codes LibreIR may send (all of them in the bench's own lists, or 0 for "off")
 QStringList resolutions();    // cm-1, within the bench's 2 to 256
@@ -59,4 +59,4 @@ constexpr double kSimLaser = 11615.0;          // cm-1
 double simScaleError(const QString& fault);    // relative error of the simulated wavenumber scale
 double builtInFilm(double w, int filter);      // absorbance of the built-in films (OPF 1, 2) at w cm-1
 
-}  // namespace ir::teaching
+}  // namespace ir::alfie
