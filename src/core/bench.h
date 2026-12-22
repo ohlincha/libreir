@@ -105,13 +105,7 @@ public:
     bool hasVacuum() const override { return m_model == BenchModel::Harry; }
     bool hasCheckSignal() const override { return m_model == BenchModel::Harry; }   // not seen on Selene
     void fit(ScanSettings* s) const override { if (m_model == BenchModel::Teaching) teaching::fit(s); }
-    bool hasFilmCheck() const override {   // its own list must have the film
-        if (m_model != BenchModel::Teaching) return false;
-        const Choices c = m_driver->choices();
-        for (const Choice& x : c.value("OPF"))
-            if (x.code == "1") return x.name.contains("polystyrene", Qt::CaseInsensitive);
-        return false;
-    }
+    bool hasFilmCheck() const override { return m_driver->hasFilm(); }
     QMap<QString, QByteArray> pages() const override { return m_driver->pages(); }
     void forgetPages() override { m_driver->forgetPages(); }
     QStringList unusedSettings() const override {

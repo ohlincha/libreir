@@ -269,24 +269,40 @@ QJsonArray parseMessages(const QByteArray& html, int max) {
     return out;
 }
 
+// "*!1=Open@*!2=Filter ...@"
+static QVector<Choice> choiceList(const QString& text) {
+    QVector<Choice> list;
+    for (const QString& item : text.split('@', Qt::SkipEmptyParts)) {
+        if (!item.startsWith("*!")) continue;
+        const QString e = item.mid(2);
+        const int eq = e.indexOf('=');
+        if (eq <= 0) continue;
+        list.append({e.left(eq), QString(e.mid(eq + 1)).replace("&amp;", "&")});
+    }
+    return list;
+}
+
 // cfg.htm, fieldset "COMBO Cmds": <TR><TD>OPF</TD><TD ID=OPF>*!1=Open@*!2=Filter ...@</TD></TR>
 Choices parseChoices(const QByteArray& html) {
     Choices c;
-    static const QRegularExpression row(QStringLiteral("<[Tt][Dd] [Ii][Dd]=\"?([A-Z0-9_]+)\"?>(\\*![^<]*)</[Tt][Dd]>"));
+    static const QRegularExpression row(QStringLiteral("<TD ID=([A-Z0-9_]+)>(\\*![^<]*)</TD>"));
     auto it = row.globalMatch(QString::fromLatin1(html));
     while (it.hasNext()) {
         const auto m = it.next();
         if (m.captured(1).startsWith("AAR_")) continue;   // component records, not choices
-        QVector<Choice> list;
-        for (const QString& item : m.captured(2).split('@', Qt::SkipEmptyParts)) {
-            if (!item.startsWith("*!")) continue;
-            const QString e = item.mid(2);
-            const int eq = e.indexOf('=');
-            if (eq <= 0) continue;
-            static const QRegularExpression wrapped("\\s*\\n\\s*");   // a page saved from a browser breaks long lines
-            list.append({e.left(eq), QString(e.mid(eq + 1)).replace("&amp;", "&").replace(wrapped, " ")});
-        }
+        const QVector<Choice> list = choiceList(m.captured(2));
         if (!list.isEmpty()) c[m.captured(1)] = list;
+    }
+    return c;
+}
+
+// the same from a page read already (Teaching: in whatever form its server writes it)
+Choices choicesFrom(const QMap<QString, QString>& values) {
+    Choices c;
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        if (it.key().startsWith("AAR_") || it.key().startsWith('+')) continue;
+        const QVector<Choice> list = choiceList(it.value());
+        if (!list.isEmpty()) c[it.key()] = list;
     }
     return c;
 }
@@ -688,16 +704,18 @@ bool HarryDriver::connectTeaching(QJsonObject* id, QString* error) {
     QByteArray b, msg, diag;
     if (!page("opuslinks.htm", &b)) return false;
     QString model, serial, why;
-    if (!teaching::identity(b, &model, &serial)) return fail(error, "this address does not answer as the expected spectrometer");
+    if (!teaching::identity(b, &model, &serial) || (!m_heading.isEmpty() && model + " " + serial != m_heading))   // (after a lost link: the same one)
+        return fail(error, "this address does not answer as the expected spectrometer");
     (*id)["instrument"] = model;
     (*id)["serial"] = serial;
     if (!page("cfg.htm", &b)) return false;
     if (!teaching::knownBench(b, &why)) return fail(error, "not the expected spectrometer: " + why);
-    m_choices = harry::parseChoices(b);
-    (*id)["bench_lists"] = int(m_choices.size());
     const auto v = teaching::values(b);
+    m_choices = harry::choicesFrom(v);
+    (*id)["bench_lists"] = int(m_choices.size());
     m_listed = v;
     m_heading = model + " " + serial;
+    m_film = v["OPF"].contains(QRegularExpression("\\*!1=[^@]*polystyrene", QRegularExpression::CaseInsensitiveOption));
     if (v.contains("KLWN")) (*id)["laser_wavenumber"] = v["KLWN"].toDouble();
     if (v["OPAC"] == "Yes" && v.contains("MSTR") && v["MSTR"] != "Yes")
         return fail(error, "another computer is using the spectrometer. Close its program first");
@@ -865,6 +883,11 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
         const double lwn = f->param("LWN").toDouble();
         if (!(lwn >= 10000 && lwn <= 15000))   // (also not a number)
             return fail(error, QStringLiteral("the result file gives no usable laser wavenumber (%1)").arg(lwn));
+        // the point spacing: half a laser fringe, as in every file saved from the bench (its highest wavenumber is the laser's)
+        const QVariant hfl = f->param("HFL");
+        if (hfl.isValid() && !(std::abs(hfl.toDouble() - lwn) < 1))
+            return fail(error, QStringLiteral("the result file has another point spacing than expected (up to %1 cm-1, laser %2)")
+                                   .arg(hfl.toDouble()).arg(lwn));
     }
     p.laserWavenumber = f->param("LWN").toDouble() > 0 ? f->param("LWN").toDouble() : p.laserWavenumber;
     const QVariant csf = f->param("CSF", specfile::kSampleIfgParams).isValid() ? f->param("CSF", specfile::kSampleIfgParams)
@@ -896,7 +919,7 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
     if (!teaching::fitsLists(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), m_listed, &e)) return fail(error, e);
     if (!readyTeaching(run, stop, &before, error)) return false;
     if (!measureRun(s, run, progress, stop, file, sc, &e)) {
-        if (e != "stopped" && e != "aborted" && !e.startsWith("no answer from") && !e.startsWith("no HTTP answer"))
+        if (e != "stopped" && e != "aborted" && !e.contains("no answer from") && !e.contains("no HTTP answer"))
             explainFailure(before.error, &e);
         return fail(error, e);
     }
@@ -915,6 +938,7 @@ bool HarryDriver::readyTeaching(const Run& run, const std::atomic_bool& stop, Be
     QByteArray b;
     QString model, serial;
     if (ended() || !req("/opuslinks.htm", &b, error)) return false;
+    m_pages["opuslinks.htm"] = b;
     if (!teaching::identity(b, &model, &serial) || model + " " + serial != m_heading)
         return fail(error, "this is not the spectrometer that was connected: disconnect and connect again");
     QElapsedTimer t;
@@ -922,12 +946,20 @@ bool HarryDriver::readyTeaching(const Run& run, const std::atomic_bool& stop, Be
     while (true) {   // (it may need a moment after the last run)
         if (!status(before, error)) return false;
         if (before->state == "IDL") break;
+        if (t.elapsed() > 10000 && req("/stat.htm", &b, error)) m_pages["stat.htm"] = b;
         if (t.elapsed() > 10000) return fail(error, "the spectrometer is busy (" + before->state + "); wait or press Stop");
         QThread::msleep(m_io->isSimulated() ? 40 : 700);
         if (ended()) return false;
     }
     if (ended()) return false;
     if (m_registered) return true;
+    // not while its own computer is at work
+    if (!req("/cfg.htm", &b, error)) return false;
+    m_pages["cfg.htm"] = b;
+    const auto owner = teaching::values(b);
+    if (owner["OPAC"] == "Yes" && owner["MSTR"] != "Yes")
+        return fail(error, "another computer is using the spectrometer. Close its program first");
+    if (ended()) return false;
     // the clock and this program's name, as the original software gives them to Harry on connect
     const QDateTime now = QDateTime::currentDateTime();
     if (!req(teaching::registerRequest(now.toSecsSinceEpoch(), now.offsetFromUtc()), &b, error)) return false;
@@ -1025,6 +1057,8 @@ bool HarryDriver::measureRun(const ScanSettings& s, const Run& run, const Progre
                                    : started ? QStringLiteral("the measurement ran, but the spectrometer's status page names no result file")
                                              : QStringLiteral("the spectrometer did not start the measurement"));
         }
+        if (teach && stopped && st.state != "IDL" && t.elapsed() - stoppedAt > 15000)
+            return fail(error, "the spectrometer has not stopped (" + st.state + "): wait until it is idle, or use Abort");
         if (stopped && (st.state == "IDL" || t.elapsed() - stoppedAt > 15000) && t.elapsed() - stoppedAt > 3000)
             return fail(error, "stopped");
         if (!teach && st.state == "IDL" && started && st.resultFile == before.resultFile && t.elapsed() > 3000)

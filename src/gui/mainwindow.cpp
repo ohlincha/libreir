@@ -218,7 +218,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
             // the comms bar: one short line each; a web page answer by its title only
             static const QRegularExpression title(QStringLiteral("<TITLE>+([^<]*)<"), QRegularExpression::CaseInsensitiveOption);
             const auto m = title.match(en.text);
-            if (m.hasMatch() && m.captured(1) == "OStat") continue;   // the status page, polled while idle
+            if (m.hasMatch() && (m.captured(1) == "OStat" || m.captured(1) == "Status Page")) continue;   // the status page, polled while idle
             bar << head + (m.hasMatch() ? QStringLiteral("page %1").arg(m.captured(1)) : en.text.left(160));
         }
         if (!bar.isEmpty()) m_comms->appendPlainText(bar.mid(std::max<qsizetype>(0, bar.size() - 300)).join(QLatin1Char(10)));
@@ -1126,7 +1126,7 @@ void MainWindow::buildMenus() {
     meas->addAction("&Stop", QKeySequence(Qt::Key_Escape), m_stop, &QPushButton::click);
     meas->addAction("&Abort (discard the run)…", this, &MainWindow::abortDialog);
     meas->addSeparator();
-    meas->addAction("&Check signal", m_check, &QPushButton::click);
+    m_checkAct = meas->addAction("&Check signal", m_check, &QPushButton::click);
     meas->addAction("Ad&vanced settings…", this, &MainWindow::advancedDialog);
 
     auto* inst = menuBar()->addMenu("&Instrument");
@@ -1138,6 +1138,7 @@ void MainWindow::buildMenus() {
     m_filesAct = inst->addAction("Sally's instrument &files…", this, [this] { instrumentFilesDialog(); });
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
+    m_vacAct = vac->menuAction();
     inst->addSeparator();
     m_logDock = new QDockWidget("Traffic log", this);
     m_logDock->setObjectName("log");
@@ -1867,6 +1868,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
     if (save) m_settings->setValue("gui/theme", name);
     Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), name);
     for (QWidget* w : findChildren<QWidget*>()) w->update();
+    if (m_filmDlg) m_filmDlg->refresh(true);
     refresh();
     showSpectra();
 }
@@ -1995,6 +1997,8 @@ void MainWindow::refresh() {
     m_vacLabel->parentWidget()->setVisible(connected && hasVac);
     for (QWidget* w : QList<QWidget*>{m_vacSection, m_vacSample, m_ventS, m_evacS}) w->setVisible(hasVac);
     m_check->setVisible(caps["check_signal"].toBool(true));
+    if (m_checkAct) m_checkAct->setVisible(caps["check_signal"].toBool(true));
+    if (m_vacAct) m_vacAct->setVisible(hasVac);
     m_unit->setEnabled(!caps["unused"].toArray().contains(QJsonValue("minutes")));   // Sally counts scans only
     m_vacLabel->setText("Sample: " + vac(bench["vacuum_sample"].toString(), QJsonValue()) +
                         " · Bench: " + vac(bench["vacuum_bench"].toString(), QJsonValue()));
@@ -2288,7 +2292,9 @@ void MainWindow::showSpectra() {
     m_plot->setOverlay({}, {});
     m_plot->setPeaks({});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
-        const Spectrum bg = m_session.background(), sc = m_session.sampleChannel();
+        const Spectrum sc = m_session.sampleChannel();
+        // (the check with the built-in polystyrene has a background of its own)
+        const Spectrum bg = sc.meta.contains("film_check") ? m_session.resultBackground() : m_session.background();
         m_plot->setShowLambdaMax(false);
         m_plot->setSpectra(sc.isEmpty() ? bg : sc, sc.isEmpty() ? Spectrum() : bg);
         m_title->setText(sc.isEmpty() ? (bg.isEmpty() ? QStringLiteral("No single channels yet") : bg.title)

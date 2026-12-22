@@ -104,7 +104,7 @@ private:
     QPushButton* m_userChip = nullptr;
     InstrumentMenu* m_instBox = nullptr;   // files only, a spectrometer, or the simulator
     QAction* m_filesAct = nullptr;
-    QAction* m_filmAct = nullptr;
+    QAction *m_filmAct = nullptr, *m_checkAct = nullptr, *m_vacAct = nullptr;   // hidden on a bench without them
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
     bool m_switching = false;            // the menu's choice is being carried out

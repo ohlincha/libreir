@@ -45,8 +45,8 @@ struct Report {
     QJsonObject toJson() const;
 };
 
-// fine: the film's absorbance with close points (zero filling 8), for positions and resolution; plain: at the usual
-// spacing, for the noise
+// fine: the film's absorbance with close points (zero filling 8) and no apodization (the certificate asks for that at
+// 4 cm-1), for positions and resolution; plain: the usual calculation, for the noise
 Report check(const Spectrum& fine, const Spectrum& plain);
 QByteArray toCsv(const QJsonObject& report);   // the table, with the verdict as comment lines
 

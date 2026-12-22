@@ -15,7 +15,7 @@ class FilmDialog : public QDialog {
     Q_OBJECT
 public:
     explicit FilmDialog(ir::Session* session, QWidget* parent = nullptr);
-    void refresh();
+    void refresh(bool again = false);   // again: also what is shown already (another theme)
 
 private:
     ir::Session* m_session;

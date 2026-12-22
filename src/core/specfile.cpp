@@ -96,7 +96,8 @@ int sweepCount(const SpecFile& f, qsizetype points) {
     const QString aqm = f.param("AQM").toString();
     const bool both = aqm.startsWith("DD") || aqm.startsWith("SD");
     const double lwn = f.param("LWN").toDouble(), res = f.param("RES").toDouble();
-    if (lwn < 5000 || lwn >= 12500 || res <= 0) return both ? 2 : 1;
+    if (!both) return 1;
+    if (!(lwn >= 5000 && lwn < 15000) || !(res > 0)) return 2;
     return points > 1.5 * 1.8645 * 2 * lwn / res ? 2 : 1;
 }
 

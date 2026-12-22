@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QStyle>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <cmath>
@@ -109,20 +110,27 @@ FilmDialog::FilmDialog(ir::Session* session, QWidget* parent) : QDialog(parent),
         m_failed = ok ? QString() : e == "stopped" || e == "aborted" ? QStringLiteral("Stopped; no result.") : "The check failed: " + e;
         refresh();
     });
-    connect(m_session, &ir::Session::stateChanged, this, &FilmDialog::refresh);
+    connect(m_session, &ir::Session::stateChanged, this, [this] { refresh(); });
     resize(720, 420);
     refresh();
 }
 
-void FilmDialog::refresh() {
+void FilmDialog::refresh(bool again) {
     const QJsonObject st = m_session->state();
     const QJsonObject r = st["film_check"].toObject();
     const bool busy = st["busy"].toBool(), running = busy && st["job"].toString() == "film_check";
     const bool can = st["connected"].toBool() && st["capabilities"].toObject()["film_check"].toBool();
     m_start->setEnabled(can && !busy);
     m_start->setText(running ? QStringLiteral("Measuring…") : QStringLiteral("Start check"));
-    const bool shown = !r.isEmpty() && !running;
-    m_note->setVisible(!shown || !m_failed.isEmpty());
+    if (!can) m_failed.clear();
+    const bool shown = !r.isEmpty() && !running && m_failed.isEmpty();   // (after a failed check not the one before)
+    const char* role = m_failed.isEmpty() ? "info" : "warn";
+    if (m_note->property("role").toString() != role) {
+        m_note->setProperty("role", role);
+        m_note->style()->unpolish(m_note);
+        m_note->style()->polish(m_note);
+    }
+    m_note->setVisible(!shown);
     if (running) {
         const QJsonObject p = st["progress"].toObject();
         m_note->setText(QStringLiteral("%1 of 2: %2, %3 of %4 scans. Stop is in the main window.")
@@ -138,14 +146,14 @@ void FilmDialog::refresh() {
     m_result->setVisible(shown);
     m_when->setVisible(shown);
     m_dot->setVisible(shown);
-    m_verdict->setText(shown ? r["verdict"].toString() : running ? QStringLiteral("Checking") : QStringLiteral("No check yet"));
+    m_verdict->setText(shown ? r["verdict"].toString() : running ? QStringLiteral("Checking") : !m_failed.isEmpty() ? QStringLiteral("No result") : QStringLiteral("No check yet"));
     if (!shown) {
         m_shown = {};
         return;
     }
     const Theme& th = Theme::current();
     m_dot->setPixmap(dot(healthColor(r["level"].toString())));
-    if (r == m_shown) return;
+    if (r == m_shown && !again) return;
     m_shown = r;
     m_when->setText(QDateTime::fromString(r["time"].toString(), Qt::ISODate).toString("yyyy-MM-dd HH:mm"));
     const QJsonArray bands = r["bands"].toArray();

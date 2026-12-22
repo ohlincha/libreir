@@ -134,6 +134,7 @@ QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -
 QJsonArray parseDiagnosticRows(const QByteArray& html); // /diag.htm: [{id, name, result, color}] in page order
 QJsonArray parseMessages(const QByteArray& html, int max = 20);   // /msg.htm: [{id, text, color}] (the first max)
 Choices parseChoices(const QByteArray& cfgHtml);        // cfg.htm: the COMBO lists
+Choices choicesFrom(const QMap<QString, QString>& values);   // the same from ID -> text (teaching::values)
 Choices allowedChoices(M m = M::Harry);   // the codes LibreIR may send: the bench's cfg lists, AQM and CMA only as sent
 Choices offeredChoices(const Choices& bench, M m = M::Harry);   // what to offer: the bench's lists within the allowed ones
 QJsonObject choicesToJson(const Choices& c);
@@ -203,6 +204,7 @@ public:
     QJsonObject healthReport() const;
     // Teaching: the pages read (name -> bytes), for a report when something is not as expected
     QMap<QString, QByteArray> pages() const { return m_pages; }
+    bool hasFilm() const { return m_film; }        // Teaching: polystyrene in its filter list
     void forgetPages() { m_pages.clear(); }   // once saved: a result among them belongs to who measured it
 
 private:
@@ -219,6 +221,7 @@ private:
     HttpTransport* m_io;
     BenchModel m_model;
     Choices m_choices;
+    std::atomic_bool m_film{false};
     QString m_heading;                    // Teaching: model and serial number at the connect (checked before every run)
     QMap<QString, QString> m_listed;      // Teaching: its configuration page (every request is held against it)
     bool m_registered = false;            // Teaching: this program has announced itself (before the first measurement)

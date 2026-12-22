@@ -169,12 +169,9 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
     if (!fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
         const QVector<float>* ifg = f.data(specfile::kSampleIfg);
         if (!ifg) ifg = f.data(specfile::kBackgroundIfg);
-        if (!ifg && fromBlock(specfile::kTransmittance, specfile::kTransmittance | 0x10, kPercentT)) {
-            for (double& y : s.y) y *= 100;
-            *out = s;
-            return true;
-        }
-        if (!ifg) {   // The vendor software's single channel (sample, else background) as it is
+        const bool percent = !ifg && fromBlock(specfile::kTransmittance, specfile::kTransmittance | 0x10, kPercentT);
+        for (double& y : s.y) y *= 100;   // (empty unless percent)
+        if (!percent && !ifg) {   // The vendor software's single channel (sample, else background) as it is
             if (fromBlock(specfile::kSampleSc, specfile::kSampleSc | 0x10, kSingleChannel) ||
                 fromBlock(specfile::kBackgroundSc, specfile::kBackgroundSc | 0x10, kSingleChannel)) {
                 s.title = QFileInfo(path).fileName();
@@ -184,23 +181,25 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
             return fail(error, "no absorbance, single channel or interferogram in " + path +
                                    " (other data blocks are not read yet)");
         }
-        FtParams p;
-        if (ft) {
-            p.zeroFill = ft->zeroFill;
-            p.apodization = ft->apodization;
+        if (!percent) {
+            FtParams p;
+            if (ft) {
+                p.zeroFill = ft->zeroFill;
+                p.apodization = ft->apodization;
+            }
+            const double lwn = f.param("LWN").toDouble();
+            if (lwn > 0) p.laserWavenumber = lwn;
+            p.sweeps = sweepCount(f, ifg->size());   // forward-backward modes: two sweeps (as the driver reads them)
+            const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
+            if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
+            const double lfq = f.param("LFQ", specfile::kFt).toDouble(), hfq = f.param("HFQ", specfile::kFt).toDouble();
+            // The vendor software's own processing block: LFQ is the top (400 / 4000). The bench's files carry its preview set-up there
+            // instead (BX, PW, LFQ 50 < HFQ 262): keep the default range then.
+            if (lfq > hfq && hfq > 0) { p.low = hfq; p.high = lfq; }
+            if (!singleChannel(*ifg, p, &s, error)) return false;
+            s.title = QFileInfo(path).fileName();
+            s.meta["source"] = "computed by LibreIR from the interferogram";
         }
-        const double lwn = f.param("LWN").toDouble();
-        if (lwn > 0) p.laserWavenumber = lwn;
-        p.sweeps = sweepCount(f, ifg->size());   // forward-backward modes: two sweeps (as the driver reads them)
-        const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
-        if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
-        const double lfq = f.param("LFQ", specfile::kFt).toDouble(), hfq = f.param("HFQ", specfile::kFt).toDouble();
-        // The vendor software's own processing block: LFQ is the top (400 / 4000). The bench's files carry its preview set-up there
-        // instead (BX, PW, LFQ 50 < HFQ 262): keep the default range then.
-        if (lfq > hfq && hfq > 0) { p.low = hfq; p.high = lfq; }
-        if (!singleChannel(*ifg, p, &s, error)) return false;
-        s.title = QFileInfo(path).fileName();
-        s.meta["source"] = "computed by LibreIR from the interferogram";
     }
     for (const char* k : {"RES", "NSS", "APT", "SRC", "BMS", "DTC", "VEL", "INS"}) {
         const QVariant v = f.param(k);

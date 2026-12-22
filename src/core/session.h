@@ -60,6 +60,7 @@ public:
     int compareAngle() const { return m_cmpAngle; }     // degrees: each spectrum also shifted sideways (drawn so)
     double compareStepUsed() const { return m_cmpStepUsed; }   // the offset compared() last applied (0: none)
     Spectrum background() const;
+    Spectrum resultBackground() const;   // the background the result was made with
     Spectrum sampleChannel() const;
     Spectrum result() const;   // the last sample's result (A or %T), as measured
     void setSimTimeScale(double s) { m_simScale = s; }

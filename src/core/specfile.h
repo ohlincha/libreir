@@ -36,7 +36,7 @@ struct SpecFile {
 bool parseSpecFile(const QByteArray& bytes, SpecFile* out, QString* error);
 bool readSpecFile(const QString& path, SpecFile* out, QString* error);
 // Sweeps in an interferogram of `points`: two for the forward-backward modes (DD, SD), else one. Files with a diode
-// laser's wavenumber (below 12500 cm-1): from the points themselves (a sweep is about 1.8645 x 2 x LWN / RES long, as
+// laser's wavenumber (below 15000 cm-1): from the points themselves (a sweep is about 1.8645 x 2 x LWN / RES long, as
 // Harry's), because it is not known whether that bench keeps the two directions apart.
 int sweepCount(const SpecFile& f, qsizetype points);
 // For the simulator and tests: writes the blocks in order (parameter values: int, double or QString).

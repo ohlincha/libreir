@@ -125,7 +125,7 @@ private slots:
         for (const QByteArray& p : {saved, raw}) {
             QString why;
             QVERIFY2(teaching::knownBench(p, &why), qPrintable(why));
-            const Choices c = harry::parseChoices(p);
+            const Choices c = harry::choicesFrom(teaching::values(p));
             QCOMPARE(c["DTC"].size(), 1);
             QCOMPARE(c["DTC"][0].code, QString("65120"));
             QCOMPARE(c["OPF"].size(), 3);
@@ -207,6 +207,15 @@ private slots:
                      if (x.params.contains("RES")) x.params["RES"] = 8.0;
                  *b = writeSpecFile(f);
              }},
+            {"another point spacing", "another point spacing",
+             [](const QString& pq, QByteArray* b) {
+                 if (!pq.startsWith("/w")) return;
+                 SpecFile f;
+                 parseSpecFile(*b, &f, nullptr);
+                 for (SpecBlock& x : f.blocks)
+                     if (x.params.contains("HFL")) x.params["HFL"] = teaching::kSimLaser / 2;
+                 *b = writeSpecFile(f);
+             }},
             {"held by another computer", "another computer",
              [](const QString& pq, QByteArray* b) { if (pq.startsWith("/cfg.htm?")) b->replace("<td id=\"MSTR\">Yes", "<td id=\"MSTR\">No"); }}};
         for (const Case& c : cases) {
@@ -225,7 +234,8 @@ private slots:
             QVERIFY2(e.contains(c.expect), qPrintable(e));
             bool kept = false;   // a result that cannot be read is kept
             for (const QString& k : d.pages().keys()) kept = kept || k.startsWith('w');
-            QCOMPARE(kept, QString(c.what) == "no laser wavenumber" || QString(c.what).startsWith("another resolution"));
+            QCOMPARE(kept, QString(c.what) == "no laser wavenumber" || QString(c.what).startsWith("another resolution") ||
+                               QString(c.what).startsWith("another point"));
             if (QString(c.expect).contains("computer") || QString(c.expect).contains("connected"))
                 QVERIFY(io.sent.filter("WRK=").isEmpty());   // nothing was started
         }
@@ -263,6 +273,8 @@ private slots:
         Session s(dir.path());
         connectSim(s);
         // the operator's Abort is not a failure to report
+        s.setSimTimeScale(0.5);   // long enough to be caught running
+        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "-sim"}});
         QVERIFY(s.handle({{"cmd", "background"}})["ok"].toBool());
         QVERIFY(s.handle({{"cmd", "abort"}, {"confirm", true}})["ok"].toBool());
         QVERIFY(s.waitIdle(30000));
@@ -427,6 +439,12 @@ private slots:
         QCOMPARE(r["level"].toString(), QString("red"));
         QVERIFY(std::abs(r["scale_error"].toDouble() - 6e-4) < 0.4e-4);
         QVERIFY(r["advice"].toArray()[0].toString().contains("laser"));
+        // a fault is not explained away by a milder message
+        const QJsonObject fault{{"diag", QJsonArray{QJsonObject{{"id", "DIAG_RDY"}, {"name", "Ready"}, {"result", "ERROR"}}}},
+                                {"messages", QJsonArray{QJsonObject{{"id", "60139"}, {"code", 60139}, {"text", "x"}}}}};
+        const QJsonObject ready = partOf(health::evaluate(teaching::kKey, true, fault, BenchStatus()), "ready");
+        QCOMPARE(ready["level"].toString(), QString("red"));
+        QVERIFY(!QJsonDocument(ready).toJson().contains("Not a fault"));
         // not on the other benches
         Session h(dir.path());
         h.setSimTimeScale(0.01);

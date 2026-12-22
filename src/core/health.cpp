@@ -176,12 +176,16 @@ static QJsonArray teachingParts(const QJsonObject& report, const BenchStatus& st
         Level l = warning ? Level::Yellow : diagLevel(r["id"].toString(), result);
         const Said s = said.value(id);
         const bool unknown = l == Level::Yellow && !warning;
-        if (l == Level::Green && !s.values.isEmpty()) l = Level::Yellow;   // OK itself, with a message about it
-        QJsonArray v = s.values;
-        QStringList advice = s.advice;
-        if (v.isEmpty() || (!warning && result.compare("OK", Qt::CaseInsensitive) != 0))
+        const bool ok = l == Level::Green;
+        if (ok && !s.values.isEmpty()) l = Level::Yellow;   // OK itself, with a message about it
+        const bool plain = ok || (warning && !s.values.isEmpty());   // the messages say it all
+        // a fault: a known message about something milder does not explain it
+        QJsonArray v = l == Level::Red ? QJsonArray() : s.values;
+        QStringList advice = l == Level::Red ? QStringList() : s.advice;
+        if (v.isEmpty() || !plain)
             v.append(value(QStringLiteral("Reported"), result.isEmpty() ? QStringLiteral("(empty)") : result));
-        if (advice.isEmpty() && l != Level::Green) advice << (unknown ? QStringLiteral("Meaning of this result not known. ") : QString()) + flagged;
+        if (unknown || (advice.isEmpty() && l != Level::Green))
+            advice.prepend((unknown ? QStringLiteral("Meaning of this result not known. ") : QString()) + flagged);
         parts.append(part(id, name, l, stateWord(l, unknown), v, advice.isEmpty() ? kNothing : advice.join(' ')));
     };
     for (const auto& d : kDiag)

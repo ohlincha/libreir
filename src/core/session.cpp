@@ -207,6 +207,10 @@ Spectrum Session::result() const {
     QMutexLocker l(&m_mutex);
     return m_result;
 }
+Spectrum Session::resultBackground() const {
+    QMutexLocker l(&m_mutex);
+    return m_resultBg;
+}
 Spectrum Session::sampleChannel() const {
     QMutexLocker l(&m_mutex);
     return m_sampleSc;
@@ -277,6 +281,7 @@ static QJsonArray phaseList(const Bench* b) {
 ScanSettings Session::keptSettings(const QJsonObject& o) const {
     ScanSettings s = ScanSettings::fromJson(o, ScanSettings());
     if (m_driver) m_driver->fit(&s);
+    else if (m_settingsKind == teaching::kKey) teaching::fit(&s);   // disconnected: its settings are still the window's
     return s;
 }
 
@@ -478,7 +483,8 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
     emit stateChanged();
     QMetaObject::invokeMethod(m_workerObj, [this, job, work] {
         QString e;
-        const bool good = work(&e);
+        // (another bench may have been found at the address after this job was asked for)
+        const bool good = m_wrongBench && job != "connect" ? (e = kWrongBench, false) : work(&e);
         QMetaObject::invokeMethod(this, [this, job, good, e] {
             {
                 QMutexLocker l(&m_mutex);
@@ -526,7 +532,8 @@ void Session::pollStatus() {
     BenchStatus st;
     QString e;
     bool good = m_driver->status(&st, &e);
-    if (good && m_pollFails > 0) {   // the bench answers again: register again before polling on
+    // (an answer of another form after a lost link: ask who it is, too)
+    if (m_pollFails > 0 && (good || e.startsWith("unexpected status page"))) {   // the bench answers again: register again before polling on
         QJsonObject id;
         good = m_driver->connectBench(&id, &e);
         m_wrongBench = !good && e.contains("expected spectrometer");   // benches share an address: a cable was moved
@@ -645,7 +652,7 @@ const QStringList& Session::adminSettings() {
 
 QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
     // A / %T may change any time; scan settings not while the bench works with them
-    const bool ordinateOnly = r.size() == 2 && r.contains("ordinate");
+    const bool ordinateOnly = r.size() <= 1 || (r.size() == 2 && r.contains("ordinate"));
     if (m_busy && r.size() > 1 && !ordinateOnly)
         return err("busy with " + m_job + ": change the settings when it has finished");
     // everything checked first; then the calculation (it may fail), then the rest kept together
@@ -1025,7 +1032,7 @@ QJsonObject Session::cmdFilmCheck() {
     if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(false);
     startJob("film_check", [this](QString* e) {
         const ScanSettings base = m_driver->defaults();
-        const FtOptions fine{8, QStringLiteral("bh3")};
+        const FtOptions fine{8, QStringLiteral("boxcar")};   // positions and resolution (filmcheck.h)
         Spectrum sc[2], sharp[2];   // the empty beam, the film: as measured, and with close points
         QByteArray file[2];
         for (int k = 0; k < 2; ++k) {
@@ -1126,6 +1133,7 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
     if (!isConnected()) return err("not connected");
     const QString part = r["part"].toString(), action = r["action"].toString();
     if (m_wrongBench) return err(kWrongBench);
+    if (!m_driver->hasVacuum()) return err("no vacuum on this bench");
     if (part == "bench" && !m_admin) return err("venting or evacuating the bench needs the administrator");
     int code = 0;
     if (part == "bench" && action == "evacuate") code = 1;
@@ -1298,6 +1306,7 @@ QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     if (m_wrongBench) return err(kWrongBench);
+    if (!m_driver->hasCheckSignal()) return err("this bench has no signal check");
     const int count = r["count"].toInt(0);
     const ScanSettings s = m_settings;
     {
