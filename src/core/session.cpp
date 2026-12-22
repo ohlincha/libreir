@@ -29,6 +29,7 @@ static QJsonObject ok(QJsonObject o = {}) {
     return o;
 }
 static QJsonObject err(const QString& m) { return {{"ok", false}, {"error", m}}; }
+static const QString kWrongBench = QStringLiteral("another spectrometer answers at this address: disconnect and connect again");
 static double nowEpoch() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 
 static QString safeName(QString n) {
@@ -528,6 +529,7 @@ void Session::pollStatus() {
     if (good && m_pollFails > 0) {   // the bench answers again: register again before polling on
         QJsonObject id;
         good = m_driver->connectBench(&id, &e);
+        m_wrongBench = !good && e.contains("expected spectrometer");   // benches share an address: a cable was moved
         m_log.note(good ? QStringLiteral("link back: registered again") : "link back, registering failed: " + e);
     }
     if (good) {
@@ -594,6 +596,13 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         QMutexLocker l(&m_mutex);
         m_choices = drv->choices();
         const bool otherKind = drv->kind() != m_settingsKind;
+        // a background belongs to the bench it was measured on: not from the simulator to the bench, nor to another one
+        const QString bench = drv->kind() + "|" + id["serial"].toString() + (drv->isSimulated() ? "|sim" : "");
+        if (drv->kind() == teaching::kKey && bench != m_benchSeen) {
+            m_background = Spectrum();
+            m_bgFile.clear();
+        }
+        m_benchSeen = bench;
         if (otherKind) {   // another kind of bench: its own codes and defaults
             m_settings = drv->defaults();
             m_settingsKind = drv->kind();
@@ -612,6 +621,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         m_scope = {};
         m_direct = {};
         m_filmCheck = {};
+        m_wrongBench = false;
         m_status = st;
         m_statusTime = nowEpoch();
         m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
@@ -667,7 +677,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
         cur = m_settings;
         s = ScanSettings::fromJson(r, cur);
     }
-    if (m_driver) m_driver->fit(&s);
+    if (m_driver && !ordinateOnly) m_driver->fit(&s);   // (an ordinate may change while the worker connects: no driver then)
     if (!ordinateOnly) {
         if (restricted() && !adminValues) {   // the same values are fine (the window sends them all)
             const QJsonObject now = cur.toJson(), want = s.toJson();
@@ -853,6 +863,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
+    if (m_wrongBench) return err(kWrongBench);
     if (!isBackground) {
         QMutexLocker l(&m_mutex);
         if (m_background.isEmpty()) return err("measure a background first (empty beam)");
@@ -989,8 +1000,9 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
 
 // A run or a connection that failed on a bench whose pages are kept: the pages into a folder of their own, so that they
 // can be looked at later (they may name the instrument and its owner: they stay on this computer)
-void Session::savePages(const Bench& bench, QString* error) {
+void Session::savePages(Bench& bench, QString* error) {
     const QMap<QString, QByteArray> pages = bench.pages();
+    bench.forgetPages();
     if (pages.isEmpty() || !error || *error == "stopped" || *error == "aborted") return;
     const QString dir = folder() + "/bench-pages-" + QDateTime::currentDateTime().toString("HHmmss");
     if (!QDir().mkpath(dir)) return;
@@ -1008,6 +1020,7 @@ QJsonObject Session::cmdFilmCheck() {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
+    if (m_wrongBench) return err(kWrongBench);
     if (!m_driver->hasFilmCheck()) return err("no built-in polystyrene film on this bench");
     if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(false);
     startJob("film_check", [this](QString* e) {
@@ -1043,6 +1056,10 @@ QJsonObject Session::cmdFilmCheck() {
             }
             if (m_stop) {   // fewer scans: no fair check
                 *e = "stopped";
+                return false;
+            }
+            if (sc[k].meta["scans"].toInt() != s.scans) {
+                *e = QStringLiteral("the spectrometer averaged %1 scans, not %2: no fair check").arg(sc[k].meta["scans"].toInt()).arg(s.scans);
                 return false;
             }
             if (!harry::singleChannelFromFile(file[k], s.low, s.high, fine, &sharp[k], e)) return false;
@@ -1108,6 +1125,7 @@ QJsonObject Session::cmdVacuum(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     const QString part = r["part"].toString(), action = r["action"].toString();
+    if (m_wrongBench) return err(kWrongBench);
     if (part == "bench" && !m_admin) return err("venting or evacuating the bench needs the administrator");
     int code = 0;
     if (part == "bench" && action == "evacuate") code = 1;
@@ -1137,6 +1155,7 @@ QJsonObject Session::cmdDirect(const QJsonObject& r) {
     if (!m_admin) return err("direct commands need the administrator");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
+    if (m_wrongBench) return err(kWrongBench);
     if (!m_driver->hasDirectCommand()) return err("this bench takes no direct commands");
     const QString command = harry::directCommandText(r["command"].toString());   // as sent: NAME or NAME=value
     if (command.isEmpty()) return err("a command is one name with an optional value, e.g. MSR56=4");
@@ -1278,6 +1297,7 @@ QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
+    if (m_wrongBench) return err(kWrongBench);
     const int count = r["count"].toInt(0);
     const ScanSettings s = m_settings;
     {

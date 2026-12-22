@@ -140,8 +140,15 @@ Report check(const Spectrum& fine, const Spectrum& plain) {
     const bool enough = found >= total - 2, inPlace = enough && std::abs(r.largest) <= kMaxShift;
     const bool resolved = r.a2850 > kMinA2850 && r.a1583 > kMinA1583, quiet = r.noise <= kMaxNoise;
     // in proportion: the shift at 3000 cm-1 is clearly more than what the straight line leaves
+    // and the line through zero fits better than one shift for all bands
+    double mean = 0, about = 0;
+    for (const Band& b : r.bands)
+        if (std::isfinite(b.shift)) mean += b.shift / std::max(1, found);
+    for (const Band& b : r.bands)
+        if (std::isfinite(b.shift)) about += std::pow(b.shift - mean, 2);
+    about = std::sqrt(about / std::max(1, found));
     const double at3000 = r.scale * 3000;
-    const bool proportional = std::isfinite(r.scale) && std::abs(at3000) >= 0.3 && std::abs(at3000) > 2 * r.scatter;
+    const bool proportional = std::isfinite(r.scale) && std::abs(at3000) >= 0.3 && std::abs(at3000) > 2 * r.scatter && r.scatter < about;
     if (!enough) {
         r.level = QStringLiteral("red");
         r.verdict = QStringLiteral("Only %1 of %2 bands found: the wavenumber scale cannot be judged.").arg(found).arg(total);
@@ -157,13 +164,15 @@ Report check(const Spectrum& fine, const Spectrum& plain) {
                          : QStringLiteral("The shift does not grow with the wavenumber, so it is not the laser alone. Run the check again; if it "
                                           "stays, tell the instrument responsible, and do not rely on band positions."));
     } else {
-        r.level = resolved && quiet ? QStringLiteral("green") : QStringLiteral("yellow");
+        r.level = resolved && quiet && found == total ? QStringLiteral("green") : QStringLiteral("yellow");
         r.verdict = QStringLiteral("Band positions are right within %1 cm⁻¹ (limit %2).").arg(num(std::abs(r.largest), 2)).arg(kMaxShift, 0, 'f', 1);
         r.advice << (proportional
                          ? QStringLiteral("Band positions can be used. There is a small shift that grows with the wavenumber (%1 cm⁻¹ at 3000 cm⁻¹): "
                                           "the laser's calibration is slightly off. Have it calibrated when the bench is next serviced.").arg(num(at3000, 2, true))
                          : QStringLiteral("Band positions can be used, also against a library."));
     }
+    if (enough && found < total)
+        r.advice << QStringLiteral("%1 of the %2 bands could not be placed (the noise is too high there, or the film too thin).").arg(total - found).arg(total);
     if (!resolved)
         r.advice << QStringLiteral("Close bands are not separated as expected at 4 cm⁻¹: either the film is thinner than 35 µm or the resolution is "
                                    "worse than it should be. Compare with an earlier check of this bench: if the values were higher then, "

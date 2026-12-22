@@ -35,6 +35,9 @@ bool identity(const QByteArray& linksPage, QString* model, QString* serial);
 QMap<QString, QString> values(const QByteArray& page);   // every cell with an ID: ID -> text
 // cfg.htm: is this the bench LibreIR knows (every parameter it sends is listed, its fixed codes are offered)?
 bool knownBench(const QByteArray& cfgPage, QString* why);
+// a measure request against what the connected bench itself lists (values(cfg.htm)): every name, and every code of a list
+// (0 is "off" where the list has bits only; CMA and RDX are sums of listed bits)
+bool fitsLists(const QString& pathAndQuery, const QMap<QString, QString>& listed, QString* why);
 bool resultName(const QString& name);   // a plain file name, as named by the status page
 
 // one of the bench's messages in plain words

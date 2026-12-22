@@ -166,12 +166,14 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
         s.meta["source"] = "The vendor software's own result";
         return true;
     };
-    if (fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
-    } else if (fromBlock(specfile::kTransmittance, specfile::kTransmittance | 0x10, kPercentT)) {
-        for (double& y : s.y) y *= 100;
-    } else {
+    if (!fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
         const QVector<float>* ifg = f.data(specfile::kSampleIfg);
         if (!ifg) ifg = f.data(specfile::kBackgroundIfg);
+        if (!ifg && fromBlock(specfile::kTransmittance, specfile::kTransmittance | 0x10, kPercentT)) {
+            for (double& y : s.y) y *= 100;
+            *out = s;
+            return true;
+        }
         if (!ifg) {   // The vendor software's single channel (sample, else background) as it is
             if (fromBlock(specfile::kSampleSc, specfile::kSampleSc | 0x10, kSingleChannel) ||
                 fromBlock(specfile::kBackgroundSc, specfile::kBackgroundSc | 0x10, kSingleChannel)) {

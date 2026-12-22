@@ -106,7 +106,7 @@ private:
     QJsonObject cmdMeasure(const QJsonObject& r, bool background);
     ScanSettings keptSettings(const QJsonObject& o) const;
     QJsonObject cmdFilmCheck();
-    void savePages(const Bench& bench, QString* error);
+    void savePages(Bench& bench, QString* error);
     QJsonObject cmdVacuum(const QJsonObject& r);
     QJsonObject cmdMicroscope(const QJsonObject& r);
     QJsonObject cmdDirect(const QJsonObject& r);
@@ -146,6 +146,8 @@ private:
     QString m_host, m_job, m_lastJob, m_lastError;
     bool m_lastOk = true;
     QJsonObject m_identity;
+    QString m_benchSeen;                    // the bench last connected: kind, serial number, simulated or not
+    std::atomic_bool m_wrongBench{false};   // after a lost link another bench answered: nothing is sent to it
     QJsonObject m_filmCheck;   // the last check with the built-in polystyrene (this connection)
     std::unique_ptr<mcl::Stage> m_stage;   // the microscope stage (its own serial port; independent of the bench)
     QRecursiveMutex m_stageMutex;

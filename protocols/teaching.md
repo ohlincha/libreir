@@ -20,8 +20,11 @@ The pages and files name the instrument and its owner: they stay private.
   No command, and not Harry's `ITC=1`. It stops if the model's lists are not the ones below, or if the page says that the
   original software is connected from another computer (`OPAC` Yes and `MSTR` not Yes; inferred from their captions).
 - **Before the first measurement** of a connection: `cfg.htm?UTC=<s>&TIZ=<s>&DAL=0&IAM=LIBREIR`. It sets the bench's clock and names
-  this computer as its owner (`IPOWN`). Seen on Harry before every measurement; inferred here. If `MSTR` ("Are above
-  addresses identical?") is then not Yes, nothing is measured.
+  this computer as its owner (`IPOWN`). Seen on Harry in every connect; inferred here. Unless `MSTR` ("Are above addresses
+  identical?") is then Yes, nothing is measured.
+- **Before every measurement** LibreIR reads `opuslinks.htm` again (still the same model and serial number? a cable may have been
+  moved), waits for the state IDL, and holds the request against the bench's own `cfg.htm`.
+- The administrator's command line is off for this bench: its command form (`WRK=8&UNI=...`) has not been seen here.
 - The pages were saved from a browser, which rewrites the HTML (lower case, quotes). How the server writes it is unknown:
   LibreIR reads both forms.
 

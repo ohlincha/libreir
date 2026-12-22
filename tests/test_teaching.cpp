@@ -140,8 +140,9 @@ private slots:
         other.replace("\"HFW\"", "\"XXX\"");
         QVERIFY(!teaching::knownBench(other, &why) && why.contains("HFW"));
         const QByteArray st = "<tr><td>IStatus</td>\n<td id=\"MSTCO\">IDL</td></tr><tr><td>x</td><td id=\"NERR\">18</td></tr>";
-        QCOMPARE(harry::parseStatus(st)["MSTCO"], QString("IDL"));
-        QCOMPARE(harry::parseStatus(st)["NERR"], QString("18"));
+        QCOMPARE(harry::parseStatus(st, true)["MSTCO"], QString("IDL"));
+        QCOMPARE(harry::parseStatus(st, true)["NERR"], QString("18"));
+        QVERIFY(harry::parseStatus(st).isEmpty());   // Harry's driver does not take it for Harry's
         QVERIFY(teaching::identity(teaching::simStaticPage("/opuslinks.htm", "none", {}), &a, &b));
         QCOMPARE(b, QString("SIM"));
         // the other benches at the same address are recognised as not this one
@@ -195,11 +196,22 @@ private slots:
                  if (!pq.startsWith("/w")) return;
                  for (qsizetype i; (i = b->indexOf(QByteArray("LWN\0", 4))) >= 0;) b->replace(i, 3, "LWX");
              }},
+            {"another bench on the cable", "not the spectrometer that was connected",
+             [](const QString& pq, QByteArray* b) { if (pq == "/opuslinks.htm") b->replace("SIMULATED SIM", "VERTEX 80V SN_SIM"); }},
+            {"another resolution in the file", "not from this measurement",
+             [](const QString& pq, QByteArray* b) {
+                 if (!pq.startsWith("/w")) return;
+                 SpecFile f;
+                 parseSpecFile(*b, &f, nullptr);
+                 for (SpecBlock& x : f.blocks)
+                     if (x.params.contains("RES")) x.params["RES"] = 8.0;
+                 *b = writeSpecFile(f);
+             }},
             {"held by another computer", "another computer",
              [](const QString& pq, QByteArray* b) { if (pq.startsWith("/cfg.htm?")) b->replace("<td id=\"MSTR\">Yes", "<td id=\"MSTR\">No"); }}};
         for (const Case& c : cases) {
             auto sim = std::make_shared<HarrySimulator>(M::Teaching);
-            sim->setTimeScale(0.01);
+            sim->setTimeScale(0.1);   // long enough to be seen running on a slow computer
             Wire io(sim);
             HarryDriver d(&io, M::Teaching);
             QJsonObject id;
@@ -213,7 +225,25 @@ private slots:
             QVERIFY2(e.contains(c.expect), qPrintable(e));
             bool kept = false;   // a result that cannot be read is kept
             for (const QString& k : d.pages().keys()) kept = kept || k.startsWith('w');
-            QCOMPARE(kept, QString(c.what) == "no laser wavenumber");
+            QCOMPARE(kept, QString(c.what) == "no laser wavenumber" || QString(c.what).startsWith("another resolution"));
+            if (QString(c.expect).contains("computer") || QString(c.expect).contains("connected"))
+                QVERIFY(io.sent.filter("WRK=").isEmpty());   // nothing was started
+        }
+        // the operator's Stop or Abort before anything was sent: nothing is
+        for (bool abort : {false, true}) {
+            Wire io(std::make_shared<HarrySimulator>(M::Teaching));
+            HarryDriver d(&io, M::Teaching);
+            QJsonObject id;
+            QString e;
+            QVERIFY(d.connectBench(&id, &e));
+            std::atomic_bool stop{!abort}, ab{abort};
+            HarryDriver::Run run;
+            run.abort = &ab;
+            QByteArray file;
+            Spectrum sc;
+            QVERIFY(!d.measure(harry::defaults(M::Teaching), run, nullptr, stop, &file, &sc, &e));
+            QCOMPARE(e, QString(abort ? "aborted" : "stopped"));
+            QVERIFY(io.sent.filter("WRK=").isEmpty() && io.sent.filter("UTC=").isEmpty());
         }
         // a sweep kept as one (not two): seen from the number of points
         SpecFile f;
@@ -264,12 +294,43 @@ private slots:
         QVERIFY(!d.pages().value("opuslinks.htm").isEmpty());
     }
 
+    // what is sent is held against the connected bench's own list, not only LibreIR's
+    void againstItsOwnList() {
+        auto listed = teaching::values(teaching::simStaticPage("/cfg.htm", "none", {}));
+        ScanSettings s = harry::defaults(M::Teaching);
+        s.filter = 1;
+        s.waitReady = 34;
+        QString why;
+        QVERIFY2(teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why), qPrintable(why));
+        listed["OPF"] = "*!0=Open@";
+        QVERIFY(!teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why) && why.contains("OPF=1"));
+        s.filter = 0;
+        s.minutes = 1;
+        listed.remove("MIN");
+        QVERIFY(!teaching::fitsLists(harry::measureRequest(s, false, 1, -1, M::Teaching), listed, &why) && why.contains("MIN"));
+    }
+
+    void backgroundStaysWithItsBench() {
+        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Teaching); s->setTimeScale(0.01); return s; }());
+        QString why;
+        QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+        QTemporaryDir dir;
+        Session s(dir.path());
+        connectSim(s);
+        job(s, {{"cmd", "background"}});
+        connectSim(s);
+        QVERIFY(s.state()["background"].toObject()["valid"].toBool());   // the same simulator again
+        job(s, {{"cmd", "connect"}, {"host", teaching::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
+        QVERIFY(!s.state()["background"].toObject()["valid"].toBool());
+        QVERIFY(!s.state()["capabilities"].toObject()["direct_command"].toBool());
+    }
+
     void strictSimulator() {
         HarrySimulator sim(M::Teaching);
         QString type;
         int status = 0;
         QVERIFY(!sim.handle(harry::measureRequest(ScanSettings()), &type, &status).contains("Call stat.htm"));
-        QCOMPARE(harry::parseStatus(sim.handle("/stat.htm", &type, &status))["MSTCO"], QString("IDL"));
+        QCOMPARE(harry::parseStatus(sim.handle("/stat.htm", &type, &status), true)["MSTCO"], QString("IDL"));
         QVERIFY(sim.handle("/msg.htm", &type, &status).contains("AMD"));
         QVERIFY(sim.handle(harry::measureRequest(harry::defaults(M::Teaching), false, 1, -1, M::Teaching), &type, &status).contains("Call stat.htm"));
     }
@@ -406,6 +467,7 @@ private slots:
         QVERIFY(std::abs(r.scale + 5e-4) < 0.3e-4 && r.advice[0].contains("grows with the wavenumber"));
         r = run(2, 0, 1.6, 0.01);   // the same everywhere: not the laser
         QCOMPARE(r.level, QString("red"));
+        QVERIFY2(r.advice[0].contains("does not grow"), qPrintable(r.advice[0]));
         r = run(12, 0, 0, 0.01);
         QVERIFY2(r.level != "green", qPrintable(QString::number(r.a1583)));
         r = run(2, 0, 0, 0.3);
@@ -436,8 +498,8 @@ private slots:
             QCOMPARE(it.value(), real.value(it.key()));
         }
         for (const char* k : {"AMD", "LPF", "APT", "PHR", "LCL", "LCH", "GNS", "DDM", "DLR"}) QVERIFY2(!real.contains(k), k);
-        QCOMPARE(harry::parseStatus(read("stat.htm"))["MSTCO"], QString("IDL"));
-        QVERIFY(!harry::parseStatus(read("stat.htm")).contains("DAFI"));
+        QCOMPARE(harry::parseStatus(read("stat.htm"), true)["MSTCO"], QString("IDL"));
+        QVERIFY(!harry::parseStatus(read("stat.htm"), true).contains("DAFI"));
         const QJsonObject report{{"diag", harry::parseDiagnosticRows(read("diag.htm"))}, {"messages", harry::parseMessages(read("msg.htm"))}};
         QCOMPARE(report["messages"].toArray().size(), 3);
         const QJsonObject h = health::evaluate(teaching::kKey, true, report, BenchStatus());

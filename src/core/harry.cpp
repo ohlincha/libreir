@@ -633,9 +633,10 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort, M model) 
     return fail(why, "not on the list of allowed requests");
 }
 
-QMap<QString, QString> parseStatus(const QByteArray& html) {
+QMap<QString, QString> parseStatus(const QByteArray& html, bool anyForm) {
+    if (anyForm) return teaching::values(html);
     QMap<QString, QString> m;
-    static const QRegularExpression td("[Ii][Dd]=\"?([A-Z0-9]+)\"?>([^<]*)<");
+    static const QRegularExpression td("ID=([A-Z0-9]+)>([^<]*)<");
     auto it = td.globalMatch(QString::fromLatin1(html));
     while (it.hasNext()) {
         const auto x = it.next();
@@ -695,6 +696,8 @@ bool HarryDriver::connectTeaching(QJsonObject* id, QString* error) {
     m_choices = harry::parseChoices(b);
     (*id)["bench_lists"] = int(m_choices.size());
     const auto v = teaching::values(b);
+    m_listed = v;
+    m_heading = model + " " + serial;
     if (v.contains("KLWN")) (*id)["laser_wavenumber"] = v["KLWN"].toDouble();
     if (v["OPAC"] == "Yes" && v.contains("MSTR") && v["MSTR"] != "Yes")
         return fail(error, "another computer is using the spectrometer. Close its program first");
@@ -760,7 +763,7 @@ bool HarryDriver::checkHealth(QString* error) {
 bool HarryDriver::status(BenchStatus* st, QString* error) {
     QByteArray b;
     if (!req("/stat.htm", &b, error, 5000)) return false;
-    const auto m = harry::parseStatus(b);
+    const auto m = harry::parseStatus(b, m_model == BenchModel::Teaching);
     if (!m.contains("MSTCO")) return fail(error, "unexpected status page");
     auto num = [&](const char* k, double def = NAN) {
         bool ok = false;
@@ -860,7 +863,7 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
     FtParams p;
     if (model == BenchModel::Teaching) {   // its own laser (a diode laser): never another bench's value
         const double lwn = f->param("LWN").toDouble();
-        if (lwn < 10000 || lwn > 15000)
+        if (!(lwn >= 10000 && lwn <= 15000))   // (also not a number)
             return fail(error, QStringLiteral("the result file gives no usable laser wavenumber (%1)").arg(lwn));
     }
     p.laserWavenumber = f->param("LWN").toDouble() > 0 ? f->param("LWN").toDouble() : p.laserWavenumber;
@@ -889,18 +892,9 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
                            QByteArray* file, Spectrum* sc, QString* error) {
     if (m_model != BenchModel::Teaching) return measureRun(s, run, progress, stop, file, sc, error);
     BenchStatus before;
-    if (!status(&before, error)) return false;
-    if (!m_registered) {   // the clock and this program's name, as the original software tells Harry before anything else
-        const QDateTime now = QDateTime::currentDateTime();
-        QByteArray b;
-        if (!req(teaching::registerRequest(now.toSecsSinceEpoch(), now.offsetFromUtc()), &b, error)) return false;
-        m_pages["cfg.htm"] = b;
-        const auto v = teaching::values(b);
-        if (v.contains("MSTR") && v["MSTR"] != "Yes")
-            return fail(error, "another computer holds the spectrometer. Close its program and connect again");
-        m_registered = true;
-    }
     QString e;
+    if (!teaching::fitsLists(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), m_listed, &e)) return fail(error, e);
+    if (!readyTeaching(run, stop, &before, error)) return false;
     if (!measureRun(s, run, progress, stop, file, sc, &e)) {
         if (e != "stopped" && e != "aborted" && !e.startsWith("no answer from") && !e.startsWith("no HTTP answer"))
             explainFailure(before.error, &e);
@@ -909,6 +903,46 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
     BenchStatus after;   // new messages during a run that worked: the health shows them
     if (status(&after, &e) && after.error != before.error) checkHealth(&e);
     return true;
+}
+
+// Before every run: still the bench that was connected (Harry has the same address: a cable may have been moved), idle,
+// and told once who measures. Nothing is sent after the operator's Stop or Abort.
+bool HarryDriver::readyTeaching(const Run& run, const std::atomic_bool& stop, BenchStatus* before, QString* error) {
+    auto ended = [&] {
+        if (run.abort && *run.abort) return !fail(error, "aborted");
+        return stop && !fail(error, "stopped");
+    };
+    QByteArray b;
+    QString model, serial;
+    if (ended() || !req("/opuslinks.htm", &b, error)) return false;
+    if (!teaching::identity(b, &model, &serial) || model + " " + serial != m_heading)
+        return fail(error, "this is not the spectrometer that was connected: disconnect and connect again");
+    QElapsedTimer t;
+    t.start();
+    while (true) {   // (it may need a moment after the last run)
+        if (!status(before, error)) return false;
+        if (before->state == "IDL") break;
+        if (t.elapsed() > 10000) return fail(error, "the spectrometer is busy (" + before->state + "); wait or press Stop");
+        QThread::msleep(m_io->isSimulated() ? 40 : 700);
+        if (ended()) return false;
+    }
+    if (ended()) return false;
+    if (m_registered) return true;
+    // the clock and this program's name, as the original software gives them to Harry on connect
+    const QDateTime now = QDateTime::currentDateTime();
+    if (!req(teaching::registerRequest(now.toSecsSinceEpoch(), now.offsetFromUtc()), &b, error)) return false;
+    m_pages["cfg.htm"] = b;
+    QString master = teaching::values(b).value("MSTR");
+    if (master.isEmpty()) {   // not the page expected: ask for it plainly
+        if (!req("/cfg.htm", &b, error)) return false;
+        m_pages["cfg.htm"] = b;
+        master = teaching::values(b).value("MSTR");
+    }
+    if (master != "Yes")
+        return fail(error, master.isEmpty() ? "the spectrometer does not say which computer it belongs to"
+                                            : "another computer holds the spectrometer. Close its program and connect again");
+    m_registered = true;
+    return !ended();
 }
 
 // What the bench says after a run that failed: its status, message and result pages, kept whole (Session saves them),
@@ -925,7 +959,7 @@ void HarryDriver::explainFailure(int errorsBefore, QString* error) {
         m_pages[name] = b;
     }
     bool ok = false;
-    const int errors = harry::parseStatus(m_pages.value("stat.htm")).value("NERR").toInt(&ok);
+    const int errors = harry::parseStatus(m_pages.value("stat.htm"), true).value("NERR").toInt(&ok);
     if (!ok || errors == errorsBefore) return;
     const QJsonArray msgs = harry::parseMessages(m_pages.value("msg.htm"), 1000);
     if (!msgs.isEmpty()) *error += ". The spectrometer's last message: " + msgs.last().toObject()["text"].toString();
@@ -958,7 +992,7 @@ bool HarryDriver::measureRun(const ScanSettings& s, const Run& run, const Progre
         if (progress) progress(std::max(0, total - st.restScans), total, st);
         if (run.abort && *run.abort) {   // the operator's Abort: BRK=1, nothing kept
             QString e;
-            abortScan(&e);
+            if (!abortScan(&e) && teach) return fail(error, "Abort did not reach the spectrometer (" + e + "): it may still be measuring");
             return fail(error, "aborted");
         }
         if (stop && !stopped) {   // The vendor software's Stop: BRK=2; the bench may still give the scans so far
@@ -1005,6 +1039,13 @@ bool HarryDriver::measureRun(const ScanSettings& s, const Run& run, const Progre
         return false;
     }
     const int done = f.param("NSS", specfile::kAcquisition).toInt();
+    if (teach) {   // the file says how it was measured: it must be this run
+        const QVariant res = f.param("RES", specfile::kAcquisition);
+        if (res.isValid() && std::abs(res.toDouble() - s.resolution) > 0.01 * s.resolution) {
+            m_pages[st.resultFile] = *file;
+            return fail(error, QStringLiteral("the result file is not from this measurement (resolution %1 cm-1)").arg(res.toDouble()));
+        }
+    }
     sc->meta["result_file"] = st.resultFile;
     sc->meta["resolution"] = s.resolution;
     sc->meta["scans"] = done > 0 ? done : s.scans;

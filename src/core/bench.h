@@ -57,6 +57,7 @@ public:
     virtual bool hasFilmCheck() const { return false; }
     // the bench's last pages, whole, for a report when something is not as expected (name -> bytes; empty: none kept)
     virtual QMap<QString, QByteArray> pages() const { return {}; }
+    virtual void forgetPages() {}
     virtual QStringList unusedSettings() const {
         return {"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction", "channel"};
     }   // settings this bench does not take (not shown)
@@ -93,7 +94,7 @@ public:
     bool microscope(const QString& what, QString* answer, QString* error) override {
         return m_driver->microscope(what, answer, error);
     }
-    bool hasDirectCommand() const override { return true; }
+    bool hasDirectCommand() const override { return m_model != BenchModel::Teaching; }   // not before its command form is seen there
     bool directCommand(const QString& command, QString* answer, QString* error) override {
         return m_driver->directCommand(command, answer, error);
     }
@@ -104,8 +105,15 @@ public:
     bool hasVacuum() const override { return m_model == BenchModel::Harry; }
     bool hasCheckSignal() const override { return m_model == BenchModel::Harry; }   // not seen on Selene
     void fit(ScanSettings* s) const override { if (m_model == BenchModel::Teaching) teaching::fit(s); }
-    bool hasFilmCheck() const override { return m_model == BenchModel::Teaching; }
+    bool hasFilmCheck() const override {   // its own list must have the film
+        if (m_model != BenchModel::Teaching) return false;
+        const Choices c = m_driver->choices();
+        for (const Choice& x : c.value("OPF"))
+            if (x.code == "1") return x.name.contains("polystyrene", Qt::CaseInsensitive);
+        return false;
+    }
     QMap<QString, QByteArray> pages() const override { return m_driver->pages(); }
+    void forgetPages() override { m_driver->forgetPages(); }
     QStringList unusedSettings() const override {
         if (m_model == BenchModel::Teaching) return teaching::unusedSettings();
         QStringList u{"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction"};

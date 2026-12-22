@@ -128,7 +128,7 @@ bool validate(const ScanSettings& s, QString* why, M m = M::Harry);   // every v
 // The single channel of a measurement file again, with other zero filling / apodization (LibreIR's own FT; nothing is
 // sent): over [low, high] cm-1, as the driver computes it after a measurement.
 bool singleChannelFromFile(const QByteArray& file, double low, double high, const FtOptions& ft, Spectrum* sc, QString* error);
-QMap<QString, QString> parseStatus(const QByteArray& html);   // stat.htm: ID -> value
+QMap<QString, QString> parseStatus(const QByteArray& html, bool anyForm = false);   // stat.htm: ID -> value (anyForm: Teaching's page, quoted or not)
 QString instrumentName(const QByteArray& linksPage);          // the model and serial number in the page title
 QJsonObject parseDiagnostics(const QByteArray& html);   // /diag.htm: function -> OK / not OK
 QJsonArray parseDiagnosticRows(const QByteArray& html); // /diag.htm: [{id, name, result, color}] in page order
@@ -203,9 +203,11 @@ public:
     QJsonObject healthReport() const;
     // Teaching: the pages read (name -> bytes), for a report when something is not as expected
     QMap<QString, QByteArray> pages() const { return m_pages; }
+    void forgetPages() { m_pages.clear(); }   // once saved: a result among them belongs to who measured it
 
 private:
     void keepHealth(const QByteArray& msg, const QByteArray& diag);
+    bool readyTeaching(const Run& run, const std::atomic_bool& stop, BenchStatus* before, QString* error);
     bool connectTeaching(QJsonObject* identity, QString* error);
     bool measureRun(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                     QByteArray* specFile, Spectrum* singleChannel, QString* error);
@@ -217,6 +219,8 @@ private:
     HttpTransport* m_io;
     BenchModel m_model;
     Choices m_choices;
+    QString m_heading;                    // Teaching: model and serial number at the connect (checked before every run)
+    QMap<QString, QString> m_listed;      // Teaching: its configuration page (every request is held against it)
     bool m_registered = false;            // Teaching: this program has announced itself (before the first measurement)
     QMap<QString, QByteArray> m_pages;    // Teaching: the bench's last pages, whole
 };

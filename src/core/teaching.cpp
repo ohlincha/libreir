@@ -227,6 +227,26 @@ bool knownBench(const QByteArray& cfg, QString* why) {
     return true;
 }
 
+bool fitsLists(const QString& pq, const QMap<QString, QString>& listed, QString* why) {
+    for (const QString& kv : pq.section('?', 1).split('&')) {
+        const QString k = kv.section('=', 0, 0), v = kv.section('=', 1);
+        if (k == "WRK") continue;
+        if (!listed.contains(k)) return no(why, "this bench does not list " + k);
+        const QString l = listed[k];
+        if (!l.startsWith("*!")) continue;   // a number or text
+        const QString code = v.startsWith("0x") ? QString::number(v.mid(2).toInt(nullptr, 16)) : v;
+        bool ok = l.contains("*!" + code + "=");
+        if (!ok && (k == "CMA" || k == "RDX")) {
+            int rest = code.toInt();
+            for (int bit = 1; bit <= rest; bit <<= 1)
+                if ((rest & bit) && l.contains(QStringLiteral("*!%1=").arg(bit))) rest &= ~bit;
+            ok = rest == 0;
+        }
+        if (!ok) return no(why, QStringLiteral("this bench does not offer %1=%2").arg(k, code));
+    }
+    return true;
+}
+
 const Message* message(int code) {
     static const Message m[] = {
         {40650, "source", "The infrared source is near the end of its expected life.",
