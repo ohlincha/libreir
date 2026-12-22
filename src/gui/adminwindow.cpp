@@ -50,7 +50,7 @@ static QString settingsSummary(const QJsonObject& s) {
     p << QStringLiteral("%1 cm⁻¹").arg(s["resolution"].toDouble());
     p << (s["minutes"].toDouble() > 0 ? QStringLiteral("%1 min").arg(s["minutes"].toDouble())
                                       : QStringLiteral("%1 scans").arg(s["scans"].toInt()));
-    p << QStringLiteral("%1 mm").arg(s["aperture_um"].toInt() / 1000.0);
+    if (s["aperture_um"].toInt() > 0) p << QStringLiteral("%1 mm").arg(s["aperture_um"].toInt() / 1000.0);
     p << QStringLiteral("%1–%2 cm⁻¹").arg(s["high"].toDouble()).arg(s["low"].toDouble());
     return p.join(" · ");
 }

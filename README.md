@@ -15,6 +15,23 @@ built-in simulator. The spectrum calculation matches the vendor software's own o
 
 ![LibreIR on the simulator: a polystyrene film, the status dot yellow](docs/libreir.png)
 
+## Not released yet: the teaching lab's bench (simulator)
+
+A third network bench, *Teaching* (a working name): a small transmission bench with one source, one detector, a diode
+laser and a polystyrene film in its filter wheel. **Untested on the bench itself:** built from its own web pages and
+from spectra its original software saved (`protocols/teaching.md`, with a checklist for the first supervised try).
+
+- It works as the others do; what it does not have (aperture, vacuum, gain, other speeds, live view) is not shown.
+- Connecting only reads the bench's pages. Its laser wavenumber is taken from each result file.
+- *Diagnostics* says in plain words what its warnings mean for the spectra and what to do (source near the end of its
+  life, laser calibration due, performance test due).
+- *Instrument → Check with the built-in polystyrene…* measures the empty beam and the film, compares the bands with
+  certified positions (NIST SRM 1921b) and gives a verdict on band positions, resolution and noise, with advice.
+- When a measurement or connection fails there, the bench's own pages are saved in the day's folder (they name the
+  instrument: keep them private).
+
+Also: spectrometer files that hold a transmittance spectrum open as %T (they opened as a single channel before).
+
 ## New in 0.9.0–0.9.3: Sally through the link adapter
 
 Sally's PC interface card is replaced by a small USB link adapter (a Raspberry Pi Pico 2 and two logic chips; parts,

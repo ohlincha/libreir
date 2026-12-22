@@ -11,6 +11,8 @@
 #include "gui/adminwindow.h"
 #include "gui/cameraview.h"
 #include "core/selenetest.h"
+#include "core/teaching.h"
+#include "gui/filmdialog.h"
 #include "gui/loginpage.h"
 #include "gui/plotwidget.h"
 #include "gui/theme.h"
@@ -122,6 +124,7 @@ static QString jobWords(const QString& job, bool noun) {
     if (job == "check_signal") return noun ? "Check signal" : "checking signal";
     if (job == "vacuum") return noun ? "Vacuum" : "vacuum";
     if (job == "microscope") return noun ? "Microscope" : "switching";
+    if (job == "film_check") return noun ? "Polystyrene check" : "checking polystyrene";
     if (job == "connect") return noun ? "Connection" : "connecting";
     if (job == "health") return noun ? "Diagnostics" : "checking";
     return job;
@@ -280,7 +283,8 @@ QWidget* MainWindow::buildHeader() {
     bl->addWidget(label("LibreIR", "brand"));
     row->addWidget(brand);
     // connect bar: the spectrometer, Connect/Disconnect, the connection state
-    m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"}});
+    m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"},
+                                    {ir::teaching::kKey, ir::teaching::kName}});
     m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
     m_instBox->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
@@ -739,7 +743,8 @@ QWidget* MainWindow::buildPanel() {
     f->addRow(label("Resolution", "muted"), m_res);
     m_scansLabel = label("Scans", "muted");
     f->addRow(m_scansLabel, scansRow);
-    f->addRow(label("Aperture", "muted"), m_apt);
+    m_aptLabel = label("Aperture", "muted");
+    f->addRow(m_aptLabel, m_apt);
     f->addRow(label("Range, cm⁻¹", "muted"), range);
     m_estimate = label("", "muted");
     m_estimate->setWordWrap(true);
@@ -1013,6 +1018,7 @@ QWidget* MainWindow::buildLeftPanel() {
         m_simModel->addItem("Harry", "sim");
         m_simModel->addItem("Sally", "sally-sim");
         m_simModel->addItem("Selene", "selene-sim");
+        m_simModel->addItem(ir::teaching::kName, ir::teaching::kKey + "-sim");
         m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(simulatorHost())));
         connect(m_simModel, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
             if (m_session.isActive()) return refresh();
@@ -1126,6 +1132,9 @@ void MainWindow::buildMenus() {
     auto* inst = menuBar()->addMenu("&Instrument");
     m_userMenus << inst;
     inst->addAction("Dia&gnostics…", this, &MainWindow::healthDialog);
+    m_filmAct = inst->addAction("Check with the built-in &polystyrene…", this, &MainWindow::filmDialog);
+    m_filmAct->setObjectName("filmCheck");
+    m_filmAct->setVisible(false);
     m_filesAct = inst->addAction("Sally's instrument &files…", this, [this] { instrumentFilesDialog(); });
     auto* vac = inst->addMenu("&Vacuum");
     connect(vac, &QMenu::aboutToShow, this, [this, vac] { vacuumMenu(vac); });
@@ -1183,7 +1192,7 @@ void MainWindow::buildMenus() {
                            "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
                            "MIT licence. Fonts: Inter and JetBrains Mono (SIL OFL).<br><br>"
-                           "Tested with: Harry (connection, background, sample, vacuum). Sally (link adapter), Selene: simulator only.<br><br>"
+                           "Tested with: Harry (connection, background, sample, vacuum). Sally (link adapter), Selene, " + ir::teaching::kName + ": simulator only.<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
     });
@@ -1317,6 +1326,16 @@ void MainWindow::healthDialog() {   // not modal: Stop and the rest of the windo
     m_healthDlg->activateWindow();
 }
 
+void MainWindow::filmDialog() {
+    if (!m_filmDlg) {
+        m_filmDlg = new FilmDialog(&m_session, this);
+        m_filmDlg->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_filmDlg->show();
+    m_filmDlg->raise();
+    m_filmDlg->activateWindow();
+}
+
 // Help ▸ Instructions / Methods and references: resources/help/<page>.html in a window of its own (one per page)
 void MainWindow::showHelp(const QString& page, const QString& title) {
     if (QDialog* open = m_help.value(page)) {
@@ -1336,7 +1355,7 @@ void MainWindow::showHelp(const QString& page, const QString& title) {
     auto* b = new QTextBrowser;
     b->setObjectName("helpText");
     b->setOpenExternalLinks(true);
-    b->setHtml(QString::fromUtf8(f.readAll()));
+    b->setHtml(QString::fromUtf8(f.readAll()).replace("@TEACHING@", ir::teaching::kName));
     l->addWidget(b, 1);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
@@ -1347,8 +1366,8 @@ void MainWindow::showHelp(const QString& page, const QString& title) {
 
 void MainWindow::showNetworkHelp() {
     static const char* text = R"(
-<h3>Network set-up (Harry, Selene)</h3>
-<p>The bench has the address <b>10.10.0.1</b> on its Ethernet port and gives out no addresses, so the computer's
+<h3>Network set-up (Harry, Selene, @TEACHING@)</h3>
+<p>Each bench has its own cable, and only one can be connected at a time: they all have the same address. The bench has the address <b>10.10.0.1</b> on its Ethernet port and gives out no addresses, so the computer's
 Ethernet port needs a fixed address: <b>10.10.0.100</b>, mask <b>255.255.255.0</b>, no gateway and no DNS.
 Connect the cable from the bench to the computer, then:</p>
 <p><b>Windows 10 and 11</b></p>
@@ -1389,7 +1408,7 @@ give the computer an address in the same network.</p>
     auto* lay = new QVBoxLayout(&d);
     auto* tb = new QTextBrowser;
     tb->setOpenExternalLinks(true);
-    tb->setHtml(text);
+    tb->setHtml(QString::fromUtf8(text).replace("@TEACHING@", ir::teaching::kName));
     lay->addWidget(tb);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -1420,6 +1439,7 @@ QString MainWindow::notConnectedText() const {
 
 QString MainWindow::instrumentName() const {
     const QString inst = m_settings->value("gui/instrument").toString();
+    if (inst == ir::teaching::kKey) return ir::teaching::kName;
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
 
@@ -1468,7 +1488,7 @@ bool MainWindow::onInstrumentChosen(const QString& to) {
 // which spectrometer the simulator plays (left panel, Simulator)
 QString MainWindow::simulatorHost() const {
     const QString h = m_settings->value("gui/simulator").toString();
-    return h == "sally-sim" || h == "selene-sim" ? h : QStringLiteral("sim");
+    return h == "sally-sim" || h == "selene-sim" || h == ir::teaching::kKey + "-sim" ? h : QStringLiteral("sim");
 }
 
 void MainWindow::connectSimulator() {
@@ -1501,12 +1521,12 @@ void MainWindow::connectDialog() {
     d.setWindowTitle("Connect");
     auto* v = new QVBoxLayout(&d);
     auto* f = new QFormLayout;
-    const bool selene = inst == "selene";
-    const QString hostKey = selene ? "selene/host" : "gui/host";
+    const bool selene = inst == "selene", teaching = inst == ir::teaching::kKey;
+    const QString hostKey = selene || teaching ? inst + "/host" : "gui/host";
     auto* host = new QLineEdit(m_settings->value(hostKey, "10.10.0.1").toString());
     host->setToolTip("The spectrometer's network address");
     host->setReadOnly(!m_session.isAdmin());   // set by the administrator
-    f->addRow(selene ? "Selene at" : "Harry at", host);
+    f->addRow(teaching ? ir::teaching::kName + " at" : selene ? QString("Selene at") : QString("Harry at"), host);
     QComboBox *stagePort = nullptr, *camera = nullptr;
     if (selene) {
         stagePort = new QComboBox;
@@ -1541,7 +1561,7 @@ void MainWindow::connectDialog() {
     if (m_session.isAdmin()) m_settings->setValue(hostKey, host->text());
     if (stagePort && m_session.isAdmin()) m_settings->setValue("selene/stage", stagePort->currentData().toString());
     if (camera && m_session.isAdmin()) m_settings->setValue("selene/camera", camera->currentData().toString());
-    run({{"cmd", "connect"}, {"host", (selene ? "selene@" : "") + host->text().trimmed()}});
+    run({{"cmd", "connect"}, {"host", (selene || teaching ? inst + "@" : QString()) + host->text().trimmed()}});
 }
 
 // Selene's stage: the simulator with Selene's simulator, else the port the administrator chose (if any)
@@ -1603,7 +1623,7 @@ void MainWindow::applySettings() {
 
 void MainWindow::abortDialog() {
     const QString job = m_session.state()["job"].toString();
-    if (job != "measure" && job != "background") {
+    if (job != "measure" && job != "background" && job != "film_check") {
         message("No measurement is running.");
         return;
     }
@@ -1712,11 +1732,12 @@ void MainWindow::advancedDialog() {
         optics->addRow("Beamsplitter", combo("beamsplitter", "BMS", "The beamsplitter fitted in the spectrometer"));
         optics->addRow("Optical filter", combo("filter", "OPF", "The optical filter"));
         optics->addRow("Scanner velocity", combo("velocity", "VEL", "Mirror speed as the laser fringe frequency"));
+        const double wantedMax = st["instrument"].toString() == ir::teaching::kKey ? 11000 : 15800;   // below its laser
         QLabel* rangeSec = section("Acquired range");
         optics->addRow(rangeSec);
         rangeSecs << rangeSec;
-        optics->addRow("High limit", spin("wanted_high", 0, 15800, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
-        optics->addRow("Low limit", spin("wanted_low", 0, 15800, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
+        optics->addRow("High limit", spin("wanted_high", 0, wantedMax, 0, " cm⁻¹", "High wavenumber limit of the acquired data"));
+        optics->addRow("Low limit", spin("wanted_low", 0, wantedMax, 0, " cm⁻¹", "Low wavenumber limit of the acquired data"));
         auto* signal = form();
         signal->addRow("Gain, sample", combo("gain_sample", "GNS", "Signal gain for sample measurements"));
         signal->addRow("Gain, background", combo("gain_background", "GNS", "Signal gain for background measurements"));
@@ -1922,12 +1943,12 @@ void MainWindow::refresh() {
     {   // the menu shows what is connected (also from the local API); a simulator that has gone is files only again
         const QString kind = st["instrument"].toString();
         const QString shown = connected ? (simulated ? InstrumentMenu::simulatorKey()
-                                                     : kind == "sally" || kind == "selene" ? kind : QStringLiteral("harry"))
+                                                     : kind == "sally" || kind == "selene" || kind == ir::teaching::kKey ? kind : QStringLiteral("harry"))
                               : m_instBox->simulator() && !busy && !m_switching ? InstrumentMenu::filesKey() : m_instBox->key();
         if (shown != m_instBox->key()) m_instBox->select(shown);
         if (simulated) {
             QSignalBlocker b(m_simModel);
-            m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(kind == "sally" || kind == "selene" ? kind + "-sim" : "sim")));
+            m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(kind.isEmpty() || kind == "harry" ? QStringLiteral("sim") : kind + "-sim")));
         }
     }
     if (m_disconnectWhenIdle && !busy)
@@ -2001,8 +2022,9 @@ void MainWindow::refresh() {
     m_measure->setToolTip(!connected ? (m_instBox->filesOnly() ? QStringLiteral("Choose a spectrometer or the simulator at the top left") : QStringLiteral("Connect first")) : !bgOk ? QStringLiteral("Measure a background first")
                                                                               : QStringLiteral("Measure the sample"));
     m_newBg->setEnabled(connected && !busy);
-    m_stop->setEnabled(busy && (job == "measure" || job == "background" || job == "check_signal"));
-    const bool measuring = busy && (job == "measure" || job == "background");
+    m_stop->setEnabled(busy && (job == "measure" || job == "background" || job == "check_signal" || job == "film_check"));
+    const bool measuring = busy && (job == "measure" || job == "background" || job == "film_check");
+    if (m_filmAct) m_filmAct->setVisible(connected && caps["film_check"].toBool());
     m_abort->setVisible(measuring);   // in place of Clear while a measurement runs
     m_clear->setVisible(!measuring);
     m_check->setEnabled(connected && (!busy || job == "check_signal"));
@@ -2010,6 +2032,23 @@ void MainWindow::refresh() {
     m_advBtn->setEnabled(!busy);
     // settings and estimate (recorded: 8.41 s for 10 scans at 4 cm-1)
     const QJsonObject s = st["settings"].toObject();
+    {   // the bench's resolutions (finest and usual first as the bench lists them)
+        QStringList res;
+        for (const QJsonValue& r : caps["resolutions"].toArray()) res << r.toString();
+        QStringList now;
+        for (int i = 0; i < m_res->count(); ++i) now << QString::number(m_res->itemData(i).toDouble());
+        if (!res.isEmpty() && res != now) {
+            QSignalBlocker b(m_res);
+            m_res->clear();
+            for (const QString& r : res) m_res->addItem(r + " cm⁻¹", r.toDouble());
+        }
+        // what this bench does not have is hidden, not greyed out
+        const QJsonArray unused = caps["unused"].toArray();
+        const bool apt = !unused.contains(QJsonValue("aperture_um"));
+        m_apt->setVisible(apt);
+        m_aptLabel->setVisible(apt);
+        m_live->setVisible(!unused.contains(QJsonValue("live_view")));
+    }
     if (!m_res->hasFocus()) m_res->setCurrentIndex(std::max(0, m_res->findData(s["resolution"].toDouble())));
     {
         QJsonArray apt = st["capabilities"].toObject()["choices"].toObject()["APT"].toArray();
@@ -2253,7 +2292,7 @@ void MainWindow::showSpectra() {
         m_plot->setShowLambdaMax(false);
         m_plot->setSpectra(sc.isEmpty() ? bg : sc, sc.isEmpty() ? Spectrum() : bg);
         m_title->setText(sc.isEmpty() ? (bg.isEmpty() ? QStringLiteral("No single channels yet") : bg.title)
-                                      : sc.title + "  ·  background " + bg.title);
+                                      : bg.isEmpty() ? sc.title : sc.title + "  ·  background " + bg.title);
         m_readout->setText(sc.isEmpty() ? QString() : QStringLiteral("<span style='color:%1'>—</span> sample  "
                                                                      "<span style='color:%2'>—</span> background")
                                                           .arg(th.accent.name(), th.faint.name()));

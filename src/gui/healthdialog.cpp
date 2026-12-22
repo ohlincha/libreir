@@ -1,6 +1,7 @@
 #include "gui/healthdialog.h"
 #include "gui/theme.h"
 #include "core/session.h"
+#include "core/teaching.h"
 
 #include <QDateTime>
 #include <algorithm>
@@ -206,7 +207,7 @@ void HealthDialog::refresh() {
     QStringList flagged;
     for (const QJsonValue& pv : parts)
         if (pv.toObject()["level"].toString() == level && level != "green") flagged << pv.toObject()["name"].toString();
-    const QString name = st["instrument"].toString();
+    const QString kind = st["instrument"].toString(), name = kind == ir::teaching::kKey ? ir::teaching::kName : kind;
     const QString bench = name.isEmpty() ? QString() : name.left(1).toUpper() + name.mid(1) + ": ";
     m_summary->setText(level == "grey"    ? QStringLiteral("Not connected")
                        : level == "green" ? bench + QStringLiteral("all parts OK")

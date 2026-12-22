@@ -34,7 +34,9 @@ class TrafficLog;
 // The benches that speak this HTTP form. Harry: a vacuum bench (lists recorded 2026-12-01). Selene: a small purged bench
 // with an IR microscope (Eos) on its right exit; its lists from the vendor's instrument files and a VM recording
 // (2026-12-09), untested on the bench: one source, no vacuum, CHN picks the sample compartment or the microscope.
-enum class BenchModel { Harry, Selene };
+// Teaching: the teaching lab's small transmission bench (teaching.h), untested on the bench: one source, one detector,
+// no aperture, no vacuum, a diode laser, a polystyrene film in its filter wheel.
+enum class BenchModel { Harry, Selene, Teaching };
 
 // ---- transport: one GET, one answer (the bench closes the connection: HTTP/1.0)
 class HttpTransport {
@@ -44,6 +46,7 @@ public:
     virtual QString describe() const = 0;
     virtual bool isSimulated() const { return false; }
     void setLog(TrafficLog* log) { m_log = log; }
+    void note(const QString& text);   // a line in the traffic log
 
 protected:
     TrafficLog* m_log = nullptr;
@@ -198,9 +201,15 @@ public:
     // Refresh does). {diag: parseDiagnosticRows, messages: parseMessages, checked: ISO time}
     bool checkHealth(QString* error);
     QJsonObject healthReport() const;
+    // Teaching: the pages read (name -> bytes), for a report when something is not as expected
+    QMap<QString, QByteArray> pages() const { return m_pages; }
 
 private:
     void keepHealth(const QByteArray& msg, const QByteArray& diag);
+    bool connectTeaching(QJsonObject* identity, QString* error);
+    bool measureRun(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+                    QByteArray* specFile, Spectrum* singleChannel, QString* error);
+    void explainFailure(int errorsBefore, QString* error);   // Teaching: the bench's own pages after a failed run
     mutable QMutex m_healthMx;
     QJsonObject m_health;
     bool req(const QString& pq, QByteArray* body, QString* error, int timeoutMs = 8000, QString* type = nullptr);
@@ -208,6 +217,8 @@ private:
     HttpTransport* m_io;
     BenchModel m_model;
     Choices m_choices;
+    bool m_registered = false;            // Teaching: this program has announced itself (before the first measurement)
+    QMap<QString, QByteArray> m_pages;    // Teaching: the bench's last pages, whole
 };
 
 // ---- the simulator: a bench that answers like the recorded one, with synthetic interferograms
@@ -263,6 +274,7 @@ private:
     int m_vacFromB = 2, m_vacFromS = 2;
     int m_errFlag = 336;
     QString m_fault = QStringLiteral("none");
+    QStringList m_refused;   // Teaching: parameters it did not know (its message page lists them)
 };
 
 class SimHttpTransport : public HttpTransport {

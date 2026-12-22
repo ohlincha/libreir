@@ -1,5 +1,6 @@
 #include "core/health.h"
 #include "core/sally.h"
+#include "core/teaching.h"
 
 #include <QDateTime>
 #include <QStringList>
@@ -127,6 +128,82 @@ Level sallyLevel(const QString& text, QString* p) {
     return Level::Yellow;   // not known: shown as read
 }
 
+// ---- Teaching: "WARNING" on the diagnostics page is a warning (seen; the bench measures with it), and its messages have
+// codes: the known ones go to their part in plain words, with what they mean for the spectra
+static QJsonArray teachingParts(const QJsonObject& report, const BenchStatus& st) {
+    struct Said {
+        QJsonArray values;
+        QStringList advice;
+    };
+    QMap<QString, Said> said;
+    QJsonArray list;   // the message page, as read
+    bool unknownMessage = false, none = false;
+    const QJsonArray messages = report["messages"].toArray();
+    for (const QJsonValue& v : messages) {
+        const QJsonObject m = v.toObject();
+        const int code = m["code"].toInt();
+        if (!code && messageLevel(m["id"].toString(), m["text"].toString()) == Level::Green) {
+            none = true;
+            list.append(value(QStringLiteral("Message"), m["text"].toString()));
+            continue;
+        }
+        const teaching::Message* k = teaching::message(code);
+        const QString at = m["time"].toString().isEmpty() ? QString() : m["time"].toString() + "  ";
+        list.append(value(code ? QStringLiteral("Message %1").arg(code) : QStringLiteral("Message"),
+                          at + (k ? QString::fromUtf8(k->text) : m["text"].toString())));
+        if (!k) {
+            unknownMessage = true;
+            continue;
+        }
+        Said& s = said[QString::fromUtf8(k->part)];
+        const QString a = QString::fromUtf8(k->advice);
+        if (s.advice.contains(a)) continue;   // the same message again
+        s.advice << a;
+        s.values.append(value(QStringLiteral("Reported"), QString::fromUtf8(k->text)));
+        s.values.append(value(QStringLiteral("For the spectra"), QString::fromUtf8(k->spectra)));
+    }
+    QJsonArray parts;
+    QMap<QString, QJsonObject> rows;
+    QList<QJsonObject> others;
+    for (const QJsonValue& v : report["diag"].toArray()) {
+        const QJsonObject r = v.toObject();
+        if (const DiagPart* d = diagFor(r["id"].toString())) rows[QString::fromLatin1(d->part)] = r;
+        else others << r;
+    }
+    auto one = [&](const QString& id, const QString& name, const QJsonObject& r, const QString& flagged) {
+        const QString result = r["result"].toString();
+        const bool warning = result.compare("WARNING", Qt::CaseInsensitive) == 0;
+        Level l = warning ? Level::Yellow : diagLevel(r["id"].toString(), result);
+        const Said s = said.value(id);
+        const bool unknown = l == Level::Yellow && !warning;
+        if (l == Level::Green && !s.values.isEmpty()) l = Level::Yellow;   // OK itself, with a message about it
+        QJsonArray v = s.values;
+        QStringList advice = s.advice;
+        if (v.isEmpty() || (!warning && result.compare("OK", Qt::CaseInsensitive) != 0))
+            v.append(value(QStringLiteral("Reported"), result.isEmpty() ? QStringLiteral("(empty)") : result));
+        if (advice.isEmpty() && l != Level::Green) advice << (unknown ? QStringLiteral("Meaning of this result not known. ") : QString()) + flagged;
+        parts.append(part(id, name, l, stateWord(l, unknown), v, advice.isEmpty() ? kNothing : advice.join(' ')));
+    };
+    for (const auto& d : kDiag)
+        if (rows.contains(QString::fromLatin1(d.part)))
+            one(QString::fromLatin1(d.part), QString::fromLatin1(d.name), rows[QString::fromLatin1(d.part)], QString::fromLatin1(d.flagged));
+    for (const QJsonObject& r : others) one(r["id"].toString().toLower(), r["name"].toString(), r, kUnknownAdvice);
+    if (rows.isEmpty() && others.isEmpty())
+        parts.append(part(QStringLiteral("diagnostics"), QStringLiteral("Diagnostics"), Level::Yellow, QStringLiteral("Unknown"),
+                          QJsonArray{value(QStringLiteral("Reported"), QStringLiteral("no diagnostics read"))},
+                          QStringLiteral("The bench gave no diagnostics. Check again; if it stays, call the instrument responsible.")));
+    const bool empty = messages.isEmpty();
+    const Level l = none && !unknownMessage && said.isEmpty() ? Level::Green : Level::Yellow;
+    if (empty) list.append(value(QStringLiteral("Message"), QStringLiteral("none read")));
+    if (st.error > 0) list.append(value(QStringLiteral("Error counter"), QString::number(st.error)));
+    parts.append(part(QStringLiteral("messages"), QStringLiteral("Messages"), l, stateWord(l, empty || unknownMessage), list,
+                      l == Level::Green ? kNothing
+                      : empty           ? QStringLiteral("The bench gave no messages. Check again; if it stays, call the instrument responsible.")
+                      : unknownMessage  ? QStringLiteral("The meaning of a message is not known. Read it; if it stays, call the instrument responsible.")
+                                        : QStringLiteral("What each one means, and what to do, stands under its part.")));
+    return parts;
+}
+
 // ---- the whole picture
 QJsonObject evaluate(const QString& kind, bool connected, const QJsonObject& report, const BenchStatus& st) {
     QJsonObject o{{"level", levelName(Level::Grey)}, {"parts", QJsonArray()}, {"checked", report["checked"]}};
@@ -167,6 +244,13 @@ QJsonObject evaluate(const QString& kind, bool connected, const QJsonObject& rep
             add(part(id, QString::fromLatin1(p.name), l, stateWord(l, unknown.value(id) && l == Level::Yellow), v,
                      l == Level::Green ? kNothing : advice.value(id).join(' ')));
         }
+        o["level"] = levelName(worst);
+        o["parts"] = parts;
+        return o;
+    }
+
+    if (kind == teaching::kKey) {
+        for (const QJsonValue& p : teachingParts(report, st)) add(p.toObject());
         o["level"] = levelName(worst);
         o["parts"] = parts;
         return o;

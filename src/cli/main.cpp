@@ -8,6 +8,7 @@
 #include "core/session.h"
 #include "core/selenetest.h"
 #include "core/spectrum.h"
+#include "core/teaching.h"
 
 #include <QDir>
 #include <QCoreApplication>
@@ -39,7 +40,7 @@ R"(Output: one JSON object per line.
                                 the Selene test (no camera here; the program's Help menu has it with the camera)
   serve [--name N] [--data-root DIR]
                                 a headless session on a local socket (as the GUI has)
-  emulate --http PORT [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
+  emulate --http PORT [--bench harry|selene|teaching] [--bind ADDR] [--pages DIR] [--log FILE] [--time-scale S]
                                 the simulated bench as a real HTTP server (for the vendor software or LibreIR on another
                                 computer); every exchange printed as JSON. --pages: serve static pages
                                 (cfg.htm, ...) from files. The film is in for runs with DDM=1 (the vendor software's samples),
@@ -152,8 +153,11 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (cmd == "emulate") {
-        auto sim = std::make_shared<HarrySimulator>();
-        sim->setSampleFollowsDdm(true);
+        const QString bench = args["bench"].toString("harry");
+        if (!QStringList{"harry", "selene", teaching::kKey}.contains(bench)) return fail("--bench: harry, selene or " + teaching::kKey);
+        const BenchModel model = bench == teaching::kKey ? BenchModel::Teaching : bench == "selene" ? BenchModel::Selene : BenchModel::Harry;
+        auto sim = std::make_shared<HarrySimulator>(model);
+        sim->setSampleFollowsDdm(model != BenchModel::Teaching);   // (that one is never asked for progress files)
         if (args.contains("time_scale")) sim->setTimeScale(args["time_scale"].toDouble(1));
         HttpEmulator emu(sim);
         emu.setPagesDir(args["pages"].toString());
@@ -173,7 +177,7 @@ int main(int argc, char** argv) {
         const int port = args["http"].toInt(8080);
         QString e;
         if (!emu.listen(addr, quint16(port), &e)) return fail(QStringLiteral("listen on %1:%2: %3").arg(addr.toString()).arg(port).arg(e));
-        print({{"ok", true}, {"emulating", "Harry (simulated)"}, {"listen", addr.toString() + ":" + QString::number(emu.port())}});
+        print({{"ok", true}, {"emulating", bench == "harry" ? QString("Harry (simulated)") : bench + " (simulated)"}, {"listen", addr.toString() + ":" + QString::number(emu.port())}});
         return app.exec();
     }
     QJsonObject req = args;

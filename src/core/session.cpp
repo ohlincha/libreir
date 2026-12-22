@@ -1,5 +1,6 @@
 #include "core/session.h"
 #include "core/health.h"
+#include "core/filmcheck.h"
 
 #include "core/experiment.h"
 #include "core/methods.h"
@@ -123,6 +124,7 @@ void Session::resetForNextUser() {
     {
         QMutexLocker l(&m_mutex);
         m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
+        m_filmCheck = {};
         clearKept();
         m_resultBg = Spectrum();
         m_cmp.clear();
@@ -232,6 +234,8 @@ QJsonObject Session::commandHelp() {
         {"microscope", "set=ir|vis|refl|trans | read=panel|light: the bench's IR microscope (Selene; a job)"},
         {"stage", "the microscope stage (µm; disconnects with the bench): connect=PORT|sim [ini=FILE] | disconnect=true | x= y= (move to) | "
                   "dx= dy= (move by) | joystick=true|false; always answers the position (moving: still on its way)"},
+        {"film_check", "the check with the built-in polystyrene film: the empty beam, then the film (16 scans at 4 cm-1 each), "
+                       "band positions, resolution and noise with a verdict in state.film_check (benches with the film; a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
         {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
@@ -266,6 +270,13 @@ static QJsonArray phaseList(const Bench* b) {
     QJsonArray a;
     for (double v : b ? b->phaseResolutions() : QList<double>{16, 32}) a.append(v);
     return a;
+}
+
+// settings kept with a spectrum or a method, as the connected bench writes them (its own code for a velocity ...)
+ScanSettings Session::keptSettings(const QJsonObject& o) const {
+    ScanSettings s = ScanSettings::fromJson(o, ScanSettings());
+    if (m_driver) m_driver->fit(&s);
+    return s;
 }
 
 QJsonObject Session::state() const {
@@ -317,7 +328,7 @@ QJsonObject Session::state() const {
         bg["age_min"] = std::round(m_background.time.secsTo(QDateTime::currentDateTime()) / 6.0) / 10;
         bg["name"] = m_background.title;
         bg["settings"] = m_background.meta["settings"];
-        bg["matches_settings"] = ScanSettings::fromJson(m_background.meta["settings"].toObject(), ScanSettings()).backgroundKey() ==
+        bg["matches_settings"] = keptSettings(m_background.meta["settings"].toObject()).backgroundKey() ==
                                  m_settings.backgroundKey();
     }
     o["background"] = bg;
@@ -327,6 +338,7 @@ QJsonObject Session::state() const {
         o["direct_count"] = m_directCount;   // grows with every command (the list keeps the last 50)
     }
     if (!stage.isEmpty()) o["stage"] = stage;
+    if (!m_filmCheck.isEmpty()) o["film_check"] = m_filmCheck;
     o["result"] = m_result.isEmpty() ? QJsonObject() : m_result.toJson(false);
     o["capabilities"] = QJsonObject{{"resolutions", QJsonArray::fromStringList(m_driver ? m_driver->resolutions() : harry::resolutions())},
                                     {"scans_max", 1000}, {"phase_resolutions", phaseList(m_driver.get())},
@@ -334,12 +346,13 @@ QJsonObject Session::state() const {
                                     {"vacuum", !m_driver || m_driver->hasVacuum()},
                                     {"check_signal", !m_driver || m_driver->hasCheckSignal()},
                                     {"microscope", m_driver && m_driver->hasMicroscope()},
+                                    {"film_check", m_driver && m_driver->hasFilmCheck()},
                                     {"direct_command", m_driver && m_driver->hasDirectCommand()},
                                     {"unused", QJsonArray::fromStringList(m_driver ? m_driver->unusedSettings() : QStringList())},
                                     {"defaults", (m_driver ? m_driver->defaults() : ScanSettings()).toJson()}};
     if (!m_method.isEmpty())
         o["method"] = QJsonObject{{"name", m_method["name"]}, {"path", m_method["path"]}, {"lab", m_method["lab"]},
-                                  {"matches_settings", ScanSettings::fromJson(m_method["settings"].toObject(), ScanSettings()).toJson() ==
+                                  {"matches_settings", keptSettings(m_method["settings"].toObject()).toJson() ==
                                                            m_settings.toJson() &&
                                                        m_method["settings"].toObject()["zero_filling"].toInt(2) == m_ft.zeroFill &&
                                                        m_method["settings"].toObject()["apodization"].toString("bh3") == m_ft.apodization}};
@@ -379,6 +392,7 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "set") return cmdSet(r);
     if (cmd == "background") return cmdMeasure(r, true);
     if (cmd == "measure") return cmdMeasure(r, false);
+    if (cmd == "film_check") return cmdFilmCheck();
     if (cmd == "stop") {
         m_stop = true;
         return ok({{"stopping", bool(m_busy)}});
@@ -571,7 +585,10 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         if (!drv) return false;
         QJsonObject id;
         m_log.note("connecting to " + drv->describe());
-        if (!drv->connectBench(&id, e)) return false;
+        if (!drv->connectBench(&id, e)) {
+            savePages(*drv, e);
+            return false;
+        }
         BenchStatus st;
         drv->status(&st, e);
         QMutexLocker l(&m_mutex);
@@ -594,6 +611,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         m_identity = id;
         m_scope = {};
         m_direct = {};
+        m_filmCheck = {};
         m_status = st;
         m_statusTime = nowEpoch();
         m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
@@ -649,6 +667,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
         cur = m_settings;
         s = ScanSettings::fromJson(r, cur);
     }
+    if (m_driver) m_driver->fit(&s);
     if (!ordinateOnly) {
         if (restricted() && !adminValues) {   // the same values are fine (the window sends them all)
             const QJsonObject now = cur.toJson(), want = s.toJson();
@@ -793,6 +812,7 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
     {
         QMutexLocker l(&m_mutex);
         st = sc.meta.contains("settings") ? ScanSettings::fromJson(sc.meta["settings"].toObject(), m_settings) : m_settings;
+        if (m_driver) m_driver->fit(&st);
     }
     const Spectrum& data = result.isEmpty() ? sc : result;
     if (!writeCsv(data, base + ".csv", error) || !writeJcamp(data, base + ".jdx", error)) return false;
@@ -822,7 +842,7 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
         if (fresh) log.write("time,name,kind,file,operator,resolution,scans,aperture_mm,background\n");
         log.write(QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9\n")
                       .arg(data.time.toString(Qt::ISODate), name, kind, name + ".csv", m_operator)
-                      .arg(st.resolution).arg(sc.meta["scans"].toInt(st.scans)).arg(st.apertureUm / 1000.0)
+                      .arg(st.resolution).arg(sc.meta["scans"].toInt(st.scans)).arg(st.apertureUm > 0 ? QString::number(st.apertureUm / 1000.0) : QString())
                       .arg(result.isEmpty() ? QString() : result.meta["background"].toString()).toUtf8());
     }
     if (row) *row = side;
@@ -836,7 +856,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     if (!isBackground) {
         QMutexLocker l(&m_mutex);
         if (m_background.isEmpty()) return err("measure a background first (empty beam)");
-        if (ScanSettings::fromJson(m_background.meta["settings"].toObject(), ScanSettings()).backgroundKey() !=
+        if (keptSettings(m_background.meta["settings"].toObject()).backgroundKey() !=
             m_settings.backgroundKey())
             return err("the settings changed since the background: measure a new background");
     }
@@ -904,7 +924,10 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 };
             QByteArray file;
             Spectrum sc;
-            if (!m_driver->measure(s, run, progress, m_stop, &file, &sc, e)) return false;
+            if (!m_driver->measure(s, run, progress, m_stop, &file, &sc, e)) {
+                savePages(*m_driver, e);
+                return false;
+            }
             // (Harry, Selene: the driver computed it with the run's zero filling and apodization; Sally: its own)
             const bool keepFile = m_driver->kind() != "sally";
             sc.title = runName;
@@ -962,6 +985,122 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
         return true;
     });
     return ok({{"job", isBackground ? "background" : "measure"}, {"started", true}, {"name", name}});
+}
+
+// A run or a connection that failed on a bench whose pages are kept: the pages into a folder of their own, so that they
+// can be looked at later (they may name the instrument and its owner: they stay on this computer)
+void Session::savePages(const Bench& bench, QString* error) {
+    const QMap<QString, QByteArray> pages = bench.pages();
+    if (pages.isEmpty() || !error || *error == "stopped" || *error == "aborted") return;
+    const QString dir = folder() + "/bench-pages-" + QDateTime::currentDateTime().toString("HHmmss");
+    if (!QDir().mkpath(dir)) return;
+    for (auto it = pages.begin(); it != pages.end(); ++it) {
+        QFile f(dir + "/" + it.key());
+        if (f.open(QIODevice::WriteOnly)) f.write(it.value());
+    }
+    m_log.note("the spectrometer's pages saved in " + dir);
+    *error += ". The spectrometer's pages are saved in " + QDir::toNativeSeparators(dir);
+}
+
+// The check with the built-in polystyrene film: always the bench's defaults (so that checks compare over time), the
+// filter wheel open, then the film. The operator's own background and settings stay as they are.
+QJsonObject Session::cmdFilmCheck() {
+    if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
+    if (m_busy) return err("busy with " + m_job);
+    if (!isConnected()) return err("not connected");
+    if (!m_driver->hasFilmCheck()) return err("no built-in polystyrene film on this bench");
+    if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(false);
+    startJob("film_check", [this](QString* e) {
+        const ScanSettings base = m_driver->defaults();
+        const FtOptions fine{8, QStringLiteral("bh3")};
+        Spectrum sc[2], sharp[2];   // the empty beam, the film: as measured, and with close points
+        QByteArray file[2];
+        for (int k = 0; k < 2; ++k) {
+            {
+                QMutexLocker l(&m_mutex);
+                m_run = k + 1;
+                m_runs = 2;
+                m_done = m_total = 0;
+            }
+            ScanSettings s = base;
+            s.filter = k;   // OPF 0 open, 1 the polystyrene film
+            Bench::Run run;
+            run.sample = k == 1;
+            run.abort = &m_abort;
+            auto progress = [this](int done, int total, const BenchStatus& st) {
+                {
+                    QMutexLocker l(&m_mutex);
+                    m_done = done;
+                    m_total = total;
+                    m_status = st;
+                    m_statusTime = nowEpoch();
+                }
+                QMetaObject::invokeMethod(this, [this] { emit stateChanged(); });
+            };
+            if (!m_driver->measure(s, run, progress, m_stop, &file[k], &sc[k], e)) {
+                savePages(*m_driver, e);
+                return false;
+            }
+            if (m_stop) {   // fewer scans: no fair check
+                *e = "stopped";
+                return false;
+            }
+            if (!harry::singleChannelFromFile(file[k], s.low, s.high, fine, &sharp[k], e)) return false;
+            sc[k].time = QDateTime::currentDateTime();
+            sc[k].meta["settings"] = s.toJson();
+        }
+        Spectrum result, close;
+        if (!ratio(sc[1], sc[0], kAbs, &result, e) || !ratio(sharp[1], sharp[0], kAbs, &close, e)) return false;
+        QJsonObject report = film::check(close, result).toJson();
+        report["time"] = sc[1].time.toString(Qt::ISODate);
+        report["laser_wavenumber"] = sc[1].meta["laser_wavenumber"];
+        const QString bgName = nextName("polystyrene_background");
+        sc[0].title = bgName;
+        if (!save("background", bgName, file[0], sc[0], Spectrum(), nullptr, e)) return false;
+        const QString name = nextName("polystyrene_check");
+        QString ord;
+        {
+            QMutexLocker l(&m_mutex);
+            ord = m_ordinate;
+        }
+        if (!ratio(sc[1], sc[0], ord, &result, e)) return false;
+        sc[1].title = result.title = name;
+        result.time = sc[1].time;
+        sc[1].meta["film_check"] = report;
+        result.meta = sc[1].meta;
+        result.meta["background"] = bgName;
+        if (!save("sample", name, file[1], sc[1], result, nullptr, e)) return false;
+        report["file"] = folder() + "/" + name + "_table.csv";
+        QFile table(report["file"].toString());
+        if (!table.open(QIODevice::WriteOnly)) {
+            *e = "can't write " + table.fileName();
+            return false;
+        }
+        table.write(film::toCsv(report));
+        {
+            QMutexLocker l(&m_mutex);   // shown as a sample with its own background; the operator's background stays
+            ++m_measured;
+            m_filmCheck = report;
+            m_sampleSc = sc[1];
+            m_result = result;
+            m_sampleFile = file[1];
+            m_resultBg = sc[0];
+            m_resultBgFile = file[0];
+            m_sampleLow = m_resultBgLow = base.low;
+            m_sampleHigh = m_resultBgHigh = base.high;
+            m_shownKind = "sample";
+        }
+        // one entry for the usage log: the film as a measurement, its verdict with it
+        const QJsonObject ev{{"kind", "measurement"}, {"type", "sample"}, {"name", name}, {"file", folder() + "/" + name + ".0"},
+                             {"scans", sc[1].meta["scans"]}, {"settings", sc[1].meta["settings"]},
+                             {"film_check", report["verdict"]}};
+        QMetaObject::invokeMethod(this, [this, ev] {
+            emit event(ev);
+            emit spectrumChanged();
+        });
+        return true;
+    });
+    return ok({{"job", "film_check"}, {"started", true}});
 }
 
 QJsonObject Session::cmdVacuum(const QJsonObject& r) {
@@ -1127,7 +1266,7 @@ QJsonObject Session::cmdStage(const QJsonObject& r) {
 }
 
 QJsonObject Session::cmdAbort(const QJsonObject& r) {
-    if (!m_busy || (m_job != "measure" && m_job != "background")) return err("no measurement to abort");
+    if (!m_busy || (m_job != "measure" && m_job != "background" && m_job != "film_check")) return err("no measurement to abort");
     if (!r["confirm"].toBool())
         return err("abort needs confirm=true: it discards the run (stop keeps the scans so far)");
     m_abort = true;

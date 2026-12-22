@@ -28,6 +28,7 @@ class QSpinBox;
 class QTabBar;
 class QStackedWidget;
 class Dot;
+class FilmDialog;
 class HealthDialog;
 class LoginPage;
 class PlotWidget;
@@ -66,6 +67,7 @@ private:
     void showPage(QWidget* page);   // the sign-in page or the main page
     void healthDialog();   // Diagnostics: the bench's health, one tab per part
     void seleneTestDialog();
+    void filmDialog();   // Instrument > Check with the built-in polystyrene
     QJsonObject run(QJsonObject request, bool showError = true);
     void message(const QString& text, bool error = false);
     void refresh();
@@ -96,11 +98,13 @@ private:
     qint64 m_logSeq = 0;
     // header
     Dot* m_dot = nullptr;
+    QPointer<FilmDialog> m_filmDlg;       // the check with the built-in polystyrene, likewise
     QPointer<HealthDialog> m_healthDlg;   // Diagnostics, not modal (one at a time)
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
     InstrumentMenu* m_instBox = nullptr;   // files only, a spectrometer, or the simulator
     QAction* m_filesAct = nullptr;
+    QAction* m_filmAct = nullptr;
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
     bool m_switching = false;            // the menu's choice is being carried out
@@ -174,6 +178,7 @@ private:
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
     QLabel* m_scansLabel = nullptr;
+    QLabel* m_aptLabel = nullptr;
     QComboBox *m_simFault = nullptr, *m_simModel = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
                 *m_clear = nullptr, *m_abort = nullptr;

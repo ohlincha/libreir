@@ -6,6 +6,7 @@
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
 // selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // health[:warning|error|command] (command: admin, one direct command; the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
+// film[:warning|error] (LIBREIR_DEMO_HOST=teaching-sim: the check with the built-in polystyrene, file-film-before.png and file-film.png).
 // processing[:deriv|compare|T|menu] (smoothing and peaks; deriv: area-normalised 2nd derivative; compare: the Compare
 // tab, two spectra min-max normalised and offset; T: in %T; menu: the Processing menu open, file-menu.png).
 // LIBREIR_SHOT_USER=folder|admin signs in first.
@@ -185,6 +186,27 @@ int main(int argc, char** argv) {
             QTimer::singleShot(ms - 1500, &w, [&w] {
                 for (QAction* a : w.findChildren<QAction*>())
                     if (a->text().startsWith("Dia&gnostics")) return a->trigger();
+            });
+        }
+        if (mode.startsWith("film")) {   // Instrument > Check with the built-in polystyrene (film[:warning|error]), with LIBREIR_DEMO_HOST=teaching-sim
+            const QString fault = mode.section(':', 1, 1);
+            if (!fault.isEmpty())
+                QTimer::singleShot(std::max(0, ms - 9000), &w, [&w, fault] { w.session()->handle({{"cmd", "sim"}, {"fault", fault}}); });
+            QTimer::singleShot(std::max(0, ms - 8000), &w, [&w] {
+                if (auto* a = w.findChild<QAction*>("filmCheck")) a->trigger();
+            });
+            QTimer::singleShot(std::max(0, ms - 7500), &w, [&w, p] {
+                if (auto* d = w.findChild<QDialog*>("filmDialog")) {
+                    d->grab().save(QString(p[0]).replace(".png", "-film-before.png"));
+                    if (!w.session()->state()["simulated"].toBool()) return;   // never on a real bench
+                    if (auto* b = d->findChild<QPushButton*>("filmStart")) b->click();
+                }
+            });
+            QTimer::singleShot(ms - 600, &w, [&w, p] {
+                if (auto* d = w.findChild<QDialog*>("filmDialog")) {
+                    d->grab().save(QString(p[0]).replace(".png", "-film.png"));
+                    d->close();
+                }
             });
         }
         if (mode.startsWith("processing")) {

@@ -3,7 +3,7 @@
 data (interferograms, single channels) are never changed: everything below is applied to what is shown.</p>
 
 <h3>From interferogram to single channel</h3>
-<p>For Harry and Selene, LibreIR computes the spectrum from the interferograms itself, as the instrument's own
+<p>For Harry, Selene and @TEACHING@, LibreIR computes the spectrum from the interferograms itself, as the instrument's own
 software does [1]:</p>
 <ul>
 <li>Each sweep (forward and backward) is <b>apodized</b> over its whole length (a single-sided sweep: over a window
@@ -16,7 +16,7 @@ not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than
 samples the same spectrum more coarsely.</li>
 <li>The zero path difference is moved to the first point and the sweep Fourier-transformed. The <b>magnitude</b> of
 the transform is used (no phase correction), then the sweeps are averaged. The point spacing follows from the laser
-wavenumber.</li>
+wavenumber (@TEACHING@ has a diode laser: its value is read from each result file).</li>
 </ul>
 <p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own on
 files recorded on Harry, to about 6 × 10<sup>−5</sup> RMS relative to the channel's maximum. The magnitude adds the
@@ -64,8 +64,26 @@ way: the steps are written in each saved file, and Compare says when the spectra
 interferometer and detector; on Harry also the vacuum) with plain advice. A report whose meaning is not known is shown as read and marked yellow, never
 guessed.</p>
 
+<h3>Check with the built-in polystyrene</h3>
+<p>For a bench with a polystyrene film in its filter wheel (<i>Instrument ▸ Check with the built-in polystyrene…</i>): the
+empty beam, then the film, 16 scans at 4 cm⁻¹ each, Blackman–Harris 3-term, zero filling 8.</p>
+<ul>
+<li><b>Band positions:</b> the top of a parabola through the points within 1.5 cm⁻¹ of each band's maximum, against
+the certified band minima of NIST Standard Reference Material 1921b (certificate of 15 September 2026; method [9]):
+3060.16, 2849.48, 1942.97, 1601.29, 1582.98, 1154.50, 1028.27 and 906.63 cm⁻¹. Limit: 1.0 cm⁻¹ for every band, the
+European Pharmacopoeia's for Fourier-transform instruments (7.0, chapter 2.2.24).</li>
+<li><b>The laser:</b> a wrong laser wavenumber shifts all bands by the same fraction; a straight line through zero is
+fitted to the shifts and given as the shift at 3000 cm⁻¹.</li>
+<li><b>Resolution:</b> A(2849.5) − A(2870) above 0.33 and A(1583) − A(1589) above 0.08 (same chapter).</li>
+<li><b>Noise:</b> the root mean square around a parabola from 2050 to 2200 cm⁻¹, in %T. The limit, 0.1 %T, is
+LibreIR's own.</li>
+</ul>
+<p><b>When to trust it:</b> band positions, to a few tenths of a cm⁻¹. The film in the bench is not a certified one. The
+resolution limits hold for a film about 35 µm thick, so a thinner one fails them on a good bench: compare with earlier
+checks of the same bench rather than with the limit.</p>
+
 <h3>Files</h3>
-<p>Spectra are written as CSV and JCAMP-DX [8]. Harry's and Selene's own files keep the interferograms, so a
+<p>Spectra are written as CSV and JCAMP-DX [8]. Harry's, Selene's and @TEACHING@'s own files keep the interferograms, so a
 spectrum can be calculated again later with other settings; Sally's hold the single channel only.</p>
 
 <h3>References</h3>
@@ -87,4 +105,7 @@ IEEE</i> 66 (1978) 51–83. <a href="https://doi.org/10.1109/PROC.1978.10837">do
 <li>R. S. McDonald, P. A. Wilks Jr., JCAMP-DX: a standard form for exchange of infrared spectra in computer readable
 form. <i>Appl. Spectrosc.</i> 42 (1988) 151–162.
 <a href="https://doi.org/10.1366/0003702884428734">doi:10.1366/0003702884428734</a></li>
+<li>D. Gupta, L. Wang, L. M. Hanssen, J. J. Hsia, R. V. Datla, <i>Polystyrene films for calibrating the wavelength
+scale of infrared spectrophotometers — SRM 1921</i>. NIST Special Publication 260-122, 1995.
+<a href="https://doi.org/10.6028/NIST.SP.260-122">doi:10.6028/NIST.SP.260-122</a></li>
 </ol>

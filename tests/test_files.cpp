@@ -10,6 +10,26 @@ using namespace ir;
 class TestFiles : public QObject {
     Q_OBJECT
 private slots:
+    // a file whose result was saved as transmittance (1 = 100 %), next to its single channels
+    void transmittance() {
+        SpecFile f;
+        SpecBlock t, tp, sc, scp;
+        t.type = specfile::kTransmittance;
+        t.data = {0.5f, 0.25f, 1.0f};
+        tp.type = specfile::kTransmittance | 0x10;
+        sc.type = specfile::kSampleSc;
+        sc.data = {3.0f, 3.0f, 3.0f};
+        scp.type = specfile::kSampleSc | 0x10;
+        tp.isParams = scp.isParams = true;
+        tp.params = scp.params = {{"NPT", 3}, {"FXV", 4000.0}, {"LXV", 2000.0}};
+        f.blocks = {sc, scp, t, tp};
+        Spectrum s;
+        QString e;
+        QVERIFY2(specFileSpectrum(writeSpecFile(f), "x.0", &s, &e), qPrintable(e));
+        QCOMPARE(s.ordinate, kPercentT);
+        QCOMPARE(s.y[1], 25.0);
+        QCOMPARE(s.x[1], 3000.0);
+    }
     void jcampRoundTrip() {
         Spectrum s;
         s.ordinate = kAbs;

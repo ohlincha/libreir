@@ -1,5 +1,6 @@
 #include <atomic>
 #include "core/harry.h"
+#include "core/teaching.h"
 
 #include "core/ft.h"
 #include "core/trafficlog.h"
@@ -24,6 +25,10 @@ static bool fail(QString* e, const QString& m) {
 }
 
 // ======================================================================= transport
+
+void HttpTransport::note(const QString& text) {
+    if (m_log) m_log->note(text);
+}
 
 bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* contentType, int timeoutMs, QString* error) {
     QTcpSocket s;
@@ -235,9 +240,19 @@ QJsonArray parseMessages(const QByteArray& html, int max) {
     static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
     static const QRegularExpression id(QStringLiteral("ID\\s*=\\s*\"?([A-Za-z0-9_]+)"), QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression color(QStringLiteral("BGCOLOR\\s*=\\s*\"?(#?[A-Za-z0-9]+)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression coded("\\bid\\s*=\\s*\"?ECOD\\b", QRegularExpression::CaseInsensitiveOption);
+    const bool table = QString::fromLatin1(html).contains(coded);
     auto it = row.globalMatch(QString::fromLatin1(html));
     while (it.hasNext() && out.size() < max) {
         const auto r = it.next();
+        if (r.captured(2).contains(coded)) {   // a table of messages (Teaching)
+            const auto v = teaching::values(r.captured(2).toUtf8());
+            out.append(QJsonObject{{"id", v["ECOD"]}, {"code", v["ECOD"].toInt()}, {"time", v["ERTI"]}, {"level", v["ELVL"]},
+                                   {"sender", v["ESEN"]}, {"command", v["ECMD"]}, {"text", v["EMSG"]},
+                                   {"color", color.match(r.captured(1)).captured(1)}});
+            continue;
+        }
+        if (table && r.captured(2).contains("<th", Qt::CaseInsensitive)) continue;   // its column headings
         QStringList texts;
         QString rid, rcol = color.match(r.captured(1)).captured(1);
         auto cs = cell.globalMatch(r.captured(2));
@@ -257,7 +272,7 @@ QJsonArray parseMessages(const QByteArray& html, int max) {
 // cfg.htm, fieldset "COMBO Cmds": <TR><TD>OPF</TD><TD ID=OPF>*!1=Open@*!2=Filter ...@</TD></TR>
 Choices parseChoices(const QByteArray& html) {
     Choices c;
-    static const QRegularExpression row(QStringLiteral("<TD ID=([A-Z0-9_]+)>(\\*![^<]*)</TD>"));
+    static const QRegularExpression row(QStringLiteral("<[Tt][Dd] [Ii][Dd]=\"?([A-Z0-9_]+)\"?>(\\*![^<]*)</[Tt][Dd]>"));
     auto it = row.globalMatch(QString::fromLatin1(html));
     while (it.hasNext()) {
         const auto m = it.next();
@@ -268,7 +283,8 @@ Choices parseChoices(const QByteArray& html) {
             const QString e = item.mid(2);
             const int eq = e.indexOf('=');
             if (eq <= 0) continue;
-            list.append({e.left(eq), QString(e.mid(eq + 1)).replace("&amp;", "&")});
+            static const QRegularExpression wrapped("\\s*\\n\\s*");   // a page saved from a browser breaks long lines
+            list.append({e.left(eq), QString(e.mid(eq + 1)).replace("&amp;", "&").replace(wrapped, " ")});
         }
         if (!list.isEmpty()) c[m.captured(1)] = list;
     }
@@ -279,9 +295,10 @@ Choices parseChoices(const QByteArray& html) {
 // and CMA as the vendor software's choices (0 off, 8 velocity, 44 on, 512 gate scans CTR): the values the vendor software was seen to send.
 static Choices seleneChoices();
 // the simulator's bench name (the page heading the driver reads the model and serial number from)
-static QString simName(M model) { return model == M::Selene ? QStringLiteral("SELENE SN_SIM") : QStringLiteral("VERTEX 80V SN_SIM"); }
+static QString simName(M model) { return model == M::Teaching ? teaching::kName + " SIM" : model == M::Selene ? QStringLiteral("SELENE SN_SIM") : QStringLiteral("VERTEX 80V SN_SIM"); }
 
 Choices allowedChoices(M model) {
+    if (model == M::Teaching) return teaching::choices();
     if (model == M::Selene) {
         static const Choices sc = seleneChoices();
         return sc;
@@ -350,6 +367,7 @@ static Choices seleneChoices() {
 ScanSettings defaults(M model) {
     ScanSettings s;
     if (model == M::Harry) return s;
+    if (model == M::Teaching) return teaching::defaults();
     // the vendor software's request on Selene (VM, 2026-12-09): MIR 101, DTGS, sample compartment, 6 mm, 10 kHz,
     // high-pass open, preamp A
     s.source = 101;
@@ -432,7 +450,7 @@ QByteArray simulatedConfigPage(M model) {
             "<FIELDSET><LEGEND><B>COMBO Cmds</B></LEGEND>\n<TABLE BORDER>\n" + rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
 }
 
-QStringList resolutions(M) { return {"4", "2"}; }
+QStringList resolutions(M model) { return model == M::Teaching ? teaching::resolutions() : QStringList{"4", "2"}; }
 QList<int> apertures(M model) {
     QList<int> a;
     for (const Choice& c : allowedChoices(model).value("APT")) a << c.code.toInt();
@@ -440,6 +458,7 @@ QList<int> apertures(M model) {
 }
 
 bool validate(const ScanSettings& s, QString* why, M model) {
+    if (model == M::Teaching) return teaching::validate(s, why);
     auto no = [&](const QString& m) { return fail(why, m); };
     auto inList = [&](const char* key, const QString& code) {
         for (const Choice& c : allowedChoices(model).value(key))
@@ -492,6 +511,7 @@ static QString head(M model) {
 }
 
 QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del, M model) {
+    if (model == M::Teaching) return teaching::measureRequest(s, sample, repLeft, del);
     // DEL: the bench's wait before scanning; the device-change delay, or (repeats after the first) what is left of the
     // repeat interval, start to start (the vendor software, 2026-12-08: DLR=30 -> DEL 22, 21, ...)
     const int delDevice = del >= 0 ? del : s.delayDevice;
@@ -572,6 +592,7 @@ bool parseMeasureRequest(const QString& pq, ScanSettings* out, bool* sample, int
 }
 
 bool checkRequest(const QString& pq, QString* why, bool operatorAbort, M model) {
+    if (model == M::Teaching) return teaching::checkRequest(pq, why, operatorAbort);
     static const QSet<QString> exact = {
         "/opuslinks.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/cmd.htm?WRK=8&UNI=ITC%3d1",
         "/cmd.htm?WRK=8&BRK=2"};   // Stop
@@ -614,7 +635,7 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort, M model) 
 
 QMap<QString, QString> parseStatus(const QByteArray& html) {
     QMap<QString, QString> m;
-    static const QRegularExpression td("ID=([A-Z0-9]+)>([^<]*)<");
+    static const QRegularExpression td("[Ii][Dd]=\"?([A-Z0-9]+)\"?>([^<]*)<");
     auto it = td.globalMatch(QString::fromLatin1(html));
     while (it.hasNext()) {
         const auto x = it.next();
@@ -654,7 +675,40 @@ bool HarryDriver::req(const QString& pq, QByteArray* body, QString* error, int t
     return m_io->get(pq, body, type ? type : &t, timeoutMs, error);
 }
 
+// Reading only: the pages, no command and nothing that sets the bench's clock (that comes before the first measurement)
+bool HarryDriver::connectTeaching(QJsonObject* id, QString* error) {
+    m_registered = false;
+    m_pages.clear();
+    auto page = [&](const char* name, QByteArray* b) {
+        if (!req(QStringLiteral("/") + name, b, error)) return false;
+        m_pages[name] = *b;
+        return true;
+    };
+    QByteArray b, msg, diag;
+    if (!page("opuslinks.htm", &b)) return false;
+    QString model, serial, why;
+    if (!teaching::identity(b, &model, &serial)) return fail(error, "this address does not answer as the expected spectrometer");
+    (*id)["instrument"] = model;
+    (*id)["serial"] = serial;
+    if (!page("cfg.htm", &b)) return false;
+    if (!teaching::knownBench(b, &why)) return fail(error, "not the expected spectrometer: " + why);
+    m_choices = harry::parseChoices(b);
+    (*id)["bench_lists"] = int(m_choices.size());
+    const auto v = teaching::values(b);
+    if (v.contains("KLWN")) (*id)["laser_wavenumber"] = v["KLWN"].toDouble();
+    if (v["OPAC"] == "Yes" && v.contains("MSTR") && v["MSTR"] != "Yes")
+        return fail(error, "another computer is using the spectrometer. Close its program first");
+    if (!page("msg.htm", &msg) || !page("opt_comp.htm", &b) || !page("diag.htm", &diag)) return false;
+    keepHealth(msg, diag);
+    QStringList texts;
+    for (const QJsonValue& m : harry::parseMessages(msg)) texts << m.toObject()["text"].toString();
+    (*id)["message"] = texts.join("; ").left(300);
+    (*id)["diagnostics"] = harry::parseDiagnostics(diag);
+    return true;
+}
+
 bool HarryDriver::connectBench(QJsonObject* id, QString* error) {
+    if (m_model == BenchModel::Teaching) return connectTeaching(id, error);
     QByteArray b;
     if (!req("/opuslinks.htm", &b, error)) return false;
     const QString name = harry::instrumentName(b);
@@ -799,18 +853,22 @@ static bool interferogram(const SpecFile& f, QVector<float>* ifg, int* scansSoFa
 }
 
 static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, bool preview, Spectrum* sc, SpecFile* f,
-                                int* scansSoFar, QString* error, const FtOptions& ft = {}) {
+                                int* scansSoFar, QString* error, const FtOptions& ft = {}, BenchModel model = BenchModel::Harry) {
     if (!parseSpecFile(file, f, error)) return false;
     QVector<float> ifg;
     if (!interferogram(*f, &ifg, scansSoFar, error)) return false;
     FtParams p;
+    if (model == BenchModel::Teaching) {   // its own laser (a diode laser): never another bench's value
+        const double lwn = f->param("LWN").toDouble();
+        if (lwn < 10000 || lwn > 15000)
+            return fail(error, QStringLiteral("the result file gives no usable laser wavenumber (%1)").arg(lwn));
+    }
     p.laserWavenumber = f->param("LWN").toDouble() > 0 ? f->param("LWN").toDouble() : p.laserWavenumber;
     const QVariant csf = f->param("CSF", specfile::kSampleIfgParams).isValid() ? f->param("CSF", specfile::kSampleIfgParams)
                                                                            : f->param("CSF", 0x500817);
     p.csf = csf.toDouble() > 0 ? csf.toDouble() : 1.0;
-    const QString aqm = f->param("AQM").toString();
     // forward-backward modes hold two sweeps; previews (a files) one (seen)
-    p.sweeps = !preview && (aqm.startsWith("DD") || aqm.startsWith("SD")) ? 2 : 1;
+    p.sweeps = preview ? 1 : sweepCount(*f, ifg.size());
     p.low = s.low;
     p.high = s.high;
     p.zeroFill = ft.zeroFill;
@@ -829,20 +887,68 @@ bool harry::singleChannelFromFile(const QByteArray& file, double low, double hig
 
 bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                            QByteArray* file, Spectrum* sc, QString* error) {
+    if (m_model != BenchModel::Teaching) return measureRun(s, run, progress, stop, file, sc, error);
+    BenchStatus before;
+    if (!status(&before, error)) return false;
+    if (!m_registered) {   // the clock and this program's name, as the original software tells Harry before anything else
+        const QDateTime now = QDateTime::currentDateTime();
+        QByteArray b;
+        if (!req(teaching::registerRequest(now.toSecsSinceEpoch(), now.offsetFromUtc()), &b, error)) return false;
+        m_pages["cfg.htm"] = b;
+        const auto v = teaching::values(b);
+        if (v.contains("MSTR") && v["MSTR"] != "Yes")
+            return fail(error, "another computer holds the spectrometer. Close its program and connect again");
+        m_registered = true;
+    }
+    QString e;
+    if (!measureRun(s, run, progress, stop, file, sc, &e)) {
+        if (e != "stopped" && e != "aborted" && !e.startsWith("no answer from") && !e.startsWith("no HTTP answer"))
+            explainFailure(before.error, &e);
+        return fail(error, e);
+    }
+    BenchStatus after;   // new messages during a run that worked: the health shows them
+    if (status(&after, &e) && after.error != before.error) checkHealth(&e);
+    return true;
+}
+
+// What the bench says after a run that failed: its status, message and result pages, kept whole (Session saves them),
+// and its newest messages in the error. Pages only.
+void HarryDriver::explainFailure(int errorsBefore, QString* error) {
+    QString e;
+    for (const char* name : {"stat.htm", "msg.htm", "datafile.htm"}) {
+        QByteArray b;
+        if (!req(QStringLiteral("/") + name, &b, &e)) {
+            m_pages.remove(name);   // never an older page as if it were this failure's
+            m_io->note(QStringLiteral("%1 not read: %2").arg(name, e));
+            continue;
+        }
+        m_pages[name] = b;
+    }
+    bool ok = false;
+    const int errors = harry::parseStatus(m_pages.value("stat.htm")).value("NERR").toInt(&ok);
+    if (!ok || errors == errorsBefore) return;
+    const QJsonArray msgs = harry::parseMessages(m_pages.value("msg.htm"), 1000);
+    if (!msgs.isEmpty()) *error += ". The spectrometer's last message: " + msgs.last().toObject()["text"].toString();
+}
+
+bool HarryDriver::measureRun(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+                             QByteArray* file, Spectrum* sc, QString* error) {
+    const bool teach = m_model == BenchModel::Teaching;
     BenchStatus before;
     if (!status(&before, error)) return false;
     if (before.state != "IDL" && before.state != "SET")
         return fail(error, "the spectrometer is busy (" + before.state + "); wait or press Stop");
     QByteArray b;
     if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), &b, error)) return false;
-    if (!b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
+    if (teach) m_pages["cmd.htm"] = b;   // (its words for "accepted" are not known: whether it starts decides)
+    if (!teach && !b.contains("Call stat.htm")) return fail(error, "the spectrometer did not accept the measurement");
     const bool sim = m_io->isSimulated();
     QElapsedTimer t;
     t.start();
     const qint64 limitMs = qint64(90 + 3 * s.estimateSeconds() + s.delayDevice + s.repeatDelay) * 1000;
     BenchStatus st;
     bool started = false, stopped = false;
-    qint64 stoppedAt = 0;
+    qint64 stoppedAt = 0, idleSince = -1;
     QString lastProgress;
     while (true) {
         QThread::msleep(sim ? 40 : 700);
@@ -874,24 +980,37 @@ bool HarryDriver::measure(const ScanSettings& s, const Run& run, const Progress&
                 if (fileToSingleChannel(pf, s, false, &live, &f, &n, &e, run.ft)) run.live(live, n);
             }
         }
-        if (st.state == "IDL" && st.resultFile.startsWith('w') && st.resultFile != before.resultFile) break;
+        if (st.state == "IDL" && (teach ? teaching::resultName(st.resultFile) : st.resultFile.startsWith('w')) &&
+            st.resultFile != before.resultFile) break;
+        if (teach) {   // idle without a result: a few polls more (the file may be listed late), then say which it was
+            if (st.state != "IDL") idleSince = -1;
+            else if (idleSince < 0) idleSince = t.elapsed();
+            if (idleSince >= 0 && !stopped && t.elapsed() - idleSince > (started ? 6000 : 12000))
+                return fail(error, !st.resultFile.isEmpty() && st.resultFile != before.resultFile
+                                       ? "the spectrometer names its result in an unexpected way: " + st.resultFile
+                                   : started ? QStringLiteral("the measurement ran, but the spectrometer's status page names no result file")
+                                             : QStringLiteral("the spectrometer did not start the measurement"));
+        }
         if (stopped && (st.state == "IDL" || t.elapsed() - stoppedAt > 15000) && t.elapsed() - stoppedAt > 3000)
             return fail(error, "stopped");
-        if (st.state == "IDL" && started && st.resultFile == before.resultFile && t.elapsed() > 3000)
+        if (!teach && st.state == "IDL" && started && st.resultFile == before.resultFile && t.elapsed() > 3000)
             return fail(error, "the spectrometer stopped without a result");
         if (t.elapsed() > limitMs) return fail(error, "no result in time (state " + st.state + ")");
     }
     QString type;
     if (!req("/" + st.resultFile, file, error, 30000, &type)) return false;
     SpecFile f;
-    if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error, run.ft)) return false;
+    if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, error, run.ft, m_model)) {
+        if (teach) m_pages[st.resultFile] = *file;   // kept with the pages: the only record of what the bench sends
+        return false;
+    }
     const int done = f.param("NSS", specfile::kAcquisition).toInt();
     sc->meta["result_file"] = st.resultFile;
     sc->meta["resolution"] = s.resolution;
     sc->meta["scans"] = done > 0 ? done : s.scans;
     if (s.minutes > 0) sc->meta["minutes"] = s.minutes;
     if (stopped) sc->meta["stopped_early"] = true;
-    sc->meta["aperture_mm"] = s.apertureUm / 1000.0;
+    if (!teach) sc->meta["aperture_mm"] = s.apertureUm / 1000.0;
     for (const char* k : {"SRC", "BMS", "DTC", "VEL", "INS", "SRN"})
         if (f.param(k).isValid()) sc->meta[QString::fromLatin1(k).toLower()] = f.param(k).toString();
     return true;
@@ -963,6 +1082,20 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
     *type = "text/html";
     *status = 200;
     const double t = now();
+    const bool teach = m_model == BenchModel::Teaching;
+    if (teach) {
+        const QByteArray b = teaching::simStaticPage(pq, m_fault, m_refused);
+        if (!b.isEmpty()) return b;
+        if (pq == "/datafile.htm")   // (the bench's own page has not been seen)
+            return teaching::simPage("Result Files", "<p>" + (m_result.isEmpty() ? QStringLiteral("No files") : m_result) + "</p>");
+        if (pq.startsWith("/cmd.htm?WRK=3&") || pq.startsWith("/cmd.htm?WRK=8&UNI=")) return teaching::simPage("Menu", {});
+        const QStringList unknown = pq.startsWith("/cmd.htm?WRK=1&") ? teaching::notListed(pq.section('?', 1)) : QStringList();
+        if (!unknown.isEmpty()) {   // strict: a parameter not in its list is refused, with a message
+            m_errFlag += int(unknown.size());
+            m_refused += unknown;
+            return teaching::simPage("Menu", {});
+        }
+    }
     if (pq == "/opuslinks.htm") return page("Private links", "<TABLE><TR><TD>Status</TD><TD>stat.htm</TD></TR></TABLE>", m_model);
     if (pq.startsWith("/cfg.htm")) return harry::simulatedConfigPage(m_model);
     if (pq == "/msg.htm")   // the structure of Harry's page
@@ -994,7 +1127,7 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
         m_preview = pq.startsWith("/cmd.htm?WRK=3&");
         // one scan takes 0.841 s at 4 cm-1 and 10 kHz (recorded); half as long at 20 kHz
         const double vel = q.queryItemValue("VEL").toDouble() > 0 ? q.queryItemValue("VEL").toDouble() : 10.0;
-        m_scanTime = 0.841 * 4 / m_meas.resolution * 10 / vel;
+        m_scanTime = (teach ? 0.746 : 0.841) * 4 / m_meas.resolution * 10 / vel;   // Teaching: 15.9 s for 16 (its saved files)
         m_meas.minutes = q.queryItemValue("SOT") == "1" ? q.queryItemValue("MIN").toDouble() : 0;
         m_meas.scans = m_meas.minutes > 0 ? std::max(1, int(m_meas.minutes * 60 / m_scanTime))
                                           : std::max(1, q.queryItemValue("NSS").toInt());
@@ -1142,6 +1275,13 @@ QByteArray HarrySimulator::statPage() {
     rows += row("#Rest Time", "SRTI", QString::number(restTime, 'f', 2));
     if (!m_result.isEmpty()) rows += row("Data File", "DAFI", m_result);
     if (!m_progressFile.isEmpty()) rows += row("Intermediate Data File", "IMDAFI", m_progressFile);
+    if (m_model == BenchModel::Teaching) {
+        rows += row("Ext Probe", "STSO", "0001");
+        rows.replace(QRegularExpression("<TR><TD>([^<]*)</TD><TD ID=(\\w+)>([^<]*)</TD></TR>"),
+                     "<tr>\n      <td>\\1</td>\n      <td id=\"\\2\">\\3</td>\n    </tr>");
+        return teaching::simPage("Status Page", "<fieldset><legend><b>Instrument Status</b></legend><table border=\"1\"><tbody>" + rows +
+                                                    "</tbody></table></fieldset>");
+    }
     if (m_model == BenchModel::Harry) {   // Selene has no vacuum: no pressures (its real status page is not known yet)
         rows += row("#Pressure IF Comp", "PRESIC", QString::number(std::lround(pb)));
         rows += row("#Pressure Sample Comp", "PRESSM", QString::number(std::lround(ps)));
@@ -1212,17 +1352,23 @@ QByteArray HarrySimulator::resultFile(int n) {
     const QString aqm = aqmText(q.queryItemValue("AQM"));
     // two sweeps (forward and backward) for a forward-backward mode; recorded preview files (a) hold one
     const int sweeps = kind != 1 && (aqm == "DD" || aqm == "SD") ? 2 : 1;
-    const double lwn = m_model == BenchModel::Selene ? 15798.0 : 15799.797586;   // Selene: its instrument file
+    const bool teach = m_model == BenchModel::Teaching;
+    const double lwn = teach ? teaching::kSimLaser : m_model == BenchModel::Selene ? 15798.0 : 15799.797586;   // Selene: its instrument file
+    // Teaching: the wavenumber scale may be a little off (with its simulated warning), and the built-in films
+    const double stretch = teach ? 1 + teaching::simScaleError(m_fault) : 1;
+    const int film = teach ? q.queryItemValue("OPF").toInt() : 0;
     // recorded lengths at 4 and 2 cm-1; other resolutions scaled from 4 cm-1 (not seen)
-    const int len = s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
-              zpd = s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
+    // Teaching: the zero path difference at 5226 (its saved files), a sweep about twice as long (assumed)
+    const int len = teach ? int(10453 * 4 / s.resolution) : s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
+              zpd = teach ? int(5226 * 4 / s.resolution) : s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
     int N = 1;
     while (N < len) N <<= 1;
-    const double apt = s.apertureUm >= 8000 ? 1.0 : 0.31;
+    const double apt = teach || s.apertureUm >= 8000 ? 1.0 : 0.31;
     QVector<cplx> y(N, cplx(0));
     for (int k = 1; k < N / 2; ++k) {
-        const double w = k * 2 * lwn / N;
+        const double w = k * 2 * lwn / N / stretch;
         double v = simBackground(w) * apt;
+        if (film) v *= std::pow(10.0, -teaching::builtInFilm(w, film));
         if (sample) v *= std::pow(10.0, -simFilmAbsorbance(w));
         y[k] = v;
         y[N - k] = v;
@@ -1230,7 +1376,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     fft(y);   // real and even: the interferogram (up to a factor)
     QVector<float> ifg(sweeps * len);
     std::mt19937 rng(n);
-    std::normal_distribution<double> noise(0, 2e-6 / std::sqrt(std::max(1, s.scans) / 10.0));
+    std::normal_distribution<double> noise(0, (teach ? 1e-6 : 2e-6) / std::sqrt(std::max(1, s.scans) / 10.0));
     for (int sw = 0; sw < sweeps; ++sw)
         for (int i = 0; i < len; ++i) {
             const int idx = ((i - zpd) % N + N) % N;
@@ -1239,6 +1385,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     // scale so LibreIR's FT gives the single channel above (as for the recorded files)
     FtParams p;
     p.sweeps = sweeps;
+    if (teach) p.laserWavenumber = lwn;
     Spectrum sc;
     QString e;
     const double csf = 2.0 / std::max(1, s.scans);
@@ -1247,6 +1394,7 @@ QByteArray HarrySimulator::resultFile(int n) {
         double want = 0, got = 0;
         for (int i = 0; i < sc.size(); ++i) {
             double v = simBackground(sc.x[i]) * apt;
+            if (film) v *= std::pow(10.0, -teaching::builtInFilm(sc.x[i], film));
             if (sample) v *= std::pow(10.0, -simFilmAbsorbance(sc.x[i]));
             want += v;
             got += sc.y[i];
@@ -1317,9 +1465,9 @@ QByteArray HarrySimulator::resultFile(int n) {
     ins.isParams = true;
     ins.params = {{"HFL", lwn}, {"LFL", 0.0}, {"ASS", s.scans}, {"ASG", 1}, {"DUR", dur},
                   {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
-                  {"SSP", 1}, {"SSM", 1}, {"FOC", m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
+                  {"SSP", 1}, {"SSM", 1}, {"FOC", teach ? 33.0 : m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
                   {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
-                  {"INS", QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
+                  {"INS", teach ? teaching::kName : QString("VERTEX 80V")}, {"SRN", QString("SIM")}, {"HUM", 0}, {"PRS", 0.0}};
     SpecBlock acq;
     acq.type = specfile::kAcquisition;
     acq.isParams = true;
@@ -1332,9 +1480,14 @@ QByteArray HarrySimulator::resultFile(int n) {
     opt.isParams = true;
     opt.params = {{"VSC", int(num("VEL", 10) * 1000)}, {"SRC", QString("MIR")},
                   {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString(q.queryItemValue("CHN") == "1" && m_model == BenchModel::Selene ? "Right Exit" : "Sample Compartment")},
-                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString(m_model == BenchModel::Harry ? "RT-DLaTGS [Internal Pos.1]" : q.queryItemValue("DTC") == "0x4060" ? "Microscope MCT [External]" : "RT-DLaTGS [Internal]")},
+                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString(m_model == BenchModel::Harry || teach ? "RT-DLaTGS [Internal Pos.1]" : q.queryItemValue("DTC") == "0x4060" ? "Microscope MCT [External]" : "RT-DLaTGS [Internal]")},
                   {"BMS", QString("KBr")}, {"PGN", int(num("PGN", 3))}, {"HPF", int(num("HPF", 1))},
                   {"LPF", QString::number(num("LPF", 10), 'f', 1)}, {"SON", QString("Off")}};
+    if (teach) {
+        for (const char* k : {"APT", "LPF"}) opt.params.remove(k);
+        for (const char* k : {"SGN", "SG2"}) acq.params.remove(k);
+        opt.params["OPF"] = film == 0 ? QString("Open") : film == 1 ? QString("Filter Polystyrene") : QString("Poly50");
+    }
     SpecBlock ft;
     ft.type = specfile::kFt;
     ft.isParams = true;

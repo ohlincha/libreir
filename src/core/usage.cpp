@@ -130,7 +130,7 @@ static QString settingsText(const QJsonObject& s) {
     parts << QStringLiteral("resolution %1 cm-1").arg(s["resolution"].toDouble());
     if (s["minutes"].toDouble() > 0) parts << QStringLiteral("%1 min").arg(s["minutes"].toDouble());
     else parts << QStringLiteral("%1 scans").arg(s["scans"].toInt());
-    parts << QStringLiteral("aperture %1 mm").arg(s["aperture_um"].toInt() / 1000.0);
+    if (s["aperture_um"].toInt() > 0) parts << QStringLiteral("aperture %1 mm").arg(s["aperture_um"].toInt() / 1000.0);
     parts << QStringLiteral("range %1-%2 cm-1").arg(s["low"].toDouble()).arg(s["high"].toDouble());
     static const QSet<QString> shown = {"resolution", "minutes", "scans", "aperture_um", "low", "high"};
     for (auto it = s.begin(); it != s.end(); ++it)
@@ -154,7 +154,8 @@ QString describe(const QJsonObject& e) {
     if (k == "disconnect") return "Disconnected";
     if (k == "measurement")
         return (e["type"].toString() == "background" ? "Background " : "Sample ") + e["name"].toString() + " saved: " +
-               e["file"].toString() + " · " + settingsText(e["settings"].toObject());
+               e["file"].toString() + " · " + settingsText(e["settings"].toObject()) +
+               (e.contains("film_check") ? " · Polystyrene check: " + e["film_check"].toString() : QString());
     if (k == "vacuum")
         return (e["part"].toString() == "bench" ? QStringLiteral("Bench: ") : QStringLiteral("Sample compartment: ")) +
                e["action"].toString();

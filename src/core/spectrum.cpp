@@ -166,7 +166,10 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
         s.meta["source"] = "The vendor software's own result";
         return true;
     };
-    if (!fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
+    if (fromBlock(specfile::kAbsorbance, specfile::kAbsorbance | 0x10, kAbs)) {
+    } else if (fromBlock(specfile::kTransmittance, specfile::kTransmittance | 0x10, kPercentT)) {
+        for (double& y : s.y) y *= 100;
+    } else {
         const QVector<float>* ifg = f.data(specfile::kSampleIfg);
         if (!ifg) ifg = f.data(specfile::kBackgroundIfg);
         if (!ifg) {   // The vendor software's single channel (sample, else background) as it is
@@ -186,8 +189,7 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
         }
         const double lwn = f.param("LWN").toDouble();
         if (lwn > 0) p.laserWavenumber = lwn;
-        const QString aqm = f.param("AQM").toString();   // forward-backward modes: two sweeps (as the driver reads them)
-        p.sweeps = aqm.startsWith("DD") || aqm.startsWith("SD") ? 2 : 1;
+        p.sweeps = sweepCount(f, ifg->size());   // forward-backward modes: two sweeps (as the driver reads them)
         const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
         if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();
         const double lfq = f.param("LFQ", specfile::kFt).toDouble(), hfq = f.param("HFQ", specfile::kFt).toDouble();

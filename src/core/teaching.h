@@ -1,0 +1,59 @@
+#pragma once
+// The teaching lab's small transmission bench: the same web server form as Harry (harry.h), other lists. What is seen,
+// inferred and unknown: protocols/teaching.md. Built from the bench's own pages and from files its original software
+// had saved; no command has been sent to it yet.
+//
+// Its name is a placeholder until the bench gets one. Key and name are these two constants (menu, simulator, messages,
+// help, settings, host prefix); by hand only: README.md, AGENTS.md, protocols/teaching.md and the file names.
+#include "core/harry.h"
+
+#include <QJsonObject>
+#include <QStringList>
+
+namespace ir::teaching {
+
+inline const QString kKey = QStringLiteral("teaching");
+inline const QString kName = QStringLiteral("Teaching");
+
+Choices choices();            // the codes LibreIR may send (all of them in the bench's own lists, or 0 for "off")
+QStringList resolutions();    // cm-1, within the bench's 2 to 256
+ScanSettings defaults();      // as the original software's experiment on this bench (from the files it saved)
+bool validate(const ScanSettings& s, QString* why);
+// what the bench does not have back to the defaults (aperture, low-pass, gain, ...), and its own code for the velocity
+void fit(ScanSettings* s);
+QStringList unusedSettings();   // not taken by the bench, or with one possible value only: not shown
+
+// The measure request: Harry's, without the parameters this bench does not list (AMD, LPF, APT, PHR, LCL, LCH, GNS,
+// DDM, DLR), and with ITC=2
+QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del);
+// Before the first measurement of a connection: clock, time zone and this program's name, as at the start of Harry's
+QString registerRequest(qint64 utc, int offset);
+bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort);
+
+// the page heading "<model> <serial> - <page>"; false when it is not this kind of bench
+bool identity(const QByteArray& linksPage, QString* model, QString* serial);
+QMap<QString, QString> values(const QByteArray& page);   // every cell with an ID: ID -> text
+// cfg.htm: is this the bench LibreIR knows (every parameter it sends is listed, its fixed codes are offered)?
+bool knownBench(const QByteArray& cfgPage, QString* why);
+bool resultName(const QString& name);   // a plain file name, as named by the status page
+
+// one of the bench's messages in plain words
+struct Message {
+    int code;
+    const char* part;      // health part: source, laser, ready
+    const char* text;      // what the bench reports
+    const char* spectra;   // what it means for the spectra
+    const char* advice;
+};
+const Message* message(int code);   // nullptr: not known
+
+// ---- the simulator
+// fault: none, warning (the three warnings), error; bad: messages about refused parameters
+QByteArray simPage(const QString& name, const QString& body);
+QByteArray simStaticPage(const QString& path, const QString& fault, const QStringList& refused);   // empty: no such page
+QStringList notListed(const QString& query);   // parameters of a request that the bench does not list
+constexpr double kSimLaser = 11615.0;          // cm-1
+double simScaleError(const QString& fault);    // relative error of the simulated wavenumber scale
+double builtInFilm(double w, int filter);      // absorbance of the built-in films (OPF 1, 2) at w cm-1
+
+}  // namespace ir::teaching

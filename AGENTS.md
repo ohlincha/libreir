@@ -36,7 +36,7 @@ LibreIRCLI convert run.0 run.jdx
 | Command | Arguments | Notes |
 |---|---|---|
 | `state` | | connection, bench status (state, scans left, vacuum, pressures), settings, background, last result |
-| `connect` | `host` (10.10.0.1 or `sim`) | a job |
+| `connect` | `host` (10.10.0.1 or `sim`; `selene@10.10.0.1`, `teaching@10.10.0.1`, `selene-sim`, `teaching-sim`, `sally`, `sally-sim`) | a job |
 | `set` | `resolution` (4, 2), `scans` (1–1000) or `minutes` (0.1–600; 0 = scans), `aperture_mm` / `aperture_um` (the bench's list), `low`, `high`, `ordinate` (A, %T), `live_view` (true/false) | a background measured with other settings must be redone (not for scans or minutes, nor the sample's own gain, preamp, repeats, live view) |
 | `set` (calculation) | `zero_filling` (1, 2, 4, 8; default 2), `apodization` (bh3 default, bh4, happ-genzel, triangular, boxcar) | LibreIR's own FT (`state.calculation`), never sent to the bench; the last background and sample (Harry, Selene) and an opened spectrometer file are computed again from their interferograms, so nothing needs measuring again; recorded in the files' metadata (`zero_filling`, `apodization`) |
 | `set` (advanced) | `source`, `filter`, `detector` (e.g. `0x4040`), `beamsplitter`, `velocity` (10, 20 ...), `gain_sample`, `gain_background` (1, 2, 4, 8, 16, -1 auto), `preamp_sample`, `preamp_background` (0–3), `high_pass` (0, 1), `low_pass` (5, 10, 20, 40, 80), `wanted_high`, `wanted_low`, `phase_resolution` (16, 32), `delay_device`, `delay_measure` (s), `wait_ready`, `trigger`, `acquisition` (DD, SD, DN), `correlation` (0, 8, 44, 512), `repeat` (1–100), `repeat_delay` (s) | codes and names: `state` → `capabilities.choices` (the bench's lists); defaults = the vendor software on Harry. While a user is signed in, only `detector`, `delay_measure`, `repeat`, `repeat_delay` are the user's; the rest are refused unless `admin` (a lab method applies them) |
@@ -46,6 +46,7 @@ LibreIRCLI convert run.0 run.jdx
 | `abort` | `confirm` (true) | The vendor software's Abort: discards the run. Only when the operator asks |
 | `check_signal` | [`count`] | one-scan previews until `stop` (or `count` of them); `state.check_signal` has the peak amplitude; a job |
 | `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job; `bench` only for the administrator |
+| `film_check` | | benches with a polystyrene film in their filter wheel (`capabilities.film_check`; the teaching bench): the empty beam, then the film, 16 scans at 4 cm-1; `state.film_check` has `level`, `verdict`, `advice`, the bands' shifts, resolution and noise; the operator's background and settings are kept; a job. Only when the operator asks |
 | `microscope` | `set` (ir, vis, refl, trans) or `read` (panel, light) | Selene's microscope (a job); `state.microscope` shows the last |
 | `stage` | `connect` (port or `sim`, optional `ini`), `disconnect`, `x`/`y` or `dx`/`dy` (µm), `joystick` | Eos's motorised stage on its own serial port; answers the position (`moving` until it arrives); untested on the real stage |
 | `admin` | `password`, or `off` (true) | the administrator's rights for this session (bench vacuum, lab methods) |
