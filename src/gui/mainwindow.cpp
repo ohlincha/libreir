@@ -283,6 +283,8 @@ QWidget* MainWindow::buildHeader() {
     m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"}});
     m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
+    m_instBox->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
+    m_instBox->restore(m_settings->value(QStringLiteral("gui/instrument_menu")).toString());
     row->addWidget(m_instBox);
     m_connectBtn = new QPushButton("Connect");
     m_connectBtn->setObjectName("connectBtn");
