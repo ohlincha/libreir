@@ -15,6 +15,7 @@
 
 class QCheckBox;
 class QComboBox;
+class InstrumentMenu;
 class QDockWidget;
 class QDoubleSpinBox;
 class QLabel;
@@ -70,6 +71,10 @@ private:
     void refresh();
     void showSpectra();
     void connectDialog();
+    bool onInstrumentChosen(const QString& to);
+    QString simulatorHost() const;
+    void connectSimulator();
+    QString notConnectedText() const;
     bool instrumentFilesDialog();
     QString instrumentName() const;   // the bench this PC was last set to
     void vacuumMenu(QMenu* m);
@@ -94,7 +99,7 @@ private:
     QPointer<HealthDialog> m_healthDlg;   // Diagnostics, not modal (one at a time)
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
-    QComboBox* m_instBox = nullptr;
+    InstrumentMenu* m_instBox = nullptr;   // files only, a spectrometer, or the simulator
     QAction* m_filesAct = nullptr;
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
@@ -167,7 +172,7 @@ private:
     QLineEdit* m_sample = nullptr;
     QLabel* m_sampleNo = nullptr;
     QLabel* m_scansLabel = nullptr;
-    QComboBox* m_simFault = nullptr;
+    QComboBox *m_simFault = nullptr, *m_simModel = nullptr;
     QPushButton *m_measure = nullptr, *m_stop = nullptr, *m_newBg = nullptr, *m_check = nullptr, *m_advBtn = nullptr,
                 *m_clear = nullptr, *m_abort = nullptr;
     QComboBox *m_res = nullptr, *m_apt = nullptr, *m_unit = nullptr;

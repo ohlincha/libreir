@@ -278,8 +278,8 @@ From the 2026-12-08 run on Harry:
 - **Nothing scrolls** at 1536×864 (125 %): the measurement buttons, the background, the scan settings and the sample
   compartment are on the right; method, advanced settings, the bench (administrator) and the simulator's test film
   on a panel on the left that folds away to a thin strip (« / », *View → Hide side panel*, F9).
-- **Connect bar:** pick the instrument (Harry or the simulator) at the top and press *Connect*; it then shows
-  *Connected* (click it to disconnect). A red **SIMULATOR** banner shows while the simulator is in use.
+- **Instrument menu** at the top left: *Files only* at the start, a spectrometer (then press *Connect*; it shows
+  *Connected*), or the *Simulator*, ready at once (which spectrometer it plays: left panel, *Simulator*). A red **SIMULATOR** banner shows while the simulator is in use.
 - **Scans or time** can change without a new background; resolution, range, aperture and the other settings of the
   spectral axis still need one.
 - **Vented sample compartment:** see 0.4.8 (measuring vented is allowed).
@@ -363,7 +363,7 @@ On Ubuntu 24.04 write `noble` instead of `trixie`.
    Close the vendor software.
 2. Pick Harry at the top left and press **Connect**. (Sally: see *New in 0.5.0*.)
 
-**Without an instrument:** pick *Simulator* at the top left and press *Connect*, or start *LibreIR (simulator, no instrument)*
+**Without an instrument:** pick *Simulator* at the top left, or start *LibreIR (simulator, no instrument)*
 (`LibreIR --demo`: the simulator, and a background and a sample once you sign in). The simulator behaves like the bench (vacuum, scans, timings) and has a polystyrene test film:
 take it out for the background, put it in for the sample (*Test film in the beam* on the left panel).
 3. Measure a background with the empty beam, then put the sample in and press **Measure**.

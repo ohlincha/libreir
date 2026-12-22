@@ -1,5 +1,6 @@
 #include "gui/mainwindow.h"
 #include "gui/healthdialog.h"
+#include "gui/instrumentmenu.h"
 
 #include "core/harry.h"
 #include "core/sally.h"
@@ -278,22 +279,8 @@ QWidget* MainWindow::buildHeader() {
     bl->addWidget(label("LibreIR", "brand"));
     row->addWidget(brand);
     // connect bar: the spectrometer, Connect/Disconnect, the connection state
-    m_instBox = new QComboBox;
-    m_instBox->setObjectName("instBox");
-    m_instBox->addItem("Harry", "harry");
-    m_instBox->addItem("Harry (simulator)", "sim");
-    m_instBox->addItem("Sally", "sally");
-    m_instBox->addItem("Sally (simulator)", "sally-sim");
-    m_instBox->addItem("Selene", "selene");
-    m_instBox->addItem("Selene (simulator)", "selene-sim");
-    m_instBox->setToolTip("The spectrometer to connect to");
-    m_instBox->setMinimumWidth(150);
-    {   // the last choice (before 0.5: a simulator flag)
-        const QString inst = m_settings->value("gui/instrument", m_settings->value("gui/sim", false).toBool() ? "sim" : "harry").toString();
-        m_instBox->setCurrentIndex(std::max(0, m_instBox->findData(inst)));
-    }
-    connect(m_instBox, QOverload<int>::of(&QComboBox::activated), this,
-            [this](int) { m_settings->setValue("gui/instrument", m_instBox->currentData().toString()); });
+    m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"}});
+    m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
     row->addWidget(m_instBox);
     m_connectBtn = new QPushButton("Connect");
@@ -534,7 +521,7 @@ QWidget* MainWindow::buildCentre() {
     m_cmpBar->hide();
     cv->addWidget(m_cmpBar);
     m_plot = new PlotWidget;
-    m_plot->setPlaceholder("Not connected. Click the spectrometer at the top left to connect.");
+    m_plot->setPlaceholder(notConnectedText());
     connect(m_plot, &PlotWidget::wavelengthClicked, this, [this](double x) {   // baseline points: add, or remove the one clicked
         const Baseline b = m_session.baseline();
         const Spectrum s = m_session.shownRaw();
@@ -1016,6 +1003,22 @@ QWidget* MainWindow::buildLeftPanel() {
     sv->setSpacing(8);
     sv->addWidget(section("Simulator"));
     {
+        auto* mr = new QHBoxLayout;
+        mr->addWidget(label("Simulates", "info"));
+        m_simModel = new QComboBox;
+        m_simModel->setObjectName("simModel");
+        m_simModel->addItem("Harry", "sim");
+        m_simModel->addItem("Sally", "sally-sim");
+        m_simModel->addItem("Selene", "selene-sim");
+        m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(simulatorHost())));
+        connect(m_simModel, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
+            m_settings->setValue("gui/simulator", m_simModel->currentData().toString());
+            if (!m_instBox->simulator() || m_session.isActive()) return;
+            if (m_session.isConnected()) run({{"cmd", "disconnect"}});
+            connectSimulator();
+        });
+        mr->addWidget(m_simModel, 1);
+        sv->addLayout(mr);
         auto* fr = new QHBoxLayout;
         fr->addWidget(label("Bench reports", "info"));
         m_simFault = new QComboBox;
@@ -1117,16 +1120,6 @@ void MainWindow::buildMenus() {
 
     auto* inst = menuBar()->addMenu("&Instrument");
     m_userMenus << inst;
-    inst->addAction("&Connect…", this, &MainWindow::connectDialog);
-    inst->addAction("Use the &simulator (no instrument)", this, [this] {
-        if (m_session.isConnected()) run({{"cmd", "disconnect"}});
-        const QString cur = m_instBox->currentData().toString();
-        const QString sim = cur.startsWith("sally") ? "sally-sim" : cur.startsWith("selene") ? "selene-sim" : "sim";
-        m_instBox->setCurrentIndex(m_instBox->findData(sim));
-        m_settings->setValue("gui/instrument", sim);
-        run({{"cmd", "connect"}, {"host", sim}});
-    });
-    inst->addAction("&Disconnect", this, [this] { run({{"cmd", "disconnect"}}); });
     inst->addAction("Dia&gnostics…", this, &MainWindow::healthDialog);
     m_filesAct = inst->addAction("Sally's instrument &files…", this, [this] { instrumentFilesDialog(); });
     auto* vac = inst->addMenu("&Vacuum");
@@ -1203,7 +1196,7 @@ void MainWindow::seleneTestDialog() {
     intro->setWordWrap(true);
     v->addWidget(intro);
     auto* f = new QFormLayout;
-    const bool simNow = m_instBox->currentData().toString() == "selene-sim";
+    const bool simNow = m_instBox->simulator() && simulatorHost() == "selene-sim";
     auto* host = new QLineEdit(simNow ? QStringLiteral("selene-sim") : m_settings->value("selene/host", "10.10.0.1").toString());
     host->setToolTip("Selene's network address (selene-sim: the simulator)");
     f->addRow("Selene at", host);
@@ -1414,6 +1407,11 @@ void MainWindow::vacuumMenu(QMenu* m) {
     m->addAction("Evacuate the bench", m_evacB, &QPushButton::click);
 }
 
+QString MainWindow::notConnectedText() const {
+    return m_instBox->filesOnly() ? QStringLiteral("Open a file, or choose a spectrometer or the simulator at the top left.")
+                                  : QStringLiteral("Not connected. Press Connect.");
+}
+
 QString MainWindow::instrumentName() const {
     const QString inst = m_settings->value("gui/instrument").toString();
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
@@ -1449,6 +1447,29 @@ bool MainWindow::instrumentFilesDialog() {
     return true;
 }
 
+// The instrument menu: files only and an instrument just end the connection there is (Connect connects), the simulator
+// starts at once. Refused while a job runs (refresh() disables the menu then).
+bool MainWindow::onInstrumentChosen(const QString& to) {
+    if (m_session.isActive()) return false;
+    if (m_session.isConnected()) run({{"cmd", "disconnect"}});
+    if (to == InstrumentMenu::simulatorKey()) connectSimulator();
+    else if (to != InstrumentMenu::filesKey()) m_settings->setValue("gui/instrument", to);
+    refresh();
+    return true;
+}
+
+// which spectrometer the simulator plays (left panel, Simulator)
+QString MainWindow::simulatorHost() const {
+    const QString h = m_settings->value("gui/simulator").toString();
+    return h == "sally-sim" || h == "selene-sim" ? h : QStringLiteral("sim");
+}
+
+void MainWindow::connectSimulator() {
+    const QString host = simulatorHost();
+    m_settings->setValue("gui/instrument", host);
+    run({{"cmd", "connect"}, {"host", host}});
+}
+
 void MainWindow::connectDialog() {
     if (m_session.isConnected()) {   // the same button disconnects; asked only while a measurement runs
         if (m_session.state()["busy"].toBool() &&
@@ -1457,12 +1478,8 @@ void MainWindow::connectDialog() {
         run({{"cmd", "disconnect"}});
         return;
     }
-    const QString inst = m_instBox->currentData().toString();
-    m_settings->setValue("gui/instrument", inst);
-    if (inst == "sim" || inst == "sally-sim" || inst == "selene-sim") {
-        run({{"cmd", "connect"}, {"host", inst}});
-        return;
-    }
+    if (m_instBox->filesOnly() || m_instBox->simulator()) return;
+    const QString inst = m_instBox->key();
     if (inst == "sally") {   // the board's files from the instrument's original software, then the link
         if (m_session.sallyFiles().isEmpty() && !instrumentFilesDialog()) return;
         run({{"cmd", "connect"}, {"host", "sally"}});
@@ -1885,17 +1902,24 @@ void MainWindow::refresh() {
         QSignalBlocker b2(m_simFault);
         m_simFault->setCurrentIndex(std::max(0, m_simFault->findData(st["health"].toObject()["sim_fault"].toString("none"))));
         m_simFault->setEnabled(!busy);
+        m_simModel->setEnabled(!busy);
     }
     // instrument and Connect
     const bool simulated = connected && st["simulated"].toBool();
-    m_instBox->setEnabled(!connected && !busy);
-    if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
-    if (connected) {
-        QSignalBlocker b(m_instBox);
+    const bool connecting = busy && job == "connect";
+    {   // the menu shows what is connected (also from the local API); a simulator that has gone is files only again
         const QString kind = st["instrument"].toString();
-        const QString data = kind == "sally" || kind == "selene" ? (simulated ? kind + "-sim" : kind) : (simulated ? "sim" : "harry");
-        m_instBox->setCurrentIndex(m_instBox->findData(data));
+        const QString shown = connected ? (simulated ? InstrumentMenu::simulatorKey()
+                                                     : kind == "sally" || kind == "selene" ? kind : QStringLiteral("harry"))
+                              : m_instBox->simulator() && !busy ? InstrumentMenu::filesKey() : m_instBox->key();
+        if (shown != m_instBox->key()) m_instBox->select(shown);
+        if (simulated) {
+            QSignalBlocker b(m_simModel);
+            m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(kind == "sally" || kind == "selene" ? kind + "-sim" : "sim")));
+        }
     }
+    m_instBox->setEnabled(!busy);
+    if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)
                          : bench["state"].toString() == "IDL"
@@ -1903,7 +1927,8 @@ void MainWindow::refresh() {
                              : bench["state"].toString().toLower();
     m_pillModel->setText(connected && !simulated && !id["serial"].toString().isEmpty() ? "SN " + id["serial"].toString() + " · " + what : what);
     m_pillModel->setVisible(!what.isEmpty());
-    const bool connecting = busy && job == "connect";
+    m_connectBtn->setVisible(!m_instBox->filesOnly() && !m_instBox->simulator());   // files and the simulator have nothing to connect
+    m_pillName->parentWidget()->setVisible(!m_instBox->filesOnly() || connecting);
     m_connectBtn->setText(connecting ? QStringLiteral("Connecting…") : connected ? QStringLiteral("Disconnect") : QStringLiteral("Connect"));
     m_connectBtn->setEnabled(!connecting);
     m_connectBtn->setToolTip(connected ? QStringLiteral("Disconnect from the spectrometer") : QStringLiteral("Connect to the selected spectrometer"));
@@ -1954,7 +1979,7 @@ void MainWindow::refresh() {
     const bool bgOk = bg["valid"].toBool() && bg["matches_settings"].toBool();
     m_measure->setEnabled(connected && !busy && bgOk);
     m_measure->setText(busy && job == "measure" ? QStringLiteral("Measuring…") : QStringLiteral("Measure"));
-    m_measure->setToolTip(!connected ? QStringLiteral("Connect first") : !bgOk ? QStringLiteral("Measure a background first")
+    m_measure->setToolTip(!connected ? (m_instBox->filesOnly() ? QStringLiteral("Choose a spectrometer or the simulator at the top left") : QStringLiteral("Connect first")) : !bgOk ? QStringLiteral("Measure a background first")
                                                                               : QStringLiteral("Measure the sample"));
     m_newBg->setEnabled(connected && !busy);
     m_stop->setEnabled(busy && (job == "measure" || job == "background" || job == "check_signal"));
@@ -2124,7 +2149,7 @@ void MainWindow::refresh() {
     syncMethodBox();
     if (m_tabs->currentIndex() != 2)
         m_plot->setPlaceholder(connected ? (bg["valid"].toBool() ? "Press Measure." : "Measure a background first (empty beam).")
-                                     : "Not connected. Click the spectrometer at the top left to connect.");
+                                     : notConnectedText());
     const QString folder = st["folder"].toString(), rootDir = st["data_root"].toString();
     m_saving->setText(QStringLiteral("Saving to <span style='font-family:\"%1\"; color:%2'>%3/</span>")
                           .arg(Theme::mono(13).family(), th.text.name(),
