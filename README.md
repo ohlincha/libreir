@@ -278,8 +278,7 @@ From the 2026-12-08 run on Harry:
 - **Nothing scrolls** at 1536×864 (125 %): the measurement buttons, the background, the scan settings and the sample
   compartment are on the right; method, advanced settings, the bench (administrator) and the simulator's test film
   on a panel on the left that folds away to a thin strip (« / », *View → Hide side panel*, F9).
-- **Instrument menu** at the top left: *Files only* at the start, a spectrometer (then press *Connect*; it shows
-  *Connected*), or the *Simulator*, ready at once (which spectrometer it plays: left panel, *Simulator*). A red **SIMULATOR** banner shows while the simulator is in use.
+- **Instrument menu** at the top left: *Files only* at the start, a spectrometer (then press *Connect*), or the *Simulator*, ready at once (which spectrometer it plays: left panel, *Simulator*). A red **SIMULATOR** banner shows while the simulator is in use.
 - **Scans or time** can change without a new background; resolution, range, aperture and the other settings of the
   spectral axis still need one.
 - **Vented sample compartment:** see 0.4.8 (measuring vented is allowed).

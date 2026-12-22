@@ -103,6 +103,8 @@ private:
     QAction* m_filesAct = nullptr;
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
+    bool m_switching = false;            // the menu's choice is being carried out
+    bool m_disconnectWhenIdle = false;   // Disconnect during a measurement
     QLabel* m_simBanner = nullptr;
     // left panel (collapsible)
     QWidget *m_leftExpanded = nullptr, *m_leftStrip = nullptr, *m_benchBox = nullptr, *m_simBox = nullptr;

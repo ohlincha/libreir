@@ -3,7 +3,9 @@
 #include "gui/instrumentmenu.h"
 #include "gui/mainwindow.h"
 
+#include <QMessageBox>
 #include <QPushButton>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -48,6 +50,7 @@ private slots:
         QTRY_VERIFY(menu(*w)->isEnabled());
         QVERIFY(menu(*w)->simulator());
         QVERIFY(!connectButton(*w)->isVisible());
+        QVERIFY(menu(*w)->simulator());
         w->session()->handle({{"cmd", "background"}});
         QVERIFY(w->session()->isActive());
         menu(*w)->choose(InstrumentMenu::filesKey());   // refused while it measures
@@ -59,6 +62,20 @@ private slots:
         QVERIFY(!w->session()->isConnected());
         QVERIFY(menu(*w)->filesOnly());
     }
+    void disconnectDuringAMeasurement() {
+        std::unique_ptr<MainWindow> w(window());
+        menu(*w)->choose(InstrumentMenu::simulatorKey());
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        w->session()->setSimTimeScale(0.2);
+        w->session()->handle({{"cmd", "background"}});
+        QVERIFY(w->session()->isActive());
+        QTimer::singleShot(200, qApp, [] {
+            if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) q->button(QMessageBox::Yes)->click();
+        });
+        connectButton(*w)->click();   // (hidden for the simulator: the same path as for a spectrometer)
+        QTRY_VERIFY_WITH_TIMEOUT(!w->session()->isConnected(), 30000);
+        QTRY_VERIFY(menu(*w)->filesOnly() && menu(*w)->isEnabled());
+    }
     void theSimulatorPlaysEach() {
         std::unique_ptr<MainWindow> w(window());
         menu(*w)->choose(InstrumentMenu::simulatorKey());
@@ -69,6 +86,7 @@ private slots:
             QVERIFY(i >= 0);
             model->setCurrentIndex(i);
             emit model->activated(i);
+            QVERIFY(menu(*w)->simulator());   // throughout, not only when connected again
             QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
             QCOMPARE(w->session()->state()["instrument"].toString(), QString(k));
             QVERIFY(w->session()->state()["simulated"].toBool());
