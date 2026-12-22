@@ -11,8 +11,8 @@ HarryBench::HarryBench(const QString& host, double simTimeScale, TrafficLog* log
         m_sim->setTimeScale(simTimeScale);
         m_io = std::make_unique<SimHttpTransport>(m_sim);
     } else {
-        // Teaching: also address:port, for a simulated bench on the network (LibreIRCLI emulate --bench ...)
-        const int port = model == BenchModel::Teaching && host.count(':') == 1 ? host.section(':', 1).toInt() : 0;
+        // also address:port, for a simulated bench on the network (LibreIRCLI emulate --bench ...)
+        const int port = host.count(':') == 1 ? host.section(':', 1).toInt() : 0;
         if (port > 0 && port < 65536) m_io = std::make_unique<TcpHttpTransport>(host.section(':', 0, 0), quint16(port));
         else m_io = std::make_unique<TcpHttpTransport>(host);
     }

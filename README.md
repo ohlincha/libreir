@@ -30,6 +30,10 @@ from spectra its original software saved (`protocols/teaching.md`, with a checkl
 - When a measurement or connection fails there, the bench's own pages are saved in the day's folder (they name the
   instrument: keep them private).
 
+A background now belongs to the bench it was measured on: after a change to another bench, or between the simulator and a
+bench, LibreIR asks for a new one (reconnecting to the same bench keeps it). Files record where they were measured, and
+opening one from the simulator or another bench says so.
+
 Also: spectrometer files that hold a transmittance spectrum open as %T (they opened as a single channel before).
 
 ## New in 0.9.0–0.9.3: Sally through the link adapter

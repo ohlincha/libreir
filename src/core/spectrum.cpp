@@ -85,6 +85,7 @@ QByteArray toJcamp(const Spectrum& s) {
     // the processing of what was shown (baseline, smoothing ...), and the peaks picked on it
     if (s.meta.contains("processing")) b += "##$PROCESSING=" + s.meta["processing"].toString().toUtf8() + "\n";
     if (s.meta.contains("peaks")) b += "##$PEAKS=" + s.meta["peaks"].toString().toUtf8() + "\n";
+    if (s.meta.contains("measured_on")) b += "##$MEASURED ON=" + s.meta["measured_on"].toString().toUtf8() + "\n";
     if (s.meta.contains("y_label")) b += "##$Y LABEL=" + s.meta["y_label"].toString().toUtf8() + "\n";
     b += "##XFACTOR=1\n##YFACTOR=1\n";
     if (!s.isEmpty()) {
@@ -115,7 +116,7 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
     while (!ts.atEnd()) {
         const QString l = ts.readLine().trimmed();
         if (l.startsWith('#')) {   // LibreIR's header: what was done to the data (processed files read back as such)
-            static const QStringList keep{"processing", "y_label", "peaks"};
+            static const QStringList keep{"processing", "y_label", "peaks", "measured_on"};
             const QString k = l.mid(1).section(':', 0, 0).trimmed();
             if (keep.contains(k)) s.meta[k] = l.section(':', 1).trimmed();
             continue;
@@ -201,7 +202,7 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
             s.meta["source"] = "computed by LibreIR from the interferogram";
         }
     }
-    for (const char* k : {"RES", "NSS", "APT", "SRC", "BMS", "DTC", "VEL", "INS"}) {
+    for (const char* k : {"RES", "NSS", "APT", "SRC", "BMS", "DTC", "VEL", "INS", "SRN"}) {
         const QVariant v = f.param(k);
         if (v.isValid()) s.meta[QString::fromLatin1(k).toLower()] = QJsonValue::fromVariant(v);
     }
@@ -358,6 +359,7 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
         if (mx <= 2) for (double& y : s.y) y *= 100;   // a fraction, shown as %
     } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;
     // LibreIR's processing record: a normalised or derivative spectrum (arbitrary units) stays what it is
+    if (lab.contains("$MEASUREDON")) s.meta["measured_on"] = lab.value("$MEASUREDON");
     if (lab.contains("$PROCESSING")) s.meta["processing"] = lab.value("$PROCESSING");
     if (lab.contains("$PEAKS")) s.meta["peaks"] = lab.value("$PEAKS");
     if (lab.contains("$YLABEL")) s.meta["y_label"] = lab.value("$YLABEL");

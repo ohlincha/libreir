@@ -125,6 +125,7 @@ void Session::resetForNextUser() {
     {
         QMutexLocker l(&m_mutex);
         m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
+        m_bgFrom.clear();
         m_filmCheck = {};
         clearKept();
         m_resultBg = Spectrum();
@@ -329,6 +330,7 @@ QJsonObject Session::state() const {
     if (m_statusTime > 0) st["age_s"] = std::round((nowEpoch() - m_statusTime) * 10) / 10;
     o["status"] = st;
     QJsonObject bg{{"valid", !m_background.isEmpty()}};
+    if (m_background.isEmpty() && !m_bgFrom.isEmpty()) bg["other_bench"] = m_bgFrom;   // it was measured there
     if (!m_background.isEmpty()) {
         bg["time"] = m_background.time.toString(Qt::ISODate);
         bg["age_min"] = std::round(m_background.time.secsTo(QDateTime::currentDateTime()) / 6.0) / 10;
@@ -537,6 +539,11 @@ void Session::pollStatus() {
         QJsonObject id;
         good = m_driver->connectBench(&id, &e);
         m_wrongBench = !good && e.contains("expected spectrometer");   // benches share an address: a cable was moved
+        if (good) {
+            QMutexLocker bl(&m_mutex);
+            adoptBench(*m_driver, id);
+            m_identity = id;
+        }
         m_log.note(good ? QStringLiteral("link back: registered again") : "link back, registering failed: " + e);
     }
     if (good) {
@@ -583,6 +590,24 @@ void Session::noteVacuum() {   // a vacuum_state event when the sample compartme
     QMetaObject::invokeMethod(this, [this, e] { emit event(e); });
 }
 
+// A background belongs to the bench it was measured on (model, serial number, simulated or not): with another bench it
+// goes, and the operator is asked for a new one. The same bench again keeps it.
+void Session::adoptBench(const Bench& bench, const QJsonObject& id) {
+    const QString kind = bench.kind(), serial = id["serial"].toString(),
+                  name = kind == teaching::kKey ? teaching::kName : kind.left(1).toUpper() + kind.mid(1),
+                  key = QStringList{kind, id["instrument"].toString(), serial, bench.isSimulated() ? "simulated" : "real"}.join('|'),
+                  label = bench.isSimulated() ? "the simulator (" + name + ")" : serial.isEmpty() ? name : name + ", serial number " + serial;
+    if (key != m_benchSeen) {
+        if (!m_background.isEmpty()) m_bgFrom = m_background.meta["measured_on"].toString();
+        m_background = Spectrum();
+        m_bgFile.clear();
+        ++m_measured;   // a calculation under way must not bring it back
+    }
+    if (m_bgFrom == label) m_bgFrom.clear();
+    m_benchSeen = key;
+    m_benchLabel = label;
+}
+
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
@@ -603,13 +628,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         QMutexLocker l(&m_mutex);
         m_choices = drv->choices();
         const bool otherKind = drv->kind() != m_settingsKind;
-        // a background belongs to the bench it was measured on: not from the simulator to the bench, nor to another one
-        const QString bench = drv->kind() + "|" + id["serial"].toString() + (drv->isSimulated() ? "|sim" : "");
-        if (drv->kind() == teaching::kKey && bench != m_benchSeen) {
-            m_background = Spectrum();
-            m_bgFile.clear();
-        }
-        m_benchSeen = bench;
+        adoptBench(*drv, id);
         if (otherKind) {   // another kind of bench: its own codes and defaults
             m_settings = drv->defaults();
             m_settingsKind = drv->kind();
@@ -873,7 +892,9 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
     if (m_wrongBench) return err(kWrongBench);
     if (!isBackground) {
         QMutexLocker l(&m_mutex);
-        if (m_background.isEmpty()) return err("measure a background first (empty beam)");
+        if (m_background.isEmpty())
+            return err(m_bgFrom.isEmpty() ? QStringLiteral("measure a background first (empty beam)")
+                                          : "the background was measured on " + m_bgFrom + ": measure a new background");
         if (keptSettings(m_background.meta["settings"].toObject()).backgroundKey() !=
             m_settings.backgroundKey())
             return err("the settings changed since the background: measure a new background");
@@ -905,6 +926,13 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
         };
         // repeated measurements (samples): REP counts down n..1, one request and one saved file each (as the vendor software)
         const int runs = isBackground ? 1 : s.repeat;
+        if (!isBackground) {   // (it may have gone with its bench since the request)
+            QMutexLocker l(&m_mutex);
+            if (m_background.isEmpty()) {
+                *e = "the background belongs to another bench: measure a new background";
+                return false;
+            }
+        }
         QElapsedTimer repeatClock;
         repeatClock.start();
         for (int k = 0; k < runs; ++k) {
@@ -953,6 +981,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
             sc.meta["settings"] = s.toJson();
             {
                 QMutexLocker l(&m_mutex);   // measuring vented is allowed (a choice); the state is kept with the spectrum
+                sc.meta["measured_on"] = m_benchLabel;
                 if (m_status.vacuumSample >= 0) sc.meta["sample_compartment"] = vacuumText(m_status.vacuumSample);
             }
             Spectrum result;
@@ -980,6 +1009,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 ++m_measured;
                 if (isBackground) {
                     m_background = sc;
+                    m_bgFrom.clear();
                     m_bgFile = keepFile ? file : QByteArray();
                     m_bgLow = s.low;
                     m_bgHigh = s.high;
@@ -1072,6 +1102,8 @@ QJsonObject Session::cmdFilmCheck() {
             if (!harry::singleChannelFromFile(file[k], s.low, s.high, fine, &sharp[k], e)) return false;
             sc[k].time = QDateTime::currentDateTime();
             sc[k].meta["settings"] = s.toJson();
+            QMutexLocker l(&m_mutex);
+            sc[k].meta["measured_on"] = m_benchLabel;
         }
         Spectrum result, close;
         if (!ratio(sc[1], sc[0], kAbs, &result, e) || !ratio(sharp[1], sharp[0], kAbs, &close, e)) return false;
@@ -1345,8 +1377,25 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
         QFile f(path);
         if (f.open(QIODevice::ReadOnly)) bytes = f.readAll();
     }
+    // where it was measured, when the file (or the sidecar next to a bench's own file) says so
+    if (!s.meta.contains("measured_on")) {
+        QFile side(QFileInfo(path).path() + "/" + QFileInfo(path).completeBaseName() + ".json");
+        if (QFileInfo(path).suffix() == "0" && side.open(QIODevice::ReadOnly)) {
+            const QString on = QJsonDocument::fromJson(side.readAll()).object()["meta"].toObject()["measured_on"].toString();
+            if (!on.isEmpty()) s.meta["measured_on"] = on;
+        }
+    }
+    const QString serial = s.meta["srn"].toString().remove(' ');
+    if (!s.meta.contains("measured_on") && serial == "SIM") s.meta["measured_on"] = "the simulator";
+    QString note;
     {
         QMutexLocker l(&m_mutex);
+        const QString on = s.meta["measured_on"].toString(), now = m_connected ? m_benchLabel : QString(),
+                      serialNow = m_connected ? m_identity["serial"].toString().remove(' ') : QString();
+        if (!on.isEmpty() && on != now && (!now.isEmpty() || on.startsWith("the simulator")))
+            note = "This spectrum was measured on " + on + (now.isEmpty() ? QString() : ", not on the connected bench") + ".";
+        else if (on.isEmpty() && !serial.isEmpty() && !serialNow.isEmpty() && serial != serialNow)
+            note = "This spectrum was measured on another bench (serial number " + serial + ").";
         m_file = s;
         m_filePath = path;
         m_fileBytes = bytes;
@@ -1354,7 +1403,9 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
     }
     emit spectrumChanged();
     emit stateChanged();
-    return ok({{"spectrum", s.toJson(false)}});
+    QJsonObject reply{{"spectrum", s.toJson(false)}};
+    if (!note.isEmpty()) reply["note"] = note;
+    return ok(reply);
 }
 
 QJsonObject Session::cmdSave(const QJsonObject& r) {

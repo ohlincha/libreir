@@ -1102,7 +1102,8 @@ void MainWindow::buildMenus() {
     m_userOnly << file->addAction("&Open a spectrum… (spectrometer, JCAMP-DX, CSV)", QKeySequence::Open, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, "Open a spectrum", m_session.folder(), "Spectra (*)");
         if (!f.isEmpty()) {
-            run({{"cmd", "open"}, {"path", f}});
+            const QJsonObject r = run({{"cmd", "open"}, {"path", f}});
+            if (r["ok"].toBool()) message(r["note"].toString());   // where it was measured, if not here
             m_tabs->setCurrentIndex(0);
         }
     });
@@ -2016,7 +2017,10 @@ void MainWindow::refresh() {
         if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
     }
     m_bgLabel->setText(connected ? "Background: <b>" + bgText + "</b>" : QString());
-    m_bgState->setText(!bg["valid"].toBool() ? QStringLiteral("No background yet: measure the empty beam.")
+    const QString elsewhere = bg["other_bench"].toString();   // it stayed with the bench it was measured on
+    m_bgState->setText(!elsewhere.isEmpty() ? QStringLiteral("<span style='color:%1'>The background was measured on %2: measure a new background.</span>")
+                                                  .arg(th.accentHover.name(), esc(elsewhere))
+                       : !bg["valid"].toBool() ? QStringLiteral("No background yet: measure the empty beam.")
                        : bg["matches_settings"].toBool() ? "Current: <b>" + bgText + "</b>"
                        : QStringLiteral("<span style='color:%1'>The settings changed: measure a new background.</span>").arg(th.accentHover.name()));
     // buttons
@@ -2293,8 +2297,10 @@ void MainWindow::showSpectra() {
     m_plot->setPeaks({});
     if (m_tabs->currentIndex() == 1) {   // the single channels, background faint behind the sample
         const Spectrum sc = m_session.sampleChannel();
-        // (the check with the built-in polystyrene has a background of its own)
-        const Spectrum bg = sc.meta.contains("film_check") ? m_session.resultBackground() : m_session.background();
+        // (the check with the built-in polystyrene has a background of its own, and so has a sample from another bench)
+        const Spectrum now = m_session.background();
+        const bool own = sc.meta.contains("film_check") || (!sc.isEmpty() && (now.isEmpty() || now.meta["measured_on"] != sc.meta["measured_on"]));
+        const Spectrum bg = own ? m_session.resultBackground() : now;
         m_plot->setShowLambdaMax(false);
         m_plot->setSpectra(sc.isEmpty() ? bg : sc, sc.isEmpty() ? Spectrum() : bg);
         m_title->setText(sc.isEmpty() ? (bg.isEmpty() ? QStringLiteral("No single channels yet") : bg.title)
