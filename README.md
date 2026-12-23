@@ -251,7 +251,7 @@ Corrected from a recording of the original software measuring on Sally:
 
 ## New in 0.4.8
 
-- Measuring with the sample compartment vented is allowed: it is a choice, not an error (facility feedback). Each
+- Measuring with the sample compartment vented is allowed: it is a choice, not an error. Each
   spectrum keeps the compartment state; when the background was measured at another state than the sample, the
   program says so (water and CO2 bands will not cancel) and suggests a new background.
 - **Live view** is a tick box in the right-hand panel (under the scan settings), always at hand.

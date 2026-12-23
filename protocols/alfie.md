@@ -4,7 +4,7 @@ A small transmission bench in the teaching lab. What is known comes from:
 
 - a measurement started by LibreIR and a recording of its original software, both on 2026-12-23,
 - its own pages, saved in a browser on 2026-12-22 (`opuslinks.htm`, `cfg.htm`, `opt_comp.htm`, `diag.htm`, `msg.htm`, `stat.htm`),
-- 70 spectra its original software saved in 2018 and 2019 (their parameter blocks),
+- spectra saved by its original software (their parameter blocks),
 - Harry's recordings (`harry.md`): the same kind of web server.
 
 **Seen** = in those pages or files. **Inferred** = worked out from them or from Harry. **Unknown** = not known.
@@ -111,7 +111,7 @@ signal at constant time (`RDR` 21600/s), and the time stamp of the last laser fr
 33000 or more, usually millions; changes up to 16385 are not a fringe). Block 0x1800017: NPT, NSN (the scan's number from 0; even forward, odd backward), date, time. A fringe comes every 2.888 samples.
 LibreIR (`src/core/alfiescan.cpp`) takes the signal at every fringe and midway between two, leaves out the turning points, averages the forward and the
 backward sweeps apart (aligned by correlation, whole fringes) and writes one ordinary file with two sweeps of 10453 points at 4 cm-1.
-Five real scans give the same water lines, to one grid point (1.4 cm-1), as spectra saved by the original software. Other resolutions:
+Scans from the bench give the same water lines, to one grid point (1.4 cm-1), as spectra saved by the original software. Other resolutions:
 the same share of the path (inferred).
 **The laser wavenumber comes from the scans themselves** (`ALW`, their mean; measured by the bench, 11619.63 on 2026-12-23). The settings file's
 `LWN` (11615.31) is nominal: with it all bands lay 0.043 % low (polystyrene, and water vapour against HITRAN). Without `ALW`: `LWN`, or the stored

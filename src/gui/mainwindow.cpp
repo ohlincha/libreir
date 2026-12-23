@@ -750,7 +750,7 @@ QWidget* MainWindow::buildPanel() {
     m_estimate->setWordWrap(true);
     f->addRow(new QLabel, m_estimate);
     v->addLayout(f);
-    m_live = new QCheckBox("Live view");   // always at hand (facility wish)
+    m_live = new QCheckBox("Live view");   // always at hand
     m_live->setToolTip("Show the sample's spectrum as the scans come in.");
     connect(m_live, &QCheckBox::clicked, this, [this](bool on) { run({{"cmd", "set"}, {"live_view", on}}); });
     v->addWidget(m_live);
