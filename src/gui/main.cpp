@@ -4,7 +4,7 @@
 // (tests, documentation). MODE: advanced (the Advanced settings dialog as file-advanced.png), admin[:tab] (the admin
 // window, file-admin.png; tab 0 also the first session's log, file-session.png), newuser:NAME (file-newuser.png and
 // the look-alike question, file-similar.png), warn (the auto sign-out warning, with LIBREIR_AUTO_SIGNOUT_S=65).
-// selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check (check signal, three previews), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
+// selenetest (Help > Selene test on the simulator, file-test.png), camera (Selene's camera tab, with LIBREIR_DEMO_HOST=selene-sim), check[:run] (check signal, three previews; run: still running), collapsed (the side panel hidden), vented (the sample compartment vented, then Measure background: file-vented.png).
 // health[:warning|error|command] (command: admin, one direct command; the simulator reports that fault; the Diagnostics dialog as file-health.png; the window shows the dot).
 // film[:warning|error] (LIBREIR_DEMO_HOST=alfie-sim: the check with the built-in polystyrene, file-film-before.png and file-film.png).
 // processing[:deriv|compare|T|menu] (smoothing and peaks; deriv: area-normalised 2nd derivative; compare: the Compare
@@ -243,8 +243,11 @@ int main(int argc, char** argv) {
                 });
             }
         }
-        if (mode == "check")   // check signal (three previews), shown in the main picture
-            QTimer::singleShot(ms - 5000, &w, [&w] { w.session()->handle({{"cmd", "check_signal"}, {"count", 3}}); });
+        if (mode == "check" || mode == "check:run")   // check signal, shown in the main picture: three previews, or still running
+            QTimer::singleShot(ms - 5000, &w, [&w, mode] {
+                if (w.session()->state()["simulated"].toBool())   // never on a real bench
+                    w.session()->handle({{"cmd", "check_signal"}, {"count", mode == "check" ? 3 : 0}});
+            });
         if (mode == "collapsed") QTimer::singleShot(300, &w, [&w] { w.setLeftPanelHidden(true); });
         if (mode == "vented") {   // the simulator's sample compartment vented, then Measure background
             QTimer::singleShot(ms - 4000, &w, [&w] { w.session()->handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}}); });

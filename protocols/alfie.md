@@ -101,8 +101,8 @@ From the saved spectra (seen): LWN = HFL (about 11615 cm-1), so the point spacin
 at 4 cm-1 (LibreIR's own grid gives the same wavenumbers); zero path difference at point 5226; 15.9 s for 16 scans.
 
 **A scan file** (seen): block 0x1800007 holds 32-bit integers (`DPF` 3), two interleaved channels of `NPT` (about 21030) values: the infrared
-signal at constant time (`RDR` 21600/s), and the time stamp of the last laser fringe (value / 2^28 of a sample; a new fringe changes it by more
-than 3e6). Block 0x1800017: NPT, NSN (the scan's number from 0; even forward, odd backward), date, time. A fringe comes every 2.888 samples.
+signal at constant time (`RDR` 21600/s), and the time stamp of the last laser fringe (value / 2^28 of a sample; a new fringe changes it by
+33000 or more, usually millions; changes up to 16385 are not a fringe). Block 0x1800017: NPT, NSN (the scan's number from 0; even forward, odd backward), date, time. A fringe comes every 2.888 samples.
 LibreIR (`src/core/alfiescan.cpp`) takes the signal at every fringe and midway between two, leaves out the turning points, averages the forward and the
 backward sweeps apart (aligned by correlation, whole fringes) and writes one ordinary file with two sweeps of 10453 points at 4 cm-1.
 Five real scans give the same water lines, to one grid point (1.4 cm-1), as spectra saved by the original software. Other resolutions:
@@ -112,7 +112,7 @@ the same share of the path (inferred).
 calibration 2 (`cfg.htm`); never Harry's.
 The original software does the same but keeps the nominal value in its files: it puts the points on the grid of `LWN` (water lines in a background it
 saved are right within 0.1 cm-1 with `LWN`). So do we: all spectra have the same points.
-The raw scans are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).
+The raw scans (the first 300 of a run) are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).
 
 ## Diagnostics
 

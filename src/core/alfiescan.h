@@ -16,6 +16,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QVector>
+#include <cmath>
 
 namespace ir::alfie {
 
@@ -52,7 +53,9 @@ public:
     // it must hold LWN. The points are put half a fringe of that nominal laser apart, with the laser wavenumber the scans
     // give: so all spectra have the same points, whatever the laser does, as those of the bench's original software.
     double laser() const { return m_lasers ? m_laser / m_lasers : 0; }
+    // Only when the two are within 0.3 % (fits); the bench's differ by 0.04 %.
     SpecFile file(const SpecFile& instrument) const;
+    bool fits(double nominal) const { return laser() <= 0 || (nominal > 0 && std::abs(laser() / nominal - 1) < 0.003); }
 
 private:
     int m_want, m_side = 0;

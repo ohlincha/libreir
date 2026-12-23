@@ -222,7 +222,8 @@ private:
     bool checkScans(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count, QString* error);
     bool previewScan(const QString& request, const std::atomic_bool& stop, QByteArray* scan, SpecFile* settings, QString* name,
                      QString* error);
-    bool fetchListed(const QStringList& names);   // whatever the bench still lists, so that its places are free
+    bool clearPlaces(QString* error);   // files left from an earlier run
+    bool settle(int stopAfterMs, bool unsure, bool keep, QString* error);
     void keepScans();
     void explainFailure(int errorsBefore, QString* error);   // Alfie: the bench's own pages after a failed run
     mutable QMutex m_healthMx;

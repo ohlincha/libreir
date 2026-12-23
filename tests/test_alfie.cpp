@@ -15,6 +15,7 @@
 #include <QDirIterator>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 #include <random>
 
@@ -39,11 +40,15 @@ public:
         }
         const bool ok = SimHttpTransport::get(pq, body, type, timeoutMs, error);
         if (change) change(pq, body);
+        if (loses && loses(pq)) {   // the bench has it, the answer is lost
+            *error = "no answer from the test";
+            return false;
+        }
         return ok;
     }
     QStringList sent;
     int lost = 0;
-    std::function<bool(const QString&)> fails;
+    std::function<bool(const QString&)> fails, loses;
     std::function<void(const QString&, QByteArray*)> change;
 };
 
@@ -515,6 +520,81 @@ private slots:
         job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "@127.0.0.1:" + QString::number(emu.port())}});
         QVERIFY(!s.state()["background"].toObject()["valid"].toBool());
         QVERIFY(!s.state()["capabilities"].toObject()["direct_command"].toBool());
+    }
+
+    // a run that goes wrong half-way leaves the bench at rest, with nothing listed
+    void brokenRunsLeaveNothing() {
+        for (const QString& way : {"answer lost", "status lost", "status lost, preview", "answer lost, preview", "stop lost", "abort", "old files"}) {
+            auto sim = std::make_shared<HarrySimulator>(M::Alfie);
+            sim->setTimeScale(0.05);
+            Wire io(sim);
+            HarryDriver d(&io, M::Alfie);
+            QJsonObject id;
+            QString e;
+            QVERIFY(d.connectBench(&id, &e));
+            std::atomic_bool stop{false}, abort{false};
+            int scans = 0;
+            const bool preview = way.endsWith("preview");
+            if (way.startsWith("answer lost")) io.loses = [&](const QString& pq) { return pq.contains(preview ? "WRK=3" : "WRK=1"); };
+            if (way.startsWith("status lost"))
+                io.fails = [&](const QString& pq) { return io.sent.filter(preview ? "WRK=3" : "WRK=1").size() && pq == "/stat.htm" && ++io.lost > 1 && io.lost < 5; };
+            if (way == "stop lost") io.fails = [&](const QString& pq) { return pq.contains("BRK=2") && ++io.lost < 3; };
+            if (way == "old files") {   // left by a run nobody fetched; one of them cannot be read
+                QString type;
+                int status = 0;
+                ScanSettings two = harry::defaults(M::Alfie);
+                two.scans = 1;
+                sim->setTimeScale(0.001);
+                sim->handle(harry::measureRequest(two, false, 1, -1, M::Alfie), &type, &status);
+                QThread::msleep(30);
+                io.fails = [&](const QString& pq) { return pq.startsWith("/W"); };
+            }
+            HarryDriver::Run run;
+            run.abort = &abort;
+            QByteArray file;
+            Spectrum sc;
+            const auto s = harry::defaults(M::Alfie);
+            const bool good = preview ? d.checkSignal(s, nullptr, stop, 0, &e)
+                                      : d.measure(s, run, [&](int done, int, const BenchStatus&) { if ((scans = done) >= 3 && way == "abort") abort = true; },
+                                                  stop, &file, &sc, &e);
+            QVERIFY2(good == (way == "stop lost"), qPrintable(way + ": " + e));
+            if (way == "abort") QCOMPARE(e, QString("aborted"));
+            if (preview) QCOMPARE(io.sent.last(), alfie::checkSignalEnd());
+            if (way == "old files") {
+                QVERIFY2(e.contains("earlier result"), qPrintable(e));
+                QVERIFY(io.sent.filter("WRK=").isEmpty());
+                continue;
+            }
+            if (way != "abort") QVERIFY(io.sent.filter("BRK=1").isEmpty());
+            io.fails = io.loses = nullptr;
+            BenchStatus st;
+            QVERIFY(d.status(&st, &e));
+            QVERIFY2(st.state == "IDL" && st.resultFiles.isEmpty(), qPrintable(way));
+        }
+    }
+
+    void laserFarOff() {   // no silent use of a scale that cannot be right
+        alfie::ScanSum sum(4);
+        auto sim = std::make_shared<HarrySimulator>(M::Alfie);
+        QVERIFY(sum.fits(11615));   // no scan yet, nothing to compare
+        sim->setTimeScale(0.02);
+        Wire io(sim);
+        HarryDriver d(&io, M::Alfie);
+        QJsonObject id;
+        QString e;
+        QVERIFY(d.connectBench(&id, &e));
+        io.change = [](const QString& pq, QByteArray* b) {   // the nominal value of the settings file, 1 % away
+            SpecFile f;
+            QString why;
+            if (!pq.startsWith("/W") || alfie::isScan(*b) || !parseSpecFile(*b, &f, &why)) return;
+            for (SpecBlock& k : f.blocks) if (k.params.contains("LWN")) k.params["LWN"] = 11500.0;
+            *b = writeSpecFile(f);
+        };
+        QByteArray file;
+        Spectrum sc;
+        std::atomic_bool stop{false};
+        QVERIFY(!d.measure(harry::defaults(M::Alfie), HarryDriver::Run(), nullptr, stop, &file, &sc, &e));
+        QVERIFY2(e.contains("laser as measured"), qPrintable(e));
     }
 
     void checkSignalRequest() {   // as recorded from the original software (names left empty)

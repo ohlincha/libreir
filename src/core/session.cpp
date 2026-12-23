@@ -60,7 +60,7 @@ Session::Session(const QString& dataRoot, QObject* parent) : QObject(parent) {
 Session::~Session() {
     m_stop = true;
     m_worker->quit();
-    m_worker->wait(25000);   // a run is stopped, its files are fetched and Check signal is closed: some seconds
+    m_worker->wait(120000);   // a run is stopped, its files fetched, Check signal closed: some seconds, longer when the link is dead
 }
 
 bool Session::isConnected() const {
@@ -233,7 +233,7 @@ QJsonObject Session::commandHelp() {
                 "high=4000 ordinate=A|%T; advanced (codes as listed in state.capabilities.choices): source filter "
                 "detector beamsplitter velocity gain_sample gain_background preamp_sample preamp_background high_pass "
                 "low_pass wanted_high wanted_low phase_resolution=16|32 delay_device delay_measure wait_ready trigger "
-                "acquisition=DD|SD|DN correlation sample_position background_position (sample changer, choices.SNR) repeat=1..100 repeat_delay live_view=true|false; raw_scans=true|false (Alfie: every scan as the bench gave it, "
+                "acquisition=DD|SD|DN correlation sample_position background_position (sample changer, choices.SNR) repeat=1..100 repeat_delay live_view=true|false; raw_scans=true|false (Alfie: the scans as the bench gave them, 300 at most, "
                 "in raw-scans-<time> of the day's folder; default true)"},
         {"background", "[name=background]: measure the background (empty beam), autosaved (a job)"},
         {"measure", "[name=]: measure the sample (repeat times); shown and saved as A or %T against the background (a job)"},

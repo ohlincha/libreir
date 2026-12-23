@@ -172,7 +172,6 @@ bool ScanSum::add(const RawScan& scan, QString* error) {
     Sweep w;
     if (!resample(scan, &w, error)) return false;
     const int dir = scan.number % 2;
-    if (scan.laser > 0) m_laser += scan.laser, ++m_lasers;
     double mean = 0;
     for (int i = w.first; i <= w.last; ++i) mean += w.y[i];
     mean /= w.last - w.first + 1;
@@ -223,6 +222,7 @@ bool ScanSum::add(const RawScan& scan, QString* error) {
         m_date = scan.date;
         m_time = scan.time;
     }
+    if (scan.laser > 0) m_laser += scan.laser, ++m_lasers;
     ++m_n[dir];
     return true;
 }
@@ -231,7 +231,7 @@ int ScanSum::side() const { return m_side ? m_side - kSpare : 0; }
 
 SpecFile ScanSum::file(const SpecFile& instrument) const {
     const double nominal = instrument.param("LWN").toDouble();
-    const double ratio = laser() > 0 && nominal > 0 && std::abs(laser() / nominal - 1) < 0.003 ? laser() / nominal : 1;
+    const double ratio = laser() > 0 && fits(nominal) ? laser() / nominal : 1;
     SpecBlock d, p;
     d.type = specfile::kSampleIfg;
     double top = -1e300, low = 1e300;
