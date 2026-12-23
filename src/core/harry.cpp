@@ -885,7 +885,10 @@ bool HarryDriver::abortScan(QString* error) {
     QString why;
     const QString pq = "/cmd.htm?WRK=8&BRK=1";
     if (!harry::checkRequest(pq, &why, true, m_model)) return fail(error, why);
-    if (m_model == BenchModel::Alfie && !sameBench(error)) return false;
+    if (m_model == BenchModel::Alfie) {   // (as in req())
+        if (m_paused || (m_sinceAnswer.isValid() && m_sinceAnswer.elapsed() > 2500)) m_doubt = true;
+        if (!sameBench(error)) return false;
+    }
     QByteArray b;
     QString t;
     if (m_io->get(pq, &b, &t, 8000, error)) return true;
