@@ -1117,6 +1117,13 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
         stoppedAt = last = t.elapsed();
         return stopScan(&e) || stopScan(&e) || stopScan(&e);
     };
+    auto stopEarly = [&] {   // the operator's Stop: what the bench has finished by now counts, so ask once more
+        stoppedEarly = true;
+        BenchStatus latest;
+        if (status(&latest, &e))
+            for (const QString& n : latest.resultFiles) finished << n;
+        return sendStop();
+    };
     auto giveUp = [&](const QString& why) {
         if (failure.isEmpty()) failure = why;
         if (!sendStop()) failure += ". Stop did not reach the spectrometer (" + e + "): it may still be measuring";
@@ -1155,10 +1162,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
             started = news = true;
             last = t.elapsed();
             if (aborted()) return false;
-            if (stop && !stopSent && !complete()) {
-                stoppedEarly = true;
-                if (!sendStop()) giveUp("stop: " + e);
-            }
+            if (stop && !stopSent && !complete() && !stopEarly()) giveUp("stop: " + e);
             QByteArray f;
             if (!req("/" + n, &f, &e, kFetchMs)) {
                 if (++tries[n] < 3) continue;
@@ -1203,10 +1207,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
             if (progress) progress(int(numbers.size()), s.minutes > 0 ? int(numbers.size()) + st.restScans : s.scans, st);
         }
         if (!news && progress) progress(int(numbers.size()), s.minutes > 0 ? int(numbers.size()) + st.restScans : s.scans, st);
-        if (stop && !stopSent) {
-            stoppedEarly = true;
-            if (!sendStop()) giveUp("stop: " + e);
-        }
+        if (stop && !stopSent && !stopEarly()) giveUp("stop: " + e);
         if (!stopSent && complete() && !sendStop()) giveUp("stop: " + e);
         // the end: idle and nothing new; at once when the settings are here
         if (st.state != "IDL" || news) idleSince = -1;
