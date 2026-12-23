@@ -388,8 +388,9 @@ private slots:
         for (int i = 0; i < a.size(); ++i) if (a.x[i] > 1900 && a.x[i] < 2200) r << a.y[i] / b.y[i];
         for (int i = 0; i + 1 < r.size(); ++i) q += std::pow(r[i + 1] - r[i], 2), m += r[i], ++n;
         qInfo() << "water" << water << water2 << "CO2" << co2 << "100 % line" << 100 * m / n << "noise %" << 100 * std::sqrt(q / n / 2);
+        QVERIFY(sum.laser() > settings.param("LWN").toDouble() + 1);   // the laser as measured, not the nominal one
         QVERIFY(std::abs(water - 1653.3) < 0.5);
-        QVERIFY(std::abs(co2 - 667.4) < 0.5);
+        QVERIFY(co2 > 667.2 && co2 < 669);   // the Q branch runs up from 667.4: its deepest point lies a little higher at 4 cm-1
         QVERIFY(std::abs(m / n - 1) < 0.02 && std::sqrt(q / n / 2) < 0.001);
         // against the prototype (two columns, wavenumber and single channel), when it is there
         QFile proto(dir + "/prototype.txt");

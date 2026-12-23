@@ -89,7 +89,9 @@ LibreIR (`src/core/alfiescan.cpp`) takes the signal at every fringe and midway b
 backward sweeps apart (aligned by correlation, whole fringes) and writes one ordinary file with two sweeps of 10453 points at 4 cm-1.
 Five real scans give the same water lines, to one grid point (1.4 cm-1), as spectra saved by the original software. Other resolutions:
 the same share of the path (inferred).
-**The laser wavenumber comes from the settings file**, or without it from the bench's stored calibration 2 (`cfg.htm`); never Harry's.
+**The laser wavenumber comes from the scans themselves** (`ALW`, their mean; measured by the bench, 11619.63 on 2026-12-23). The settings file's
+`LWN` (11615.31) is nominal: with it all bands lay 0.043 % low (polystyrene, and water vapour against HITRAN). Without `ALW`: `LWN`, or the stored
+calibration 2 (`cfg.htm`); never Harry's.
 The raw scans are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).
 
 ## Diagnostics

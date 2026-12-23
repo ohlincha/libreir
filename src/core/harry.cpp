@@ -1172,6 +1172,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     sc->meta["result_file"] = firstScan;
     sc->meta["resolution"] = s.resolution;
     sc->meta["scans"] = n;
+    sc->meta["laser_nominal"] = settings.param("LWN").toDouble();
     if (n < numbers.size()) sc->meta["scans_left_out"] = int(numbers.size()) - n;
     if (s.minutes > 0) sc->meta["minutes"] = s.minutes;
     if (stoppedEarly) sc->meta["stopped_early"] = true;
@@ -1511,7 +1512,7 @@ QByteArray HarrySimulator::scanFile(const QString& name) {
         acq.type = specfile::kAcquisition;
         opt.type = specfile::kOptics;
         ins.isParams = acq.isParams = opt.isParams = true;
-        ins.params = {{"LWN", lwn}, {"RSN", fileNo}, {"INS", alfie::kName}, {"SRN", m_serial}, {"FOC", 33.0}, {"ABP", 999802}, {"HUM", 14}};
+        ins.params = {{"LWN", lwn - 4.3}, {"RSN", fileNo}, {"INS", alfie::kName}, {"SRN", m_serial}, {"FOC", 33.0}, {"ABP", 999802}, {"HUM", 14}};
         acq.params = {{"AQM", QStringLiteral("DD")}, {"CMA", q.queryItemValue("CMA").toInt()}, {"HFW", 8000.0}, {"LFW", 0.0},
                       {"RES", scan.resolution}, {"NSS", q.queryItemValue("NSS").toInt()}, {"DLY", q.queryItemValue("DLY").toInt()},
                       {"DEL", q.queryItemValue("DEL").toInt()}};
@@ -1562,7 +1563,7 @@ QByteArray HarrySimulator::scanFile(const QString& name) {
         if (i && std::floor(phase[i]) > std::floor(phase[i - 1])) stamp = (std::floor(phase[i]) - phase[i - 1]) / (phase[i] - phase[i - 1]);
         values[2 * i + 1] = qint32(stamp * ((1 << 28) - 1));
     }
-    return alfie::writeScan(scan.number, fileNo, samples, values, date, time);
+    return alfie::writeScan(scan.number, fileNo, samples, values, date, time, lwn);
 }
 
 QByteArray HarrySimulator::statPage() {

@@ -4,7 +4,9 @@
 //
 // Such a file: block 0x1800007, 32-bit integers, two interleaved channels of NPT values each: 0 the infrared signal (RDR
 // samples/s), 1 the time stamp of the last laser fringe, value / 2^28 of a sample. It jumps when a new fringe came.
-// Block 0x1800017: NPT, CSF, NSN (the scan's number, from 0), DAT, TIM, RDR.
+// Block 0x1800017: NPT, CSF, NSN (the scan's number, from 0), DAT, TIM, RDR, ALW (the laser's wavenumber as the bench
+// has measured it for this scan; the LWN of the settings file is only nominal: 11619.63 against 11615.31 on 2026-12-23,
+// when water vapour lines gave 11620.1 +- 0.6 and polystyrene bands lay 0.043 % low with LWN).
 //
 // From them: the signal at every laser fringe and midway between two (the point spacing of every file the bench's
 // original software saved: half a fringe), averaged over the sweeps of each direction, and written as one ordinary file
@@ -20,6 +22,7 @@ namespace ir::alfie {
 struct RawScan {
     int number = -1;              // NSN, from 0: even forward, odd backward
     double rate = 0;              // samples per second
+    double laser = 0;             // ALW, cm-1; 0: not given
     QString date, time;
     QVector<double> signal;       // times CSF
     QVector<qint32> stamp;
@@ -45,12 +48,15 @@ public:
     int count(int direction) const { return m_n[direction]; }
     int side() const { return m_side; }
     // One file with the averages. instrument: the bench's last small file (parameters only) or what is known without it;
-    // it must hold LWN.
+    // it must hold LWN, which is replaced by the mean of the scans' own laser wavenumbers if they give one.
+    double laser() const { return m_lasers ? m_laser / m_lasers : 0; }
     SpecFile file(const SpecFile& instrument) const;
 
 private:
     int m_want, m_side = 0;
     int m_n[2] = {0, 0};
+    double m_laser = 0;
+    int m_lasers = 0;
     int m_center[2] = {0, 0};
     QVector<double> m_sum[2], m_ref[2];
     QString m_date, m_time;
@@ -61,6 +67,7 @@ private:
 double storedLaser(const QString& itcList);
 
 // The simulator's scan file: signal and time stamp in turn
-QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>& interleaved, const QString& date, const QString& time);
+QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>& interleaved, const QString& date, const QString& time,
+                     double laser);
 
 }  // namespace ir::alfie

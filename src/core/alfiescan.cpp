@@ -61,6 +61,8 @@ bool readScan(const QByteArray& b, RawScan* out, QString* error) {
     if (!f.param("NSN", params).isValid() || f.param("NSN", params).toInt() < 0) return fail(error, "the scan file has no scan number");
     out->number = f.param("NSN", params).toInt();
     out->rate = f.param("RDR", params).toDouble();
+    out->laser = f.param("ALW", params).toDouble();
+    if (!(out->laser >= 10000 && out->laser <= 15000)) out->laser = 0;
     out->date = f.param("DAT", params).toString();
     out->time = f.param("TIM", params).toString();
     const double csf = f.param("CSF", params).toDouble() > 0 ? f.param("CSF", params).toDouble() : 1;
@@ -132,6 +134,7 @@ bool ScanSum::add(const RawScan& scan, QString* error) {
     Sweep w;
     if (!resample(scan, &w, error)) return false;
     const int dir = scan.number % 2;
+    if (scan.laser > 0) m_laser += scan.laser, ++m_lasers;
     double mean = 0;
     for (int i = w.first; i <= w.last; ++i) mean += w.y[i];
     mean /= w.last - w.first + 1;
@@ -213,7 +216,8 @@ SpecFile ScanSum::file(const SpecFile& instrument) const {
         return b;
     };
     SpecBlock ins = block(specfile::kInstrument), acq = block(specfile::kAcquisition);
-    ins.params["LWN"] = instrument.param("LWN").toDouble();
+    const double nominal = instrument.param("LWN").toDouble();   // its own stored value, or the laser as measured
+    ins.params["LWN"] = laser() > 0 && std::abs(laser() / nominal - 1) < 0.003 ? laser() : nominal;
     ins.params["HFL"] = ins.params["LWN"];   // two points to a fringe
     ins.params["LFL"] = 0.0;
     ins.params["ASS"] = scans();
@@ -233,7 +237,7 @@ double storedLaser(const QString& list) {
     return v >= 10000 && v <= 15000 ? v : 0;
 }
 
-QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>& values, const QString& date, const QString& time) {
+QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>& values, const QString& date, const QString& time, double laser) {
     SpecFile f;
     SpecBlock d, p, i;
     d.type = kScan;
@@ -241,7 +245,7 @@ QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>&
     p.type = kScanParams;
     p.isParams = i.isParams = true;
     p.params = {{"DPF", 3}, {"NPT", samples}, {"FXV", 0.0}, {"LXV", samples - 1.0}, {"CSF", 1.0}, {"DXU", QStringLiteral("PNT")},
-                {"DAT", date}, {"TIM", time}, {"NSN", number}, {"RDS", 4096}, {"RDR", 21600.0}, {"XAD", 43.2}, {"RSN", fileNo}};
+                {"DAT", date}, {"TIM", time}, {"NSN", number}, {"RDS", 4096}, {"RDR", 21600.0}, {"XAD", 43.2}, {"RSN", fileNo}, {"ALW", laser}};
     f.blocks = {d, p};
     QByteArray b = writeSpecFile(f);
     const qint64 off = 24 + 12 * f.blocks.size();
