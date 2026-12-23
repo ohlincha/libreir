@@ -230,7 +230,7 @@ private:
     bool clearPlaces(QString* error);   // files left from an earlier run
     // A run that may still go on, or have files on the bench: noted before its request, struck out only at rest
     enum Unfinished { None, Measuring, Checking };
-    void remember(Unfinished u);
+    bool remember(Unfinished u);
     bool recover(QString* error);   // brings such a run to rest, before anything else
     bool sameBench(QString* error);   // after a failed request: still the bench that was connected?
     // All the cleaning up after a run shares one deadline; no request gets more time than is left of it
@@ -242,6 +242,7 @@ private:
     };
     QDeadlineTimer m_deadline{QDeadlineTimer::Forever};
     bool m_doubt = false, m_otherBench = false;   // a request failed since the bench last said who it is; another one answered
+    QElapsedTimer m_sinceAnswer;   // since the last answer
     Unfinished m_unfinished = None;
     QString m_memory, m_notice;
     bool settle(int stopAfterMs, bool unsure, bool keep, QString* error);

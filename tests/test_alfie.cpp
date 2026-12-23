@@ -418,6 +418,33 @@ private slots:
         QVERIFY(!r.d.takeNotice().isEmpty());
     }
 
+    void notWithoutItsNote() {   // a run that could be forgotten is not started
+        Rig r;
+        r.d.setMemory("/nowhere/at/all/unfinished-runs.txt");
+        QVERIFY(r.connect());
+        QVERIFY(!r.run());
+        QVERIFY2(r.e.contains("cannot be written"), qPrintable(r.e));
+        QVERIFY(r.io.sent.filter("/cmd.htm").isEmpty() && r.atRest());
+    }
+
+    void cableMovedInAPause() {   // no request failed: the other bench is noticed all the same
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 200;
+        bool moved = false;
+        qsizetype from = 0;
+        r.io.change = [&](const QString& pq, QByteArray* b) { if (moved && pq == "/opuslinks.htm") b->replace(" SIM", " X77"); };
+        QVERIFY(!r.run([&](int done) {
+            if (done < 3 || moved) return;
+            QThread::msleep(2700);
+            moved = true;
+            from = r.io.sent.size();
+            r.stop = true;
+        }));
+        QVERIFY2(r.e.contains("expected spectrometer"), qPrintable(r.e));
+        for (const QString& pq : r.io.sent.mid(from)) QVERIFY2(!pq.startsWith("/cmd.htm"), qPrintable(pq));
+    }
+
     void cableMovedDuringARun() {
         Rig r;
         QVERIFY(r.connect());

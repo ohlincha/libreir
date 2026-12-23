@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QSet>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QTcpSocket>
 #include <QThread>
 #include <QTimeZone>
@@ -694,13 +695,19 @@ bool HarryDriver::req(const QString& pq, QByteArray* body, QString* error, int t
     QString t;
     if (m_model != BenchModel::Alfie) return m_io->get(pq, body, type ? type : &t, timeoutMs, error);
     // After a failed request the cable may lead to another bench (they share an address): nothing goes out before this one
-    // has said again who it is
+    // has said again who it is. A cable can also be moved between two requests: after a pause, too, before a command or a
+    // file is asked for
+    const bool matters = pq.startsWith("/cmd.htm") || pq.startsWith("/cfg.htm?") || pq.endsWith(".0");
+    if (matters && m_sinceAnswer.isValid() && m_sinceAnswer.elapsed() > 2500) m_doubt = true;
     if (pq != "/opuslinks.htm" && !sameBench(error)) return false;
     if (!m_deadline.isForever()) {
         if (m_deadline.hasExpired()) return fail(error, "no time left for " + pq);
         timeoutMs = int(std::min<qint64>(timeoutMs, std::max<qint64>(1, m_deadline.remainingTime())));
     }
-    if (m_io->get(pq, body, type ? type : &t, timeoutMs, error)) return true;
+    if (m_io->get(pq, body, type ? type : &t, timeoutMs, error)) {
+        m_sinceAnswer.start();
+        return true;
+    }
     m_doubt = true;
     return false;
 }
@@ -717,9 +724,9 @@ bool HarryDriver::sameBench(QString* error) {
 }
 
 // One line for each bench with such a run: "1" (a measurement) or "2" (Check signal), then its model and serial number
-void HarryDriver::remember(Unfinished u) {
+bool HarryDriver::remember(Unfinished u) {
     m_unfinished = u;
-    if (m_memory.isEmpty()) return;
+    if (m_memory.isEmpty()) return true;
     QStringList lines;
     QFile f(m_memory);
     if (f.open(QIODevice::ReadOnly)) lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
@@ -727,11 +734,15 @@ void HarryDriver::remember(Unfinished u) {
     lines.removeIf([&](const QString& l) { return l.mid(2) == m_heading; });
     if (u != None) lines << QString::number(int(u)) + " " + m_heading;
     if (lines.isEmpty()) {
-        if (f.exists() && !f.remove()) m_io->note("not removed: " + m_memory);
-        return;
+        if (!f.exists() || f.remove()) return true;
+        m_io->note("not removed: " + m_memory);
+        return false;
     }
     const QByteArray all = (lines.join('\n') + "\n").toUtf8();
-    if (!f.open(QIODevice::WriteOnly) || f.write(all) != all.size()) m_io->note("not written: " + m_memory);
+    QSaveFile w(m_memory);   // the old file stays if the new one cannot be written
+    if (w.open(QIODevice::WriteOnly) && w.write(all) == all.size() && w.commit()) return true;
+    m_io->note("not written: " + m_memory);
+    return false;
 }
 
 bool HarryDriver::recover(QString* error) {
@@ -1006,7 +1017,13 @@ bool HarryDriver::readyAlfie(const Run& run, const std::atomic_bool& stop, Bench
     if (!alfie::identity(b, &model, &serial) || model + " " + serial != m_heading)
         return fail(error, "this is not the spectrometer that was connected: disconnect and connect again");
     m_doubt = false;
-    if (!recover(error)) return false;   // the last run was not brought to rest: it would never become idle by itself
+    if (m_unfinished != None) {   // the last run was not brought to rest: it would never become idle by itself
+        if (!req("/cfg.htm", &b, error)) return false;   // but never while another computer is at work there now
+        const auto owner = alfie::values(b);
+        if (owner["OPAC"] == "Yes" && owner["MSTR"] != "Yes")
+            return fail(error, "another computer is using the spectrometer. Close its program first");
+        if (!recover(error)) return false;
+    }
     QElapsedTimer t;
     t.start();
     while (true) {   // (it may need a moment after the last run)
@@ -1087,8 +1104,11 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     };
     std::optional<Cleanup> cleaning;   // from the Stop on
     const int cleanMs = sim ? 8000 : 60000;
-    remember(Measuring);
-    QSet<QString> seen;
+    if (!remember(Measuring)) {
+        m_unfinished = None;
+        return fail(error, "the data folder cannot be written: " + m_memory);
+    }
+    QSet<QString> seen, lost;   // lost: scans of this measurement whose transfer failed
     if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), &b, error)) {
         cleaning.emplace(this, cleanMs);
         rest(error);   // it may have been accepted, and only the answer lost
@@ -1108,7 +1128,8 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     const qint64 quiet = sim ? 400 : 3000, scanMs = qint64(1000 * s.estimateSeconds() / std::max(1, s.minutes > 0 ? 1 : s.scans));
     qint64 last = 0, stoppedAt = 0, firstAt = -1, newestAt = 0, idleSince = -1;   // last: when something new came
     int badStatus = 0, highest = -1;
-    double sweepSeconds = 0;
+    double sweepSeconds = 0, clock = 0;   // clock: from the first to the last sweep, by the bench's own times
+    QTime firstTime;
     QSet<QString> finished;   // listed when the bench was told to stop: they count
     auto sendStop = [&] {   // BRK=2, once (again when it did not get through)
         if (stopSent) return true;
@@ -1141,7 +1162,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
         }
         return !fail(error, (sent ? QStringLiteral("aborted, but not at rest. ") : "Abort was not answered (" + e + "). ") + left);
     };
-    auto complete = [&] { return s.minutes > 0 ? firstAt >= 0 && t.elapsed() - firstAt >= s.minutes * 60000 : numbers.size() >= s.scans; };
+    auto complete = [&] { return s.minutes > 0 ? !stoppedEarly && firstAt >= 0 && t.elapsed() - firstAt >= s.minutes * 60000 : numbers.size() >= s.scans; };
     auto wanted = [&](const QString& n) { return failure.isEmpty() && !complete() && (!stopSent || finished.contains(n)); };
     while (true) {
         QThread::msleep(sim ? 10 : 200);
@@ -1165,12 +1186,14 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
             if (stop && !stopSent && !complete() && !stopEarly()) giveUp("stop: " + e);
             QByteArray f;
             if (!req("/" + n, &f, &e, kFetchMs)) {
+                if (wanted(n)) lost << n;
                 if (++tries[n] < 3) continue;
                 seen << n;
                 giveUp(n + " could not be fetched: " + e);
                 continue;
             }
             seen << n;
+            lost.remove(n);
             if (m_scans.size() < 300 || !alfie::isScan(f)) m_scans[n] = f;   // (0.17 MB each at 4 cm-1)
             else if (numbers.size() == 300) m_io->note("the raw scans after the first 300 are averaged, not kept");
             if (!alfie::isScan(f)) {
@@ -1198,6 +1221,11 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
             highest = std::max(highest, scan.number);
             if (scan.rate > 0) sweepSeconds = scan.signal.size() / scan.rate;
             newestAt = t.elapsed();
+            if (const QTime at = QTime::fromString(scan.time.left(12), "HH:mm:ss.zzz"); at.isValid()) {
+                if (!firstTime.isValid()) firstTime = at;
+                const double d = firstTime.msecsTo(at) / 1000.0;
+                clock = d < -43200 ? d + 86400 : d;
+            }
             if (firstAt < 0) firstAt = t.elapsed(), firstScan = n;
             if (!sum.add(scan, &e)) {
                 unusable = n + ": " + e;
@@ -1286,19 +1314,18 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     else notes << QStringLiteral("laser not measured: wavenumbers from its nominal value, may be 0.04 % off");
     // sweeps the bench numbered and that never came; a last one shows only by its failed transfer
     int missing = highest + 1 - int(numbers.size());
-    if (haveSettings)
-        for (auto it = tries.cbegin(); it != tries.cend(); ++it)
-            if (!seen.contains(it.key()) && missing == 0) missing = 1;
+    if (haveSettings && missing == 0 && !lost.isEmpty()) missing = 1;
     if (missing > 0) {
         sc->meta["scans_missing"] = missing;
         notes << QStringLiteral("%1 %2 lost on the way from the spectrometer").arg(missing).arg(missing == 1 ? "scan" : "scans");
     }
     if (n < numbers.size()) sc->meta["scans_left_out"] = int(numbers.size()) - n;
-    if (s.minutes > 0) {   // the time really measured: by the clock, or by the bench's count of its sweeps
-        const double real = std::max((newestAt - firstAt) / 1000.0 + sweepSeconds, (highest + 1) * sweepSeconds) / 60;
+    if (s.minutes > 0) {   // the time really measured: by the times of the sweeps (else by the clock here), or by their count
+        const double between = firstTime.isValid() ? clock : (newestAt - firstAt) / 1000.0;
+        const double real = std::max(between + sweepSeconds, (highest + 1) * sweepSeconds) / 60;
         const bool early = real < 0.9 * s.minutes - 2 * sweepSeconds / 60;
-        sc->meta["minutes"] = early || stoppedEarly ? std::round(real * 100) / 100 : s.minutes;
-        if (early || stoppedEarly) sc->meta["minutes_asked"] = s.minutes;
+        sc->meta["minutes"] = std::round(real * 100) / 100;
+        sc->meta["minutes_asked"] = s.minutes;
         if (early && !stoppedEarly) {
             sc->meta["ended_early"] = true;
             notes << QStringLiteral("the spectrometer ended after %1 of %2 min").arg(real, 0, 'f', 2).arg(s.minutes);
@@ -1431,7 +1458,10 @@ bool HarryDriver::checkScans(const ScanSettings& s, const Preview& preview, cons
     BenchStatus st;
     if (!readyAlfie(Run(), stop, &st, &err)) return err == "stopped" || fail(error, err);   // nothing was started
     if (!clearPlaces(error)) return false;
-    remember(Checking);
+    if (!remember(Checking)) {
+        m_unfinished = None;
+        return fail(error, "the data folder cannot be written: " + m_memory);
+    }
     bool good = true;
     int shown = 0, unusable = 0;
     while (good && !stop && (count <= 0 || shown < count)) {
