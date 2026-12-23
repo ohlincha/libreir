@@ -218,6 +218,11 @@ private:
                     QByteArray* specFile, Spectrum* singleChannel, QString* error);
     bool measureScans(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                       QByteArray* specFile, Spectrum* singleChannel, QString* error);   // Alfie
+    // Alfie: one-sweep previews, as recorded; always left with the bench idle, its files fetched and the closing command
+    bool checkScans(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count, QString* error);
+    bool previewScan(const QString& request, const std::atomic_bool& stop, QByteArray* scan, SpecFile* settings, QString* name,
+                     QString* error);
+    bool fetchListed(const QStringList& names);   // whatever the bench still lists, so that its places are free
     void keepScans();
     void explainFailure(int errorsBefore, QString* error);   // Alfie: the bench's own pages after a failed run
     mutable QMutex m_healthMx;

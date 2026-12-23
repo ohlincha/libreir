@@ -1010,11 +1010,8 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     QByteArray b;
     QString e;
     if (!status(&st, error)) return false;
-    QSet<QString> seen;
-    for (const QString& n : st.resultFiles) {   // left from an earlier run: fetched, so that their places are free
-        if (!req("/" + n, &b, &e, 30000)) m_io->note(n + " (left from an earlier run) not fetched: " + e);
-        seen << n;
-    }
+    QSet<QString> seen(st.resultFiles.begin(), st.resultFiles.end());
+    fetchListed(st.resultFiles);
     if (!req(harry::measureRequest(s, run.sample, run.repLeft, run.del, m_model), &b, error)) return false;
     m_pages["cmd.htm"] = b;   // (it does not say whether the request was accepted: whether it starts decides)
 
@@ -1181,6 +1178,143 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     return true;
 }
 
+bool HarryDriver::fetchListed(const QStringList& names) {
+    bool all = true;
+    for (const QString& n : names) {
+        QByteArray b;
+        QString e;
+        if (req("/" + n, &b, &e, 30000)) continue;
+        m_io->note(n + " (left on the spectrometer) not fetched: " + e);
+        all = false;
+    }
+    return all;
+}
+
+// One preview (recorded): the request; the sweep's file, fetched while the bench still says SCN; the small file with the
+// settings; then the bench is idle. false with an empty error: stopped before the sweep.
+bool HarryDriver::previewScan(const QString& request, const std::atomic_bool& stop, QByteArray* scan,
+                              SpecFile* settings, QString* name, QString* error) {
+    const bool sim = m_io->isSimulated();
+    QByteArray b;
+    QString e;
+    if (!req(request, &b, error)) return false;
+    QElapsedTimer t;
+    t.start();
+    QMap<QString, int> tries;
+    bool started = false, haveSettings = false;
+    int badStatus = 0;
+    qint64 stoppedAt = -1, idleSince = -1, scanAt = -1;
+    while (true) {
+        QThread::msleep(sim ? 10 : 100);
+        BenchStatus st;
+        if (!status(&st, &e)) {
+            if (++badStatus < 3) continue;
+            return fail(error, e);
+        }
+        badStatus = 0;
+        if (st.state != "IDL") started = true;
+        for (const QString& n : st.resultFiles) {
+            started = true;
+            if (!req("/" + n, &b, &e, 30000)) {
+                if (++tries[n] >= 3) return fail(error, n + " could not be fetched: " + e);
+                continue;
+            }
+            SpecFile p;
+            if (alfie::isScan(b)) {
+                *scan = b;
+                *name = n;
+                scanAt = t.elapsed();
+            } else if (parseSpecFile(b, &p, &e) && p.param("LWN").isValid()) {
+                *settings = p;
+                haveSettings = true;
+            } else m_io->note(n + ": neither a scan nor the settings");
+        }
+        const qint64 now = t.elapsed();
+        if (st.state != "IDL" || !st.resultFiles.isEmpty()) idleSince = -1;
+        else if (idleSince < 0) idleSince = now;
+        if (idleSince >= 0) {
+            if (scanAt >= 0 && (haveSettings || now - idleSince > (sim ? 400 : 3000))) return true;
+            if (now - idleSince > (sim ? 1000 : 6000))
+                return stop ? false : fail(error, started ? "the spectrometer stopped without a result" : "the spectrometer did not start");
+        }
+        // the operator's Stop: the sweep under way is waited for; not a source that is still warming up
+        if (stop && stoppedAt < 0) stoppedAt = now;
+        if (stop && scanAt < 0 && now - stoppedAt > (sim ? 500 : 4000)) return false;
+        if (scanAt < 0 ? now > (sim ? 4000 : 90000) : now - scanAt > (sim ? 4000 : 15000))
+            return fail(error, "no preview in time (state " + st.state + ")");
+    }
+}
+
+bool HarryDriver::checkScans(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count, QString* error) {
+    const bool sim = m_io->isSimulated();
+    const double laser = alfie::storedLaser(m_listed.value("+_ITC"));
+    const QString request = alfie::checkSignalRequest(s, laser);
+    QString err, e;
+    if (!(laser > 0)) return fail(error, "the spectrometer's pages give no laser wavenumber");
+    if (!alfie::fitsLists(request, m_listed, &err)) return fail(error, err);
+    BenchStatus st;
+    if (!readyAlfie(Run(), stop, &st, &err)) return err == "stopped" || fail(error, err);   // nothing was started
+    fetchListed(st.resultFiles);
+    bool good = true;
+    int shown = 0, unusable = 0;
+    while (good && !stop && (count <= 0 || shown < count)) {
+        QByteArray b;
+        SpecFile settings, f;
+        QString name;
+        err.clear();
+        if (!previewScan(request, stop, &b, &settings, &name, &err)) {
+            good = err.isEmpty();
+            break;
+        }
+        alfie::RawScan scan;
+        alfie::ScanSum sum(alfie::kCheckResolution);
+        if (!alfie::readScan(b, &scan, &e) || !sum.add(scan, &e)) {   // (a knock at the bench spoils one)
+            m_io->note("preview left out, " + name + ": " + e);
+            if (++unusable >= 3) good = fail(&err, "three previews in a row could not be used (" + e + ")");
+            continue;
+        }
+        unusable = 0;
+        if (!(settings.param("LWN").toDouble() > 0)) {   // the small file did not come
+            SpecBlock ins;
+            ins.type = specfile::kInstrument;
+            ins.isParams = true;
+            ins.params["LWN"] = laser;
+            settings.blocks = {ins};
+        }
+        ScanSettings range = s;
+        range.low = 400;
+        range.high = 7500;
+        Spectrum sc;
+        if (!(good = fileToSingleChannel(writeSpecFile(sum.file(settings)), range, true, &sc, &f, nullptr, &err, {}, m_model))) break;
+        const double peak = 32768 * std::max(std::abs(f.param("MXY", specfile::kSampleIfgParams).toDouble()),
+                                             std::abs(f.param("MNY", specfile::kSampleIfgParams).toDouble()));
+        sc.title = "Check signal";
+        sc.meta["result_file"] = name;
+        if (sum.laser() > 0) sc.meta["laser_measured"] = sum.laser();
+        ++shown;
+        if (preview) preview(sc, peak, sum.center(scan.number % 2));
+    }
+    // Whatever happened: the bench idle, its files fetched, then the closing command. Stop only if it does not end by itself
+    QElapsedTimer t;
+    t.start();
+    bool idle = false, stopSent = false;
+    while (status(&st, &e)) {
+        fetchListed(st.resultFiles);
+        if ((idle = st.state == "IDL" && st.resultFiles.isEmpty())) break;
+        if (st.state != "IDL" && !stopSent && (stop || t.elapsed() > (sim ? 500 : 3000))) {
+            stopSent = true;
+            stopScan(&e);
+        }
+        if (t.elapsed() > (sim ? 2000 : 10000)) break;
+        QThread::msleep(sim ? 10 : 200);
+    }
+    QByteArray b;
+    const bool left = req(alfie::checkSignalEnd(), &b, &e, 5000) || req(alfie::checkSignalEnd(), &b, &e, 5000);
+    if (!good) return fail(error, left ? err : err + ". The end of the check did not reach the spectrometer (" + e + ")");
+    if (!left) return fail(error, "the end of the check did not reach the spectrometer: " + e);
+    return idle || fail(error, "the spectrometer has not come to rest after the check (" + st.state + "): wait until it is idle");
+}
+
 // after a failure the scans go with the bench's pages (saved by Session)
 void HarryDriver::keepScans() {
     for (auto it = m_scans.begin(); it != m_scans.end(); ++it) m_pages[it.key()] = it.value();
@@ -1259,6 +1393,7 @@ bool HarryDriver::measureRun(const ScanSettings& s, const Run& run, const Progre
 
 bool HarryDriver::checkSignal(const ScanSettings& s, const Preview& preview, const std::atomic_bool& stop, int count,
                                QString* error) {
+    if (m_model == BenchModel::Alfie) return checkScans(s, preview, stop, count, error);
     const bool sim = m_io->isSimulated();
     bool good = true;
     QString err;
@@ -1333,8 +1468,8 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
             *type = "opu";
             return scan;
         }
-        if (pq.startsWith("/cmd.htm?WRK=3&") || pq.startsWith("/cmd.htm?WRK=8&UNI=")) return alfie::simPage("Menu", {});
-        const QStringList unknown = pq.startsWith("/cmd.htm?WRK=1&") ? alfie::notListed(pq.section('?', 1)) : QStringList();
+        if (pq.startsWith("/cmd.htm?WRK=8&UNI=") || pq.startsWith("/cmd.htm?WRK=8&ABP=")) return alfie::simPage("Measurement Page", {});
+        const QStringList unknown = pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&") ? alfie::notListed(pq.section('?', 1)) : QStringList();
         if (!unknown.isEmpty()) {   // strict: a parameter not in its list is refused, with a message
             m_errFlag += int(unknown.size());
             m_refused += unknown;
@@ -1398,7 +1533,7 @@ QByteArray HarrySimulator::handle(const QString& pq, QString* type, int* status)
     if (pq == "/cmd.htm?WRK=8&BRK=2" || pq == "/cmd.htm?WRK=8&BRK=1") {   // Stop; Abort
         if (teach) {
             advanceScans();
-            endScans(pq.endsWith("BRK=2"));
+            endScans(pq.endsWith("BRK=2") && !m_preview);
             return alfie::simPage("Measurement Page", {});
         }
         // Stop ends a measurement with the scans done so far (as the vendor software's Stop saves them; the real bench's answer to
@@ -1476,7 +1611,7 @@ void HarrySimulator::advanceScans() {
             m_scanDue = t + m_scanTime / 2;
             return;
         }
-        const QString name = QStringLiteral("W%1.0").arg(++m_fileNo);
+        const QString name = QStringLiteral("%1%2.0").arg(m_preview ? 'A' : 'W').arg(++m_fileNo);
         m_scanFiles[name] = {m_scansDone, m_sample, m_measQuery, m_meas.resolution};
         m_listedScans << name;
         m_scanDue += m_scanTime;
@@ -1488,8 +1623,8 @@ void HarrySimulator::endScans(bool withSettings) {
     if (!m_measuring) return;
     m_measuring = false;
     if (!withSettings) return;
-    m_fileNo += 2;   // one number is lost at the Stop (recorded)
-    const QString name = QStringLiteral("W%1.0").arg(m_fileNo);
+    m_fileNo += m_preview ? 1 : 2;   // one number is lost at the Stop (recorded)
+    const QString name = QStringLiteral("%1%2.0").arg(m_preview ? 'A' : 'W').arg(m_fileNo);
     m_scanFiles[name] = {-1, m_sample, m_measQuery, m_meas.resolution};
     m_listedScans << name;
 }
@@ -1513,8 +1648,8 @@ QByteArray HarrySimulator::scanFile(const QString& name) {
         opt.type = specfile::kOptics;
         ins.isParams = acq.isParams = opt.isParams = true;
         ins.params = {{"LWN", alfie::kSimLaser}, {"RSN", fileNo}, {"INS", alfie::kName}, {"SRN", m_serial}, {"FOC", 33.0}, {"ABP", 999802}, {"HUM", 14}};
-        acq.params = {{"AQM", QStringLiteral("DD")}, {"CMA", q.queryItemValue("CMA").toInt()}, {"HFW", 8000.0}, {"LFW", 0.0},
-                      {"RES", scan.resolution}, {"NSS", q.queryItemValue("NSS").toInt()}, {"DLY", q.queryItemValue("DLY").toInt()},
+        acq.params = {{"AQM", QStringLiteral("DD")}, {"CMA", q.queryItemValue("CMA").toInt()}, {"HFW", q.queryItemValue("HFW").toDouble()},
+                      {"LFW", q.queryItemValue("LFW").toDouble()}, {"RES", scan.resolution}, {"NSS", q.queryItemValue("NSS").toInt()}, {"DLY", q.queryItemValue("DLY").toInt()},
                       {"DEL", q.queryItemValue("DEL").toInt()}};
         opt.params = {{"VSC", 7500}, {"SRC", QStringLiteral("MIR")}, {"CHN", QStringLiteral("Sample Compartment")},
                       {"VEL", QStringLiteral("7.500000")}, {"DTC", QStringLiteral("RT-DLATGS [Internal Pos.1]")},
@@ -1715,23 +1850,17 @@ QByteArray HarrySimulator::resultFile(int n) {
     const QString aqm = aqmText(q.queryItemValue("AQM"));
     // two sweeps (forward and backward) for a forward-backward mode; recorded preview files (a) hold one
     const int sweeps = kind != 1 && (aqm == "DD" || aqm == "SD") ? 2 : 1;
-    const bool teach = m_model == BenchModel::Alfie;
-    const double lwn = teach ? alfie::kSimLaser : m_model == BenchModel::Selene ? 15798.0 : 15799.797586;   // Selene: its instrument file
-    // Alfie: the wavenumber scale may be a little off (with its simulated warning), and the built-in films
-    const double stretch = teach ? 1 + alfie::simScaleError(m_fault) : 1;
-    const int film = teach ? q.queryItemValue("OPF").toInt() : 0;
+    const double lwn = m_model == BenchModel::Selene ? 15798.0 : 15799.797586;   // Selene: its instrument file
     // recorded lengths at 4 and 2 cm-1; other resolutions scaled from 4 cm-1 (not seen)
-    // Alfie: the zero path difference at 5226 (its saved files), a sweep about twice as long (assumed)
-    const int len = teach ? int(10453 * 4 / s.resolution) : s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
-              zpd = teach ? int(5226 * 4 / s.resolution) : s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
+    const int len = s.resolution == 4 ? 14730 : s.resolution == 2 ? 28950 : int(14730 * 4 / s.resolution),
+              zpd = s.resolution == 4 ? 7377 : s.resolution == 2 ? 14487 : int(7377 * 4 / s.resolution);
     int N = 1;
     while (N < len) N <<= 1;
-    const double apt = teach || s.apertureUm >= 8000 ? 1.0 : 0.31;
+    const double apt = s.apertureUm >= 8000 ? 1.0 : 0.31;
     QVector<cplx> y(N, cplx(0));
     for (int k = 1; k < N / 2; ++k) {
-        const double w = k * 2 * lwn / N / stretch;
+        const double w = k * 2 * lwn / N;
         double v = simBackground(w) * apt;
-        if (film) v *= std::pow(10.0, -alfie::builtInFilm(w, film));
         if (sample) v *= std::pow(10.0, -simFilmAbsorbance(w));
         y[k] = v;
         y[N - k] = v;
@@ -1739,7 +1868,7 @@ QByteArray HarrySimulator::resultFile(int n) {
     fft(y);   // real and even: the interferogram (up to a factor)
     QVector<float> ifg(sweeps * len);
     std::mt19937 rng(n);
-    std::normal_distribution<double> noise(0, (teach ? 1e-6 : 2e-6) / std::sqrt(std::max(1, s.scans) / 10.0));
+    std::normal_distribution<double> noise(0, 2e-6 / std::sqrt(std::max(1, s.scans) / 10.0));
     for (int sw = 0; sw < sweeps; ++sw)
         for (int i = 0; i < len; ++i) {
             const int idx = ((i - zpd) % N + N) % N;
@@ -1748,7 +1877,6 @@ QByteArray HarrySimulator::resultFile(int n) {
     // scale so LibreIR's FT gives the single channel above (as for the recorded files)
     FtParams p;
     p.sweeps = sweeps;
-    if (teach) p.laserWavenumber = lwn;
     Spectrum sc;
     QString e;
     const double csf = 2.0 / std::max(1, s.scans);
@@ -1757,7 +1885,6 @@ QByteArray HarrySimulator::resultFile(int n) {
         double want = 0, got = 0;
         for (int i = 0; i < sc.size(); ++i) {
             double v = simBackground(sc.x[i]) * apt;
-            if (film) v *= std::pow(10.0, -alfie::builtInFilm(sc.x[i], film));
             if (sample) v *= std::pow(10.0, -simFilmAbsorbance(sc.x[i]));
             want += v;
             got += sc.y[i];
@@ -1828,9 +1955,9 @@ QByteArray HarrySimulator::resultFile(int n) {
     ins.isParams = true;
     ins.params = {{"HFL", lwn}, {"LFL", 0.0}, {"ASS", s.scans}, {"ASG", 1}, {"DUR", dur},
                   {"SRT", double(now.toMSecsSinceEpoch()) / 1000 - dur}, {"PKA", int(std::lround(mx * 32768))}, {"PKL", pkl}, {"NFL", zpd - 12},
-                  {"SSP", 1}, {"SSM", 1}, {"FOC", teach ? 33.0 : m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
+                  {"SSP", 1}, {"SSM", 1}, {"FOC", m_model == BenchModel::Selene ? 69.0 : 100.0}, {"ABP", 55142}, {"LWN", lwn}, {"GFW", (s.scans + 1) / 2},
                   {"GBW", s.scans / 2}, {"BFW", 0}, {"BBW", 0}, {"DAQ", 0}, {"AG2", 1}, {"CRR", 0}, {"RSN", n},
-                  {"INS", teach ? alfie::kName : QString("VERTEX 80V")}, {"SRN", m_serial}, {"HUM", 0}, {"PRS", 0.0}};
+                  {"INS", QString("VERTEX 80V")}, {"SRN", m_serial}, {"HUM", 0}, {"PRS", 0.0}};
     SpecBlock acq;
     acq.type = specfile::kAcquisition;
     acq.isParams = true;
@@ -1843,14 +1970,9 @@ QByteArray HarrySimulator::resultFile(int n) {
     opt.isParams = true;
     opt.params = {{"VSC", int(num("VEL", 10) * 1000)}, {"SRC", QString("MIR")},
                   {"APT", QStringLiteral("%1 mm").arg(s.apertureUm / 1000.0)}, {"CHN", QString(q.queryItemValue("CHN") == "1" && m_model == BenchModel::Selene ? "Right Exit" : "Sample Compartment")},
-                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString(m_model == BenchModel::Harry || teach ? "RT-DLaTGS [Internal Pos.1]" : q.queryItemValue("DTC") == "0x4060" ? "Microscope MCT [External]" : "RT-DLaTGS [Internal]")},
+                  {"VEL", QString::number(num("VEL", 10), 'f', 1)}, {"DTC", QString(m_model == BenchModel::Harry ? "RT-DLaTGS [Internal Pos.1]" : q.queryItemValue("DTC") == "0x4060" ? "Microscope MCT [External]" : "RT-DLaTGS [Internal]")},
                   {"BMS", QString("KBr")}, {"PGN", int(num("PGN", 3))}, {"HPF", int(num("HPF", 1))},
                   {"LPF", QString::number(num("LPF", 10), 'f', 1)}, {"SON", QString("Off")}};
-    if (teach) {
-        for (const char* k : {"APT", "LPF"}) opt.params.remove(k);
-        for (const char* k : {"SGN", "SG2"}) acq.params.remove(k);
-        opt.params["OPF"] = film == 0 ? QString("Open") : film == 1 ? QString("Filter Polystyrene") : QString("Poly50");
-    }
     SpecBlock ft;
     ft.type = specfile::kFt;
     ft.isParams = true;

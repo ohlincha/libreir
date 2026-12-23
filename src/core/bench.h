@@ -104,7 +104,7 @@ public:
     QStringList resolutions() const override { return harry::resolutions(m_model); }
     ScanSettings defaults() const override { return harry::defaults(m_model); }
     bool hasVacuum() const override { return m_model == BenchModel::Harry; }
-    bool hasCheckSignal() const override { return m_model == BenchModel::Harry; }   // not seen on Selene
+    bool hasCheckSignal() const override { return m_model != BenchModel::Selene; }   // not seen there
     void fit(ScanSettings* s) const override { if (m_model == BenchModel::Alfie) alfie::fit(s); }
     bool hasFilmCheck() const override { return m_driver->hasFilm(); }
     QMap<QString, QByteArray> pages() const override { return m_driver->pages(); }

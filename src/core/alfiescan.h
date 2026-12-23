@@ -46,6 +46,7 @@ public:
     bool add(const RawScan& scan, QString* error);
     int scans() const { return m_n[0] + m_n[1]; }
     int count(int direction) const { return m_n[direction]; }
+    int center(int direction) const { return m_center[direction]; }   // of its first sweep, in half fringes
     int side() const;   // points beside the centre in file()
     // One file with the averages. instrument: the bench's last small file (parameters only) or what is known without it;
     // it must hold LWN. The points are put half a fringe of that nominal laser apart, with the laser wavenumber the scans

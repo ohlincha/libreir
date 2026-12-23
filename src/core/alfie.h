@@ -17,7 +17,7 @@ inline const QString kName = QStringLiteral("Alfie");
 
 Choices choices();            // the codes LibreIR may send (all of them in the bench's own lists, or 0 for "off")
 QStringList resolutions();    // cm-1, within the bench's 2 to 256
-ScanSettings defaults();      // as the original software's experiment on this bench (from the files it saved)
+ScanSettings defaults();      // the bench's own transmission method: 4 cm-1, 16 + 16 scans, 4000 to 700 cm-1
 bool validate(const ScanSettings& s, QString* why);
 // what the bench does not have back to the defaults (aperture, low-pass, gain, ...), and its own code for the velocity
 void fit(ScanSettings* s);
@@ -26,6 +26,11 @@ QStringList unusedSettings();   // not taken by the bench, or with one possible 
 // The measure request: Harry's, without the parameters this bench does not list (AMD, LPF, APT, PHR, LCL, LCH, GNS,
 // DDM, DLR) and TSR, with ITC=2, COR=0 and twice the scans in NSS: as recorded from the original software (2026-12-23)
 QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del);
+// Check signal, as recorded: one short sweep (WRK=3), the optics as set. laser: the bench's stored calibration (cm-1), 10 above
+// the highest wavenumber asked for. Repeated; at the end checkSignalEnd().
+QString checkSignalRequest(const ScanSettings& s, double laser);
+QString checkSignalEnd();
+constexpr double kCheckResolution = 10.452157;   // cm-1
 // Before the first measurement of a connection: clock, time zone and this program's name, as at the start of Harry's
 QString registerRequest(qint64 utc, int offset);
 bool checkRequest(const QString& pathAndQuery, QString* why, bool operatorAbort);
