@@ -42,6 +42,7 @@ QStringList resolutions() { return {"4", "2", "8", "16", "32"}; }
 ScanSettings defaults() {
     ScanSettings s;
     s.scans = 16;
+    s.low = 700;          // its transmission method: 4000 to 700 cm-1
     s.source = 101;
     s.detector = 0xFE60;
     s.velocity = "7.5";
@@ -130,6 +131,18 @@ QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del)
     return q;
 }
 
+QString checkSignalRequest(const ScanSettings& s, double laser) {
+    QString q = QStringLiteral("/cmd.htm?WRK=3&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0");
+    q += QStringLiteral("&RES=%1&SRC=%2&HPF=%3&BMS=%4&DTC=0x%5").arg(f6(kCheckResolution)).arg(s.source).arg(s.highPass)
+             .arg(s.beamsplitter).arg(QString::number(s.detector, 16).toUpper());
+    q += QStringLiteral("&VEL=%1&AQM=%2&HFW=%3&LFW=10.000000&SON=0&PGN=%4&OPF=%5").arg(s.velocity, s.acquisition, f6(laser - 10))
+             .arg(s.preampBackground).arg(s.filter);
+    q += "&CMA=0&COR=0&CHN=1&SOT=0&NSS=1&RDX=42&FSS=0&REP=1";
+    return q;
+}
+
+QString checkSignalEnd() { return QStringLiteral("/cmd.htm?WRK=8&ABP=-1"); }
+
 QString registerRequest(qint64 utc, int offset) {
     return QStringLiteral("/cfg.htm?UTC=%1&TIZ=%2&DAL=0&IAM=LIBREIR").arg(utc).arg(offset);
 }
@@ -150,6 +163,7 @@ bool resultName(const QString& name) {
 }
 
 static bool checkMeasure(const QString& pq, QString* why) {
+    const bool preview = pq.startsWith("/cmd.htm?WRK=3&");
     QMap<QString, QString> v;
     for (const QString& kv : pq.section('?', 1).split('&')) {
         const QString k = kv.section('=', 0, 0);
@@ -159,6 +173,14 @@ static bool checkMeasure(const QString& pq, QString* why) {
     const QStringList unlisted = notListed(pq.section('?', 1));
     if (!unlisted.isEmpty()) return no(why, "not in this bench's list: " + unlisted.join(", "));
     ScanSettings s = defaults();
+    if (preview) {   // its own fixed values; the optics as set
+        s.source = v["SRC"].toInt();
+        s.highPass = v["HPF"].toInt();
+        s.filter = v["OPF"].toInt();
+        const double laser = v["HFW"].toDouble() + 10;
+        if (!(laser >= 10000 && laser <= 15000)) return no(why, "check signal: no usable laser wavenumber");
+        return validate(s, why) && (pq == checkSignalRequest(s, laser) || no(why, "not the allowed check-signal request"));
+    }
     s.delayMeasure = v["DLY"].toInt();
     s.delayDevice = v["DEL"].toInt();
     s.resolution = v["RES"].toDouble();
@@ -189,11 +211,11 @@ bool checkRequest(const QString& pq, QString* why, bool operatorAbort) {
     // pages: every one is linked from the bench's own first page
     static const QSet<QString> pages = {"/opuslinks.htm", "/cfg.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm",
                                         "/datafile.htm"};
-    if (pages.contains(pq) || pq == "/cmd.htm?WRK=8&BRK=2") return true;
+    if (pages.contains(pq) || pq == "/cmd.htm?WRK=8&BRK=2" || pq == checkSignalEnd()) return true;
     if (pq == "/cmd.htm?WRK=8&BRK=1") return operatorAbort || no(why, "Abort (BRK=1) only on the operator's explicit Abort");
     static const QRegularExpression reg("^/cfg\\.htm\\?UTC=\\d{9,11}&TIZ=-?\\d{1,5}&DAL=0&IAM=LIBREIR$");
     if (reg.match(pq).hasMatch() || (pq.startsWith('/') && resultName(pq.mid(1)))) return true;
-    if (pq.startsWith("/cmd.htm?WRK=1&")) return checkMeasure(pq, why);
+    if (pq.startsWith("/cmd.htm?WRK=1&") || pq.startsWith("/cmd.htm?WRK=3&")) return checkMeasure(pq, why);
     return no(why, "not on the list of allowed requests");
 }
 

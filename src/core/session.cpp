@@ -60,7 +60,7 @@ Session::Session(const QString& dataRoot, QObject* parent) : QObject(parent) {
 Session::~Session() {
     m_stop = true;
     m_worker->quit();
-    m_worker->wait(5000);
+    m_worker->wait(25000);   // a run is stopped, its files are fetched and Check signal is closed: some seconds
 }
 
 bool Session::isConnected() const {
@@ -1114,7 +1114,9 @@ QJsonObject Session::cmdFilmCheck() {
     if (!m_driver->hasFilmCheck()) return err("no built-in polystyrene film on this bench");
     if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(false);
     startJob("film_check", [this](QString* e) {
-        const ScanSettings base = m_driver->defaults();
+        ScanSettings base = m_driver->defaults();
+        base.low = 400;   // the whole film, whatever the usual method shows
+        base.high = 4000;
         const FtOptions fine{8, QStringLiteral("boxcar")};   // positions and resolution (filmcheck.h)
         Spectrum sc[2], sharp[2];   // the empty beam, the film: as measured, and with close points
         QByteArray file[2];
@@ -1164,6 +1166,7 @@ QJsonObject Session::cmdFilmCheck() {
         QJsonObject report = film::check(close, result).toJson();
         report["time"] = sc[1].time.toString(Qt::ISODate);
         report["laser_wavenumber"] = sc[1].meta["laser_wavenumber"];
+        if (sc[1].meta.contains("laser_measured")) report["laser_measured"] = sc[1].meta["laser_measured"];
         const QString bgName = nextName("polystyrene_background");
         sc[0].title = bgName;
         if (!save("background", bgName, file[0], sc[0], Spectrum(), nullptr, e)) return false;

@@ -205,7 +205,9 @@ QByteArray toCsv(const QJsonObject& r) {
     b += "# A(2849.5)-A(2870): " + n(r["a_2850_2870"], 3) + " (limit " + n(r["min_a_2850_2870"], 2) + ")\n";
     b += "# A(1583)-A(1589): " + n(r["a_1583_1589"], 3) + " (limit " + n(r["min_a_1583_1589"], 2) + ")\n";
     b += "# noise 2050-2200 cm-1, RMS, %T: " + n(r["noise_percent_t"], 4) + " (limit " + n(r["max_noise_percent_t"], 2) + ")\n";
-    if (r.contains("laser_wavenumber")) b += "# laser wavenumber, cm-1: " + n(r["laser_wavenumber"], 3) + "\n";
+    if (r.contains("laser_measured")) b += "# Laser wavenumber measured with the scans, cm-1: " + n(r["laser_measured"], 3) + "\n";
+    if (r.contains("laser_wavenumber"))
+        b += QByteArray(r.contains("laser_measured") ? "# nominal laser wavenumber, cm-1: " : "# laser wavenumber, cm-1: ") + n(r["laser_wavenumber"], 3) + "\n";
     b += "reference_cm-1,reference_uncertainty_cm-1,measured_cm-1,shift_cm-1\n";
     for (const QJsonValue& v : r["bands"].toArray()) {
         const QJsonObject o = v.toObject();

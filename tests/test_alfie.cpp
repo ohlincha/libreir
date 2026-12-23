@@ -33,11 +33,17 @@ public:
     using SimHttpTransport::SimHttpTransport;
     bool get(const QString& pq, QByteArray* body, QString* type, int timeoutMs, QString* error) override {
         sent << pq;
+        if (fails && fails(pq)) {
+            *error = "no answer from the test";
+            return false;
+        }
         const bool ok = SimHttpTransport::get(pq, body, type, timeoutMs, error);
         if (change) change(pq, body);
         return ok;
     }
     QStringList sent;
+    int lost = 0;
+    std::function<bool(const QString&)> fails;
     std::function<void(const QString&, QByteArray*)> change;
 };
 
@@ -117,12 +123,12 @@ private slots:
 
     void allowlist() {
         QString why;
-        for (const char* bad : {"/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=ITC%3d1", "/cmd.htm?WRK=8&ABP=-1", "/cmd.htm?WRK=8&BRK=1",
+        for (const char* bad : {"/cmd.htm?WRK=8&UNI=VAC%3d4", "/cmd.htm?WRK=8&UNI=ITC%3d1", "/cmd.htm?WRK=8&ABP=-999802", "/cmd.htm?WRK=8&BRK=1",
                                 "/cmd.htm?WRK=8&UNI=MOT56%3d1", "/upload.htm", "/cfg.htm?UTC=1796112536&TIZ=3600&DAL=0&IAM=DCG9YQ4J",
                                 "/../w1.0", "/w1.0?x=1", "/cmd.htm?WRK=1&UWN=1"})
             QVERIFY2(!harry::checkRequest(bad, &why, false, M::Alfie), bad);
         for (const char* good : {"/opuslinks.htm", "/cfg.htm", "/msg.htm", "/opt_comp.htm", "/diag.htm", "/stat.htm", "/datafile.htm",
-                                 "/cmd.htm?WRK=8&BRK=2", "/w123.0"})
+                                 "/cmd.htm?WRK=8&BRK=2", "/cmd.htm?WRK=8&ABP=-1", "/w123.0"})
             QVERIFY2(harry::checkRequest(good, &why, false, M::Alfie), good);
         QVERIFY(harry::checkRequest("/cmd.htm?WRK=8&BRK=1", &why, true, M::Alfie));
         QVERIFY(harry::checkRequest(alfie::registerRequest(1796112536, -3600), &why, false, M::Alfie));
@@ -511,6 +517,106 @@ private slots:
         QVERIFY(!s.state()["capabilities"].toObject()["direct_command"].toBool());
     }
 
+    void checkSignalRequest() {   // as recorded from the original software (names left empty)
+        ScanSettings s = harry::defaults(M::Alfie);
+        const QString q = alfie::checkSignalRequest(s, 11615.305517);
+        QCOMPARE(q, QString("/cmd.htm?WRK=3&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=10.452157&SRC=101&HPF=1&BMS=1"
+                            "&DTC=0xFE60&VEL=7.5&AQM=DD&HFW=11605.305517&LFW=10.000000&SON=0&PGN=1&OPF=0&CMA=0&COR=0&CHN=1&SOT=0"
+                            "&NSS=1&RDX=42&FSS=0&REP=1"));
+        QString why;
+        QVERIFY2(harry::checkRequest(q, &why, false, M::Alfie), qPrintable(why));
+        s.filter = 1;
+        s.highPass = 0;
+        QVERIFY(harry::checkRequest(alfie::checkSignalRequest(s, 11615.305517), &why, false, M::Alfie));
+        for (const auto& [from, to] : {std::pair<const char*, const char*>{"NSS=1&", "NSS=2&"}, {"FSS=0", "FSS=1"}, {"HFW=11605", "HFW=15605"},
+                                       {"OPF=0", "OPF=7"}, {"RES=10.452157", "RES=4.000000"}, {"&REP=1", "&REP=1&APT=1"}})
+            QVERIFY2(!harry::checkRequest(QString(q).replace(from, to), &why, false, M::Alfie), from);
+        QVERIFY(!harry::checkRequest(q, &why, false, M::Harry) && !harry::checkRequest(q, &why, false, M::Selene));
+    }
+
+    // every way out of Check signal: the bench idle, no file left, the closing command last, never Abort
+    void checkSignal() {
+        const QString end = "/cmd.htm?WRK=8&ABP=-1";
+        for (const QString& way : {"count", "stop", "early", "lost", "text", "refused", "spoiled"}) {
+            auto sim = std::make_shared<HarrySimulator>(M::Alfie);
+            sim->setTimeScale(way == "early" ? 2 : 0.05);
+            Wire io(sim);
+            HarryDriver d(&io, M::Alfie);
+            QJsonObject id;
+            QString e;
+            QVERIFY(d.connectBench(&id, &e));
+            io.sent.clear();
+            std::atomic_bool stop{false};
+            int n = 0;
+            io.change = [&](const QString& pq, QByteArray* b) {
+                const bool file = pq.startsWith("/A") && b->size() > 5000;
+                if (way == "early" && pq.contains("WRK=3")) stop = true;
+                if (way == "text" && file) *b = "not a file";
+                if (way == "spoiled" && file) b->replace(b->size() / 2, 20000, QByteArray(20000, '\0'));
+            };
+            if (way == "refused") io.fails = [](const QString& pq) { return pq.contains("WRK=3"); };
+            if (way == "lost") io.fails = [&](const QString& pq) { return pq == "/stat.htm" && n == 1 && ++io.lost <= 3; };
+            double peak = 0;
+            const bool good = d.checkSignal(harry::defaults(M::Alfie), [&](const Spectrum& sc, double p, int) {
+                ++n;
+                peak = p;
+                QCOMPARE(sc.meta["laser_wavenumber"].toDouble(), alfie::kSimLaser);
+                if (way == "stop" && n == 2) stop = true;
+            }, stop, way == "count" ? 3 : 0, &e);
+            QVERIFY2(good == (way == "count" || way == "stop" || way == "early"), qPrintable(way + ": " + e));
+            QCOMPARE(n, way == "count" ? 3 : way == "stop" ? 2 : way == "lost" ? 1 : 0);
+            if (n) QVERIFY2(peak > 5000 && peak < 32768, qPrintable(QString::number(peak)));
+            QCOMPARE(io.sent.last(), end);
+            QCOMPARE(io.sent.count(end), 1);
+            for (const QString& pq : io.sent) QVERIFY(!pq.contains("BRK=1") && !pq.contains("ABP=-9"));
+            QCOMPARE(io.sent.filter("BRK=2").size(), way == "early" ? 1 : 0);
+            BenchStatus st;
+            QVERIFY(d.status(&st, &e));
+            QVERIFY2(st.state == "IDL" && st.resultFiles.isEmpty(), qPrintable(way));
+        }
+    }
+
+    void checkSignalThenMeasure() {   // the session: stopped, closed while it runs, and a measurement after it
+        QTemporaryDir dir;
+        {
+            Session s(dir.path());
+            connectSim(s);
+            job(s, {{"cmd", "check_signal"}, {"count", 2}});
+            QCOMPARE(s.state()["shown"].toString(), QString("check"));
+            QVERIFY(s.background().isEmpty());
+            job(s, {{"cmd", "background"}});
+            QVERIFY(s.handle({{"cmd", "check_signal"}})["ok"].toBool());
+        }   // closed: must not hang or fall over
+    }
+
+    void realPreviews() {   // previews recorded from the real bench, when they are on this computer
+        const QString dir = qEnvironmentVariable("LIBREIR_ALFIE_PREVIEWS");
+        if (dir.isEmpty()) QSKIP("LIBREIR_ALFIE_PREVIEWS not set");
+        QString e;
+        int n = 0;
+        for (const QFileInfo& i : QDir(dir).entryInfoList({"A*.0"}, QDir::Files, QDir::Name)) {
+            QFile f(i.filePath());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray b = f.readAll();
+            if (!alfie::isScan(b)) continue;
+            alfie::RawScan r;
+            QVERIFY2(alfie::readScan(b, &r, &e), qPrintable(e));
+            alfie::ScanSum sum(alfie::kCheckResolution);
+            QVERIFY2(sum.add(r, &e), qPrintable(i.fileName() + ": " + e));
+            SpecFile settings;
+            SpecBlock ins;
+            ins.type = specfile::kInstrument;
+            ins.isParams = true;
+            ins.params["LWN"] = 11615.305517;
+            settings.blocks = {ins};
+            const SpecFile out = sum.file(settings);
+            const double low = 32768 * out.param("MNY", specfile::kSampleIfgParams).toDouble();
+            if (++n <= 2) qInfo() << i.fileName() << "peak" << low << "at" << sum.center(0) << "laser" << sum.laser();
+            QVERIFY2(low < -17000 && low > -19000, qPrintable(QString::number(low)));   // (the original software's numbers are 1.26 times these)
+        }
+        QVERIFY(n > 10);
+    }
+
     void strictSimulator() {
         HarrySimulator sim(M::Alfie);
         QString type;
@@ -553,12 +659,14 @@ private slots:
         connectSim(s);
         const QJsonObject st = s.state(), cap = st["capabilities"].toObject();
         QCOMPARE(st["instrument"].toString(), alfie::kKey);
-        QVERIFY(!cap["vacuum"].toBool() && !cap["check_signal"].toBool() && !cap["microscope"].toBool());
+        QVERIFY(!cap["vacuum"].toBool() && cap["check_signal"].toBool() && !cap["microscope"].toBool());
         QVERIFY(cap["film_check"].toBool());
         QCOMPARE(cap["resolutions"].toArray().size(), harry::resolutions(M::Alfie).size());
         QVERIFY(!cap["choices"].toObject().contains("APT") && !cap["choices"].toObject().contains("GNS"));
         // the window sends every field it has: what the bench does not have is left out, not refused
-        const QJsonObject r = s.handle({{"cmd", "set"}, {"resolution", 2}, {"scans", 4}, {"aperture_um", 4000}, {"velocity", 7.5},
+        const QJsonObject own = st["settings"].toObject();   // the bench's transmission method
+        QVERIFY(own["resolution"].toDouble() == 4 && own["scans"].toInt() == 16 && own["low"].toDouble() == 700 && own["high"].toDouble() == 4000);
+        const QJsonObject r = s.handle({{"cmd", "set"}, {"low", 400}, {"resolution", 2}, {"scans", 4}, {"aperture_um", 4000}, {"velocity", 7.5},
                                         {"low_pass", ""}, {"gain_sample", 0}, {"live_view", true}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QCOMPARE(r["settings"].toObject()["aperture_um"].toInt(), 0);
@@ -594,6 +702,10 @@ private slots:
         QCOMPARE(r["bands"].toArray().size(), film::references().size());
         QVERIFY2(r["level"].toString() == "green", QJsonDocument(r).toJson());
         QVERIFY(std::abs(r["largest_shift"].toDouble()) < 0.4);
+        QCOMPARE(r["laser_wavenumber"].toDouble(), alfie::kSimLaser);   // nominal
+        QVERIFY(std::abs(r["laser_measured"].toDouble() - alfie::kSimLaser - 4.3) < 0.05);
+        QVERIFY(film::toCsv(r).contains("Laser wavenumber measured"));
+        QCOMPARE(s.state()["settings"].toObject()["low"].toDouble(), 700.0);
         // the operator's background and settings are as they were; the film is shown with its own background
         QCOMPARE(s.background().y, mine.y);
         QCOMPARE(s.state()["settings"].toObject()["resolution"].toDouble(), 8.0);
