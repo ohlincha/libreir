@@ -2036,7 +2036,7 @@ void MainWindow::refresh() {
     m_abort->setVisible(measuring);   // in place of Clear while a measurement runs
     m_clear->setVisible(!measuring);
     m_check->setEnabled(connected && (!busy || job == "check_signal"));
-    m_check->setText(job == "check_signal" ? QStringLiteral("Stop check signal") : QStringLiteral("Check signal"));
+    m_check->setText(job == "check_signal" ? QStringLiteral("Stop check") : QStringLiteral("Check signal"));
     m_advBtn->setEnabled(!busy);
     // settings and estimate (recorded: 8.41 s for 10 scans at 4 cm-1)
     const QJsonObject s = st["settings"].toObject();
