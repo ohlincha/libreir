@@ -56,6 +56,27 @@ class TestAlfie : public QObject {
     }
 
 private slots:
+    void tremblingMirror() {   // fringes that come (almost) exactly three samples after the last one are not lost
+        alfie::RawScan r;
+        r.number = 0;
+        const int n = 6000;
+        double next = 1.3, last = 0.3;
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            if (i >= next) {
+                last = next;
+                ++k;
+                // 3 + 2e-4 (a change of 50000), in the middle one of exactly 3
+                next += k == 1000 ? 3.0 : k > 900 && k < 1100 ? 3.0002 : 2.88;
+            }
+            r.stamp << qint32(std::fmod(last, 1.0) * (1 << 28));
+            r.signal << std::sin(i * 0.3);
+        }
+        alfie::Sweep w;
+        QString e;
+        QVERIFY2(alfie::resample(r, &w, &e), qPrintable(e));
+        QVERIFY2(w.last - w.first > 2 * (k - 5), qPrintable(QStringLiteral("%1 of %2").arg(w.last - w.first).arg(2 * k)));
+    }
     void request() {
         const ScanSettings s = harry::defaults(M::Alfie);
         QString why;
@@ -344,7 +365,14 @@ private slots:
         if (dir.isEmpty()) QSKIP("LIBREIR_ALFIE_SCANS not set");
         QString e;
         SpecFile settings;
-        alfie::ScanSum sum(4), single[2] = {alfie::ScanSum(4), alfie::ScanSum(4)};
+        double res = 4;
+        for (const QFileInfo& i : QDir(dir).entryInfoList({"W*.0"}, QDir::Files, QDir::Name)) {
+            QFile f(i.filePath());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            if (const QByteArray b = f.readAll(); !alfie::isScan(b) && parseSpecFile(b, &settings, &e))
+                res = settings.param("RES", specfile::kAcquisition).toDouble();
+        }
+        alfie::ScanSum sum(res), single[2] = {alfie::ScanSum(res), alfie::ScanSum(res)};
         for (const QFileInfo& i : QDir(dir).entryInfoList({"W*.0"}, QDir::Files, QDir::Name)) {
             QFile f(i.filePath());
             QVERIFY(f.open(QIODevice::ReadOnly));
@@ -367,6 +395,8 @@ private slots:
             return sc;
         };
         const Spectrum fine = spectrum(sum, 8);
+        if (QFile out(qEnvironmentVariable("LIBREIR_ALFIE_OUT")); !out.fileName().isEmpty() && out.open(QIODevice::WriteOnly))
+            for (int i = 0; i < fine.size(); ++i) out.write(QStringLiteral("%1,%2\n").arg(fine.x[i], 0, 'f', 4).arg(fine.y[i], 0, 'g', 8).toLatin1());
         QVERIFY(!fine.isEmpty());
         auto dip = [&](double lo, double hi) {   // the deepest point under a straight line between the ends
             QVector<int> k;
@@ -389,6 +419,7 @@ private slots:
         for (int i = 0; i + 1 < r.size(); ++i) q += std::pow(r[i + 1] - r[i], 2), m += r[i], ++n;
         qInfo() << "water" << water << water2 << "CO2" << co2 << "100 % line" << 100 * m / n << "noise %" << 100 * std::sqrt(q / n / 2);
         QVERIFY(sum.laser() > settings.param("LWN").toDouble() + 1);   // the laser as measured, not the nominal one
+        if (res != 4) return;   // the lines are resolved differently
         QVERIFY(std::abs(water - 1653.3) < 0.5);
         QVERIFY(co2 > 667.2 && co2 < 669);   // the Q branch runs up from 667.4: its deepest point lies a little higher at 4 cm-1
         QVERIFY(std::abs(m / n - 1) < 0.02 && std::sqrt(q / n / 2) < 0.001);

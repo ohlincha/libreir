@@ -92,6 +92,8 @@ the same share of the path (inferred).
 **The laser wavenumber comes from the scans themselves** (`ALW`, their mean; measured by the bench, 11619.63 on 2026-12-23). The settings file's
 `LWN` (11615.31) is nominal: with it all bands lay 0.043 % low (polystyrene, and water vapour against HITRAN). Without `ALW`: `LWN`, or the stored
 calibration 2 (`cfg.htm`); never Harry's.
+The original software does the same but keeps the nominal value in its files: it puts the points on the grid of `LWN` (water lines in a background it
+saved are right within 0.1 cm-1 with `LWN`). So do we: all spectra have the same points.
 The raw scans are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).
 
 ## Diagnostics

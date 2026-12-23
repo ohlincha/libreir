@@ -17,7 +17,9 @@ static bool fail(QString* e, const QString& m) {
 
 static constexpr quint32 kScan = 0x1800007, kScanParams = 0x1800017;
 static constexpr double kTick = double(1 << 28);       // time stamps: this many to a sample
-static constexpr qint64 kNewFringe = 3000000;          // a smaller change of the stamp is not a new fringe (1 or 16384, seen)
+// A smaller change of the stamp is not a new fringe: 1, 16383 to 16385 seen between fringes. When the mirror trembles, a
+// fringe can come almost exactly three samples after the last: changes from 33000 up are real (208 scans, 2026-12-23).
+static constexpr qint64 kNewFringe = 24576;
 static constexpr int kMaxPoints = 4000000, kRefHalf = 256;
 
 static quint32 u32(const QByteArray& b, qsizetype at) {
@@ -76,28 +78,64 @@ bool readScan(const QByteArray& b, RawScan* out, QString* error) {
     return true;
 }
 
+// The values y `times` finer (band limited; the real part counts). The transform is a power of two long: the gap between
+// end and start is bridged by a straight line.
+static QVector<cplx> finer(const QVector<double>& y, int times) {
+    const int n = int(y.size());
+    int m = 1;
+    while (m < n + 64) m <<= 1;
+    QVector<cplx> a(m);
+    const double y0 = y[0], y1 = y[n - 1];
+    for (int i = 0; i < m; ++i) a[i] = i < n ? y[i] : y1 + (y0 - y1) * (i - n + 1) / double(m - n + 1);
+    fft(a);
+    QVector<cplx> f(m * times, cplx(0));   // conjugated, so that the forward transform goes back; positive frequencies twice
+    f[0] = a[0].real() / m;
+    for (int k = 1; k < m / 2; ++k) f[k] = 2.0 * std::conj(a[k]) / double(m);
+    fft(f);
+    return f;
+}
+
+constexpr int kSpare = 80;   // points at each end, for moving them by up to 0.3 % (21000 at 0.5 cm-1 need 63)
+
+// Points half a fringe of the laser as measured apart -> half a fringe of the nominal laser apart, about the centre
+// (ratio: measured / nominal wavenumber). A few points shorter at each end.
+static QVector<double> onGrid(const QVector<double>& y, double ratio) {
+    constexpr int kFiner = 64;
+    const QVector<cplx> f = finer(y, kFiner);
+    const int side = int(y.size() / 2), keep = side - kSpare;
+    QVector<double> out(2 * keep + 1);
+    for (int i = -keep; i <= keep; ++i) {
+        const double p = (side + i * ratio) * kFiner;
+        const int at = int(p);
+        out[i + keep] = f[at].real() + (p - at) * (f[at + 1].real() - f[at].real());
+    }
+    return out;
+}
+
 bool resample(const RawScan& scan, Sweep* out, QString* error) {
     const int n = int(scan.signal.size());
     QVector<double> t;   // the laser fringes, in samples
     t.reserve(n / 2);
     for (int i = 1; i < n; ++i)
         if (std::abs(qint64(scan.stamp[i]) - scan.stamp[i - 1]) > kNewFringe) t << i + scan.stamp[i] / kTick;
+    // exactly three samples: no change at all, one fringe seems to be missing. It is halfway
+    if (t.size() > 200) {
+        QVector<double> gap(t.size() - 1);
+        for (int k = 0; k < gap.size(); ++k) gap[k] = t[k + 1] - t[k];
+        std::nth_element(gap.begin(), gap.begin() + gap.size() / 2, gap.end());
+        const double usual = gap[gap.size() / 2];
+        int filled = 0;
+        for (int k = 0; k + 1 < t.size() && filled < 4; ++k)
+            if (const double d = t[k + 1] - t[k]; std::abs(d - 6) < 0.05 && std::abs(d - 2 * usual) < 0.25 * usual) {
+                t.insert(k + 1, (t[k] + t[k + 1]) / 2);
+                ++filled;
+            }
+    }
     const int fringes = int(t.size());
     if (fringes < 200) return fail(error, QStringLiteral("the scan has too few laser fringes (%1)").arg(fringes));
 
-    // the signal 16 times finer (band limited), then linear between those points. The transform is a power of two long:
-    // the gap between end and start is bridged by a straight line, far from the part that is used
     constexpr int kFiner = 16;
-    int m = 1;
-    while (m < n + 64) m <<= 1;
-    QVector<cplx> a(m);
-    const double y0 = scan.signal[0], y1 = scan.signal[n - 1];
-    for (int i = 0; i < m; ++i) a[i] = i < n ? scan.signal[i] : y1 + (y0 - y1) * (i - n + 1) / double(m - n + 1);
-    fft(a);
-    QVector<cplx> f(m * kFiner, cplx(0));   // conjugated, so that the forward transform goes back; positive frequencies twice
-    f[0] = a[0].real() / m;
-    for (int k = 1; k < m / 2; ++k) f[k] = 2.0 * std::conj(a[k]) / double(m);
-    fft(f);
+    const QVector<cplx> f = finer(scan.signal, kFiner);
     auto at = [&](double time) {
         const double p = std::clamp(time, 0.0, n - 1.0) * kFiner;
         const int i = int(p);
@@ -166,8 +204,8 @@ bool ScanSum::add(const RawScan& scan, QString* error) {
     const int room = std::min(c - w.first, w.last - c);
     if (!m_side) {
         // the bench may turn a little earlier than at 4 cm-1: down to 80 % of the usual length, else it is not this scan
-        const int side = room >= m_want ? m_want : room - 64;
-        if (side < 0.8 * m_want || side < 128)
+        const int side = room >= m_want + kSpare ? m_want + kSpare : room - 64;
+        if (side < 0.8 * m_want + kSpare || side < 128 + kSpare)
             return fail(error, QStringLiteral("the scan is too short: %1 points beside the centre, %2 expected").arg(room).arg(m_want));
         m_side = side;
     }
@@ -189,13 +227,17 @@ bool ScanSum::add(const RawScan& scan, QString* error) {
     return true;
 }
 
+int ScanSum::side() const { return m_side ? m_side - kSpare : 0; }
+
 SpecFile ScanSum::file(const SpecFile& instrument) const {
+    const double nominal = instrument.param("LWN").toDouble();
+    const double ratio = laser() > 0 && nominal > 0 && std::abs(laser() / nominal - 1) < 0.003 ? laser() / nominal : 1;
     SpecBlock d, p;
     d.type = specfile::kSampleIfg;
     double top = -1e300, low = 1e300;
     for (int dir = 0; dir < 2; ++dir) {
         if (!m_n[dir]) continue;
-        for (double v : m_sum[dir]) {
+        for (double v : onGrid(m_sum[dir], ratio)) {
             v /= m_n[dir] * 2147483648.0;   // of the converter's full range
             d.data << float(v);
             top = std::max(top, v);
@@ -216,8 +258,7 @@ SpecFile ScanSum::file(const SpecFile& instrument) const {
         return b;
     };
     SpecBlock ins = block(specfile::kInstrument), acq = block(specfile::kAcquisition);
-    const double nominal = instrument.param("LWN").toDouble();   // its own stored value, or the laser as measured
-    ins.params["LWN"] = laser() > 0 && std::abs(laser() / nominal - 1) < 0.003 ? laser() : nominal;
+    ins.params["LWN"] = nominal;
     ins.params["HFL"] = ins.params["LWN"];   // two points to a fringe
     ins.params["LFL"] = 0.0;
     ins.params["ASS"] = scans();

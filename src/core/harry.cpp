@@ -1172,7 +1172,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     sc->meta["result_file"] = firstScan;
     sc->meta["resolution"] = s.resolution;
     sc->meta["scans"] = n;
-    sc->meta["laser_nominal"] = settings.param("LWN").toDouble();
+    if (sum.laser() > 0) sc->meta["laser_measured"] = sum.laser();
     if (n < numbers.size()) sc->meta["scans_left_out"] = int(numbers.size()) - n;
     if (s.minutes > 0) sc->meta["minutes"] = s.minutes;
     if (stoppedEarly) sc->meta["stopped_early"] = true;
@@ -1501,7 +1501,7 @@ QByteArray HarrySimulator::scanFile(const QString& name) {
     const SimScan scan = m_scanFiles.take(name);
     const int fileNo = name.mid(1).section('.', 0, 0).toInt();
     const QUrlQuery q(scan.query);
-    const double lwn = alfie::kSimLaser;
+    const double lwn = alfie::kSimLaser + 4.3 + 0.004 * (fileNo % 5);   // the laser as it is; the nominal one in the settings
     const QDateTime clock = QDateTime::currentDateTime();
     const QString date = clock.toString("dd/MM/yyyy"),
                   time = clock.toString("HH:mm:ss.zzz") + QStringLiteral(" (UTC+%1)").arg(clock.offsetFromUtc() / 3600);
@@ -1512,7 +1512,7 @@ QByteArray HarrySimulator::scanFile(const QString& name) {
         acq.type = specfile::kAcquisition;
         opt.type = specfile::kOptics;
         ins.isParams = acq.isParams = opt.isParams = true;
-        ins.params = {{"LWN", lwn - 4.3}, {"RSN", fileNo}, {"INS", alfie::kName}, {"SRN", m_serial}, {"FOC", 33.0}, {"ABP", 999802}, {"HUM", 14}};
+        ins.params = {{"LWN", alfie::kSimLaser}, {"RSN", fileNo}, {"INS", alfie::kName}, {"SRN", m_serial}, {"FOC", 33.0}, {"ABP", 999802}, {"HUM", 14}};
         acq.params = {{"AQM", QStringLiteral("DD")}, {"CMA", q.queryItemValue("CMA").toInt()}, {"HFW", 8000.0}, {"LFW", 0.0},
                       {"RES", scan.resolution}, {"NSS", q.queryItemValue("NSS").toInt()}, {"DLY", q.queryItemValue("DLY").toInt()},
                       {"DEL", q.queryItemValue("DEL").toInt()}};

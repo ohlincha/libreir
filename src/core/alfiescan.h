@@ -46,9 +46,10 @@ public:
     bool add(const RawScan& scan, QString* error);
     int scans() const { return m_n[0] + m_n[1]; }
     int count(int direction) const { return m_n[direction]; }
-    int side() const { return m_side; }
+    int side() const;   // points beside the centre in file()
     // One file with the averages. instrument: the bench's last small file (parameters only) or what is known without it;
-    // it must hold LWN, which is replaced by the mean of the scans' own laser wavenumbers if they give one.
+    // it must hold LWN. The points are put half a fringe of that nominal laser apart, with the laser wavenumber the scans
+    // give: so all spectra have the same points, whatever the laser does, as those of the bench's original software.
     double laser() const { return m_lasers ? m_laser / m_lasers : 0; }
     SpecFile file(const SpecFile& instrument) const;
 
