@@ -1133,7 +1133,8 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     qint64 last = 0, stoppedAt = 0, firstAt = -1, newestAt = 0, idleSince = -1;   // last: when something new came
     int badStatus = 0, highest = -1;
     double sweepSeconds = 0, clock = 0;   // clock: from the first to the last sweep, by the bench's own times
-    QTime firstTime;
+    QTime firstTime, lastTime;
+    int lowest = 1 << 30;
     QSet<QString> finished;   // listed when the bench was told to stop: they count
     auto sendStop = [&] {   // BRK=2, once (again when it did not get through)
         if (stopSent) return true;
@@ -1226,8 +1227,9 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
             if (scan.rate > 0) sweepSeconds = scan.signal.size() / scan.rate;
             newestAt = t.elapsed();
             if (const QTime at = QTime::fromString(scan.time.left(12), "HH:mm:ss.zzz"); at.isValid()) {
-                if (!firstTime.isValid()) firstTime = at;
-                const double d = firstTime.msecsTo(at) / 1000.0;
+                if (scan.number < lowest) lowest = scan.number, firstTime = at;   // (one fetched again may come later)
+                if (scan.number == highest) lastTime = at;
+                const double d = firstTime.msecsTo(lastTime.isValid() ? lastTime : at) / 1000.0;
                 clock = d < -43200 ? d + 86400 : d;
             }
             if (firstAt < 0) firstAt = t.elapsed(), firstScan = n;
