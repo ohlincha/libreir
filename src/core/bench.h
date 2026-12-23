@@ -58,6 +58,8 @@ public:
     // the bench's last pages, whole, for a report when something is not as expected (name -> bytes; empty: none kept)
     virtual QMap<QString, QByteArray> pages() const { return {}; }
     virtual void forgetPages() {}
+    virtual void setMemory(const QString&) {}          // the file in which runs not brought to rest are remembered
+    virtual QString takeNotice() { return {}; }        // for the operator, once
     virtual QMap<QString, QByteArray> takeScans() { return {}; }   // the last run's raw scans, for a bench that gives them singly
     virtual QStringList unusedSettings() const {
         return {"sample_position", "background_position", "gain_switch", "gain_switch_width", "phase_correction", "channel"};
@@ -109,6 +111,8 @@ public:
     bool hasFilmCheck() const override { return m_driver->hasFilm(); }
     QMap<QString, QByteArray> pages() const override { return m_driver->pages(); }
     void forgetPages() override { m_driver->forgetPages(); }
+    void setMemory(const QString& file) override { if (!isSimulated()) m_driver->setMemory(file); }
+    QString takeNotice() override { return m_driver->takeNotice(); }
     QMap<QString, QByteArray> takeScans() override { return m_driver->takeScans(); }
     QStringList unusedSettings() const override {
         if (m_model == BenchModel::Alfie) return alfie::unusedSettings();

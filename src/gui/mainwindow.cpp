@@ -203,6 +203,9 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
         else if (ok) message({});
         showSpectra();   // the readout still showed the progress after an abort
     });
+    connect(&m_session, &Session::event, this, [this](const QJsonObject& e) {
+        if (e["kind"].toString() == "notice") message(e["text"].toString(), false);
+    });
     auto* t = new QTimer(this);   // traffic log, ages
     connect(t, &QTimer::timeout, this, [this] {
         refresh();
@@ -662,13 +665,10 @@ QWidget* MainWindow::buildPanel() {
     mrow->addWidget(m_abort, 1);
     v->addLayout(mrow);
     m_check = ghost("Check signal");
-    m_check->setToolTip("Show one-scan previews of the signal until clicked again; nothing is saved.");
+    m_check->setToolTip("Show one-scan previews of the signal until Stop; nothing is saved.");
     connect(m_check, &QPushButton::clicked, this, [this] {
-        if (m_session.state()["job"].toString() == "check_signal") run({{"cmd", "stop"}});
-        else {
-            m_tabs->setCurrentIndex(0);
-            run({{"cmd", "check_signal"}});
-        }
+        m_tabs->setCurrentIndex(0);
+        run({{"cmd", "check_signal"}});
     });
     m_newBg = ghost("Measure background");
     m_newBg->setToolTip("Measure the empty beam (no sample).");
@@ -2035,8 +2035,7 @@ void MainWindow::refresh() {
     if (m_filmAct) m_filmAct->setVisible(connected && caps["film_check"].toBool());
     m_abort->setVisible(measuring);   // in place of Clear while a measurement runs
     m_clear->setVisible(!measuring);
-    m_check->setEnabled(connected && (!busy || job == "check_signal"));
-    m_check->setText(job == "check_signal" ? QStringLiteral("Stop check") : QStringLiteral("Check signal"));
+    m_check->setEnabled(connected && !busy);   // Stop is the one button that ends it
     m_advBtn->setEnabled(!busy);
     // settings and estimate (recorded: 8.41 s for 10 scans at 4 cm-1)
     const QJsonObject s = st["settings"].toObject();
@@ -2341,9 +2340,10 @@ void MainWindow::showSpectra() {
     m_title->setText(s.title);
     if (m_session.state()["shown"].toString() == "check") {
         const QJsonObject c = m_session.state()["check_signal"].toObject();
-        m_readout->setText(QStringLiteral("single channel · peak %1 at point %2 · preview %3")
+        m_readout->setText(QStringLiteral("single channel · peak %1%4 at point %2 · preview %3")
                                .arg(c["peak_amplitude"].toDouble(), 0, c["peak_amplitude"].toDouble() < 100 ? 'g' : 'f', c["peak_amplitude"].toDouble() < 100 ? 3 : 0)
-                               .arg(c["peak_point"].toInt()).arg(c["previews"].toInt()));
+                               .arg(c["peak_point"].toInt()).arg(c["previews"].toInt())
+                               .arg(s.meta.contains("peak_full_scale") ? QStringLiteral(" of %1").arg(s.meta["peak_full_scale"].toInt()) : QString()));
         return;
     }
     // with processing on, the y axis and the Processing chip say what is shown; the readout keeps to the baseline
@@ -2356,6 +2356,9 @@ void MainWindow::showSpectra() {
     if (raw) ro << "raw, baseline in amber";
     else if (s.meta.contains("baseline")) ro << "baseline corrected";
     if (!raw && s.ordinate == kPercentT && (pr.normalise != "none" || pr.derivative > 0)) ro << "normalise, derivative: A only";
+    const QString note = s.meta["note"].toString();   // what is not as asked for: first, and whole in the tip
+    if (!note.isEmpty()) ro.prepend("⚠ " + (note.size() > 60 ? note.left(58) + "…" : note));
+    m_readout->setToolTip(note);
     m_readout->setText(ro.join(" · "));
 }
 

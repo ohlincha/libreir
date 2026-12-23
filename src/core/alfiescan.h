@@ -48,6 +48,7 @@ public:
     int scans() const { return m_n[0] + m_n[1]; }
     int count(int direction) const { return m_n[direction]; }
     int center(int direction) const { return m_center[direction]; }   // of its first sweep, in half fringes
+    double peak(int direction) const { return m_n[direction] ? std::abs(m_sum[direction][m_side]) / m_n[direction] / 65536 : 0; }   // there; 32768: full scale
     int side() const;   // points beside the centre in file()
     // One file with the averages. instrument: the bench's last small file (parameters only) or what is known without it;
     // it must hold LWN. The points are put half a fringe of that nominal laser apart, with the laser wavenumber the scans
@@ -66,6 +67,9 @@ private:
     QVector<double> m_sum[2], m_ref[2];
     QString m_date, m_time;
 };
+
+// Such a file with only `side` points kept beside each sweep's centre (fewer than it has); empty if that is not possible
+QByteArray shortened(const QByteArray& file, int side);
 
 // The laser wavenumber the bench's configuration page gives for its stored calibration 2 (ITC=2, the one every request
 // asks for): "*!2=11615.305517cm-1@*!1=...". 0: not given.

@@ -16,7 +16,7 @@ The pages and files name the instrument and its owner: they stay private.
 - The heading of every page is `<model> <serial> - <page name>` (Harry's: `<model> SN_<serial> <page name>`). Seen. LibreIR tells
   the two apart by it, before anything else is asked.
 - Plain `GET /cfg.htm` (without Harry's query) gives the whole page. Seen (a browser did it).
-- **LibreIR's connect reads only:** `opuslinks.htm`, `cfg.htm`, `msg.htm`, `opt_comp.htm`, `diag.htm`, then `stat.htm` for the status.
+- **LibreIR's connect reads only** (one exception: an unfinished run, below)**:** `opuslinks.htm`, `cfg.htm`, `msg.htm`, `opt_comp.htm`, `diag.htm`, then `stat.htm` for the status.
   No command, and not Harry's `ITC=1`. It stops if the model's lists are not the ones below, or if the page says that the
   original software is connected from another computer (`OPAC` Yes and `MSTR` not Yes; inferred from their captions).
 - **Before the first measurement** of a connection: `cfg.htm?UTC=<s>&TIZ=<s>&DAL=0&IAM=LIBREIR`. It sets the bench's clock and names
@@ -74,6 +74,12 @@ with its own `DLY` (0; the original software 5) and the names left empty.
 - **The order of a run** (recorded): the request; each file as it comes; after the last one wanted `BRK=2`; then one more small file (572 bytes)
   with the settings only, among them the laser wavenumber. One number in between is skipped: its name is taken from `stat.htm`, never computed.
   The bench is idle within 3 s of the Stop. Seen.
+- **A run is noted before its request** (model and serial number, in `unfinished-runs.txt` of the data folder) and struck out when the
+  bench is idle with no file listed. At the next connection to the same bench, or before the next run, LibreIR first sends Stop if it is
+  not idle, fetches what is listed, and says so. This is the only case in which connecting sends a command.
+- After any failed request `opuslinks.htm` is read again before anything else is sent: Harry has the same address.
+- All the cleaning up after a run has one deadline (60 s).
+- Scans listed when Stop is sent count; a single one is a result. Scans missing in the bench's numbers (NSN) are reported.
 - LibreIR fetches files left from an earlier run before it starts, and everything still listed at the end.
 - The words of the bench's answer to a measure request are unknown: whether it starts decides, not the text.
 
@@ -109,7 +115,7 @@ Five real scans give the same water lines, to one grid point (1.4 cm-1), as spec
 the same share of the path (inferred).
 **The laser wavenumber comes from the scans themselves** (`ALW`, their mean; measured by the bench, 11619.63 on 2026-12-23). The settings file's
 `LWN` (11615.31) is nominal: with it all bands lay 0.043 % low (polystyrene, and water vapour against HITRAN). Without `ALW`: `LWN`, or the stored
-calibration 2 (`cfg.htm`); never Harry's.
+calibration 2 (`cfg.htm`), never Harry's, and the result says so (`ALW` 0 in the file we write).
 The original software does the same but keeps the nominal value in its files: it puts the points on the grid of `LWN` (water lines in a background it
 saved are right within 0.1 cm-1 with `LWN`). So do we: all spectra have the same points.
 The raw scans (the first 300 of a run) are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).

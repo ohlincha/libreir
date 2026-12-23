@@ -18,6 +18,7 @@
 #include "core/specfile.h"
 #include "core/spectrum.h"
 
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QMutex>
@@ -208,6 +209,10 @@ public:
     bool hasFilm() const { return m_film; }        // Alfie: polystyrene in its filter list
     // Alfie: the scans of the last run as the bench gave them (name -> bytes), once
     QMap<QString, QByteArray> takeScans() { return std::exchange(m_scans, {}); }
+    // Alfie: where runs that were not brought to rest are remembered, by model and serial number, also after the program
+    // was closed (a line for each bench; "": only as long as this object lives)
+    void setMemory(const QString& file) { m_memory = file; }
+    QString takeNotice() { return std::exchange(m_notice, {}); }   // for the operator: what was put right, once
     void forgetPages() { m_pages.clear(); }   // once saved: a result among them belongs to who measured it
 
 private:
@@ -223,6 +228,22 @@ private:
     bool previewScan(const QString& request, const std::atomic_bool& stop, QByteArray* scan, SpecFile* settings, QString* name,
                      QString* error);
     bool clearPlaces(QString* error);   // files left from an earlier run
+    // A run that may still go on, or have files on the bench: noted before its request, struck out only at rest
+    enum Unfinished { None, Measuring, Checking };
+    void remember(Unfinished u);
+    bool recover(QString* error);   // brings such a run to rest, before anything else
+    bool sameBench(QString* error);   // after a failed request: still the bench that was connected?
+    // All the cleaning up after a run shares one deadline; no request gets more time than is left of it
+    struct Cleanup {
+        Cleanup(HarryDriver* d, int ms) : driver(d), outer(d->m_deadline) { if (outer.isForever()) d->m_deadline.setRemainingTime(ms); }
+        ~Cleanup() { driver->m_deadline = outer; }
+        HarryDriver* driver;
+        QDeadlineTimer outer;
+    };
+    QDeadlineTimer m_deadline{QDeadlineTimer::Forever};
+    bool m_doubt = false, m_otherBench = false;   // a request failed since the bench last said who it is; another one answered
+    Unfinished m_unfinished = None;
+    QString m_memory, m_notice;
     bool settle(int stopAfterMs, bool unsure, bool keep, QString* error);
     void keepScans();
     void explainFailure(int errorsBefore, QString* error);   // Alfie: the bench's own pages after a failed run

@@ -60,7 +60,7 @@ Session::Session(const QString& dataRoot, QObject* parent) : QObject(parent) {
 Session::~Session() {
     m_stop = true;
     m_worker->quit();
-    m_worker->wait(120000);   // a run is stopped, its files fetched, Check signal closed: some seconds, longer when the link is dead
+    m_worker->wait();   // always: it uses what is destroyed next. A run is stopped and cleaned up, which has its own deadline
 }
 
 bool Session::isConnected() const {
@@ -497,7 +497,8 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
         if (measures && m_pollFails > 0) pollStatus();
         if (measures && m_pollFails > 0 && !m_wrongBench) e = "the link to the spectrometer was lost: check the cable, and that it is on";
         const bool good = !e.isEmpty() ? false : m_wrongBench && job != "connect" ? (e = kWrongBench, false) : work(&e);
-        QMetaObject::invokeMethod(this, [this, job, good, e] {
+        const QString notice = m_driver ? m_driver->takeNotice() : QString();
+        QMetaObject::invokeMethod(this, [this, job, good, e, notice] {
             {
                 QMutexLocker l(&m_mutex);
                 m_lastJob = job;
@@ -516,6 +517,7 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             if (job == "check_signal" && m_checkCount > 0)
                 emit event({{"kind", "check_signal"}, {"peak", m_checkPeak}, {"previews", m_checkCount}});
             emit jobFinished(job, good, e);
+            if (!notice.isEmpty()) emit event({{"kind", "notice"}, {"text", notice}});
             emit stateChanged();
             emit idle();
         });
@@ -545,7 +547,7 @@ void Session::pollStatus() {
     QString e;
     bool good = m_driver->status(&st, &e);
     // (an answer of another form after a lost link: ask who it is, too)
-    if (m_pollFails > 0 && (good || e.startsWith("unexpected status page"))) {   // the bench answers again: register again before polling on
+    if (m_pollFails > 0 && (good || e.startsWith("unexpected status page") || e.contains("expected spectrometer"))) {   // the bench answers again: register again before polling on
         QJsonObject id;
         good = m_driver->connectBench(&id, &e);
         m_wrongBench = !good && e.contains("expected spectrometer");   // benches share an address: a cable was moved
@@ -554,6 +556,8 @@ void Session::pollStatus() {
             const bool other = adoptBench(*m_driver, id);
             m_identity = id;
             bl.unlock();
+            if (const QString n = m_driver->takeNotice(); !n.isEmpty())
+                QMetaObject::invokeMethod(this, [this, n] { emit event({{"kind", "notice"}, {"text", n}}); });
             if (other) QMetaObject::invokeMethod(this, [this] { emit spectrumChanged(); });   // its background is gone
         }
         m_log.note(good ? QStringLiteral("link back: registered again") : "link back, registering failed: " + e);
@@ -629,6 +633,25 @@ bool Session::adoptBench(const Bench& bench, const QJsonObject& id) {
     return other;
 }
 
+// Background and sample with the same share of the mirror's path, else narrow bands do not divide out: the longer one is
+// computed again with the length of the shorter
+static bool sameLength(Spectrum* a, QByteArray* aFile, double aLow, double aHigh, Spectrum* b, QByteArray* bFile, double bLow,
+                       double bHigh, const FtOptions& ft, QString* error) {
+    const int la = a->meta["half_length"].toInt(), lb = b->meta["half_length"].toInt();
+    if (la <= 0 || lb <= 0 || la == lb) return true;
+    Spectrum* sc = la > lb ? a : b;
+    QByteArray* file = la > lb ? aFile : bFile;
+    const QByteArray cut = alfie::shortened(*file, std::min(la, lb));
+    Spectrum re;
+    if (cut.isEmpty()) return true;   // ratio refuses it, with the reason
+    if (!harry::singleChannelFromFile(cut, la > lb ? aLow : bLow, la > lb ? aHigh : bHigh, ft, &re, error)) return false;
+    sc->x = re.x;
+    sc->y = re.y;
+    sc->meta["half_length"] = std::min(la, lb);
+    *file = cut;
+    return true;
+}
+
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
@@ -638,6 +661,8 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     startJob("connect", [this, host, sim, scale, files](QString* e) {
         std::unique_ptr<Bench> drv = makeBench(host, scale, &m_log, files, e);
         if (!drv) return false;
+        QDir().mkpath(m_root);
+        drv->setMemory(m_root + "/unfinished-runs.txt");
         QJsonObject id;
         m_log.note("connecting to " + drv->describe());
         if (!drv->connectBench(&id, e)) {
@@ -1019,10 +1044,15 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 sc.meta["measured_on"] = m_benchLabel;
                 if (m_status.vacuumSample >= 0) sc.meta["sample_compartment"] = vacuumText(m_status.vacuumSample);
             }
-            Spectrum result;
+            Spectrum result, ownBg;
+            QByteArray ownBgFile;
             if (!isBackground) {
                 QMutexLocker l(&m_mutex);
-                if (!ratio(sc, m_background, m_ordinate, &result, e)) return false;
+                ownBg = m_background;
+                ownBgFile = m_bgFile;
+                if (!sameLength(&sc, &file, s.low, s.high, &ownBg, &ownBgFile, m_bgLow, m_bgHigh, ft, e) ||
+                    !ratio(sc, ownBg, m_ordinate, &result, e)) return false;
+                if (result.meta.contains("note")) sc.meta["note"] = result.meta["note"];
                 result.title = runName;
                 result.time = sc.time;
                 result.meta = sc.meta;
@@ -1056,8 +1086,8 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                     m_sampleFile = keepFile ? file : QByteArray();
                     m_sampleLow = s.low;
                     m_sampleHigh = s.high;
-                    m_resultBg = m_background;
-                    m_resultBgFile = m_bgFile;
+                    m_resultBg = ownBg;
+                    m_resultBgFile = ownBgFile;
                     m_resultBgLow = m_bgLow;
                     m_resultBgHigh = m_bgHigh;
                     m_shownKind = "sample";
@@ -1079,7 +1109,13 @@ void Session::savePages(Bench& bench, QString* error) {
     if (pages.isEmpty() || !error || *error == "stopped" || *error == "aborted") return;
     const QString dir = folder() + "/bench-pages-" + QDateTime::currentDateTime().toString("HHmmss");
     if (!QDir().mkpath(dir)) return;
+    bool raw;
+    {
+        QMutexLocker l(&m_mutex);
+        raw = m_keepRaw;
+    }
     for (auto it = pages.begin(); it != pages.end(); ++it) {
+        if (!raw && alfie::isScan(it.value())) continue;
         QFile f(dir + "/" + it.key());
         if (f.open(QIODevice::WriteOnly)) f.write(it.value());
     }
@@ -1162,11 +1198,25 @@ QJsonObject Session::cmdFilmCheck() {
             sc[k].meta["measured_on"] = m_benchLabel;
         }
         Spectrum result, close;
+        const QByteArray whole[2] = {file[0], file[1]};
+        for (int k = 0; k < 2; ++k) sharp[k].meta["half_length"] = sc[k].meta["half_length"];
+        QByteArray fineFile[2] = {whole[0], whole[1]};
+        if (!sameLength(&sc[1], &file[1], base.low, base.high, &sc[0], &file[0], base.low, base.high, FtOptions(), e) ||
+            !sameLength(&sharp[1], &fineFile[1], base.low, base.high, &sharp[0], &fineFile[0], base.low, base.high, fine, e)) return false;
         if (!ratio(sc[1], sc[0], kAbs, &result, e) || !ratio(sharp[1], sharp[0], kAbs, &close, e)) return false;
         QJsonObject report = film::check(close, result).toJson();
         report["time"] = sc[1].time.toString(Qt::ISODate);
         report["laser_wavenumber"] = sc[1].meta["laser_wavenumber"];
         if (sc[1].meta.contains("laser_measured")) report["laser_measured"] = sc[1].meta["laser_measured"];
+        if (!sc[0].meta.contains("laser_measured") || !sc[1].meta.contains("laser_measured")) {   // no pass on a nominal scale
+            if (report["level"].toString() == "green") {
+                report["level"] = "yellow";
+                report["verdict"] = "Not complete: the laser was not measured";
+            }
+            QJsonArray advice = report["advice"].toArray();
+            advice.prepend("The spectrometer did not give its measured laser wavenumber: the band positions rest on the nominal value. Run the check again.");
+            report["advice"] = advice;
+        }
         const QString bgName = nextName("polystyrene_background");
         sc[0].title = bgName;
         if (!save("background", bgName, file[0], sc[0], Spectrum(), nullptr, e)) return false;

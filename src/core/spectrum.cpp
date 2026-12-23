@@ -42,11 +42,20 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
     if (s.size() != b.size() || s.isEmpty()) return fail(error, "sample and background have different axes (settings changed?)");
     for (int i = 0; i < s.size(); ++i)
         if (std::abs(s.x[i] - b.x[i]) > 1e-6) return fail(error, "sample and background wavenumbers differ");
+    const int ls = s.meta["half_length"].toInt(), lb = b.meta["half_length"].toInt();   // (0: a bench that has only one length)
+    if (ls > 0 && lb > 0 && ls != lb)
+        return fail(error, QStringLiteral("sample and background have different resolutions (%1 and %2 points beside the centre): "
+                                          "measure a new background").arg(ls).arg(lb));
     Spectrum r = s;
     r.ordinate = ordinate;
     for (int i = 0; i < s.size(); ++i) {
         const double q = b.y[i] != 0 ? s.y[i] / b.y[i] : NAN;
         r.y[i] = ordinate == kPercentT ? 100 * q : (q > 0 ? -std::log10(q) : NAN);
+    }
+    if (ls > 0 && lb > 0 && s.meta.contains("laser_measured") != b.meta.contains("laser_measured")) {
+        const QString own = s.meta["note"].toString(), mixed = QStringLiteral("laser measured for the %1 only: narrow bands and their positions are "
+            "not reliable, measure both again").arg(s.meta.contains("laser_measured") ? "sample" : "background");
+        r.meta["note"] = own.isEmpty() ? mixed : own + "; " + mixed;
     }
     *out = r;
     return true;

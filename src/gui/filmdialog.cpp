@@ -179,13 +179,13 @@ void FilmDialog::refresh(bool again) {
     const bool quiet = r["noise_percent_t"].isDouble() && r["noise_percent_t"].toDouble() <= r["max_noise_percent_t"].toDouble();
     const bool placed = r["largest_shift"].isDouble() && std::abs(r["largest_shift"].toDouble()) <= r["max_shift"].toDouble();
     m_values->setText("<table cellspacing='0' cellpadding='2'>" +
-                      line("Largest shift", number(r["largest_shift"], 2, true) + " cm⁻¹", "limit ±" + number(r["max_shift"], 1), placed, true) +
+                      line("Largest shift", number(r["largest_shift"], 2, true) + " cm⁻¹", "limit ±" + number(r["max_shift"], 1) + " cm⁻¹", placed, true) +
                       line("Shift at 3000 cm⁻¹", number(r["shift_at_3000"], 2, true) + " cm⁻¹", "from all bands", true) +
-                      line("Resolution, 2850", number(r["a_2850_2870"], 2) + " A", "above " + number(r["min_a_2850_2870"], 2), above("a_2850_2870", "min_a_2850_2870")) +
-                      line("Resolution, 1583", number(r["a_1583_1589"], 2) + " A", "above " + number(r["min_a_1583_1589"], 2), above("a_1583_1589", "min_a_1583_1589")) +
-                      line("Noise, RMS", number(r["noise_percent_t"], 3) + " %T", "below " + number(r["max_noise_percent_t"], 1), quiet) +
+                      line("Resolution, 2850 cm⁻¹", number(r["a_2850_2870"], 2) + " A", "above " + number(r["min_a_2850_2870"], 2) + " A", above("a_2850_2870", "min_a_2850_2870")) +
+                      line("Resolution, 1583 cm⁻¹", number(r["a_1583_1589"], 2) + " A", "above " + number(r["min_a_1583_1589"], 2) + " A", above("a_1583_1589", "min_a_1583_1589")) +
+                      line("Noise, RMS", number(r["noise_percent_t"], 3) + " %T", "below " + number(r["max_noise_percent_t"], 1) + " %T", quiet) +
                       (r["laser_measured"].isDouble()
-                           ? line("Laser, measured", number(r["laser_measured"], 2) + " cm⁻¹", "nominal " + number(r["laser_wavenumber"], 2), true)
+                           ? line("Laser, measured", number(r["laser_measured"], 2) + " cm⁻¹", "nominal " + number(r["laser_wavenumber"], 2) + " cm⁻¹", true)
                            : QString()) + "</table>");
     QStringList advice;
     for (const QJsonValue& a : r["advice"].toArray()) advice << a.toString();

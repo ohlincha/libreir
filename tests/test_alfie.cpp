@@ -34,6 +34,7 @@ public:
     using SimHttpTransport::SimHttpTransport;
     bool get(const QString& pq, QByteArray* body, QString* type, int timeoutMs, QString* error) override {
         sent << pq;
+        if (pq.startsWith("/W")) shortest = std::min(shortest, timeoutMs);
         if (fails && fails(pq)) {
             *error = "no answer from the test";
             return false;
@@ -47,7 +48,7 @@ public:
         return ok;
     }
     QStringList sent;
-    int lost = 0;
+    int lost = 0, shortest = 1 << 30;   // the least time given to a scan file
     std::function<bool(const QString&)> fails, loses;
     std::function<void(const QString&, QByteArray*)> change;
 };
@@ -345,6 +346,204 @@ private slots:
         QCOMPARE(alfie::storedLaser("*!2=11615.305517cm-1@*!1=11613.844471cm-1@"), 11615.305517);
         QCOMPARE(alfie::storedLaser("*!1=11613.844471cm-1@"), 0.0);
         QCOMPARE(alfie::storedLaser("*!2=15799.7cm-1@"), 0.0);
+    }
+
+    // ---- the bench is never left measuring, and the result says what it is
+    struct Rig {
+        explicit Rig(double scale = 0.05, std::shared_ptr<HarrySimulator> have = nullptr)
+            : sim(have ? have : std::make_shared<HarrySimulator>(M::Alfie)), io(sim), d(&io, M::Alfie), s(harry::defaults(M::Alfie)) { sim->setTimeScale(scale); }
+        bool connect() { QJsonObject id; return d.connectBench(&id, &e); }
+        bool run(std::function<void(int)> at = nullptr) {
+            HarryDriver::Run r;
+            r.abort = &abort;
+            return d.measure(s, r, [&](int done, int, const BenchStatus&) { if (at) at(done); }, stop, &file, &sc, &e);
+        }
+        bool atRest() {
+            QString type;
+            int code = 0;
+            const QByteArray b = sim->handle("/stat.htm", &type, &code);
+            return harry::parseStatus(b, true).value("MSTCO") == "IDL" && alfie::resultNames(b).isEmpty();
+        }
+        std::shared_ptr<HarrySimulator> sim;
+        Wire io;
+        HarryDriver d;
+        ScanSettings s;
+        std::atomic_bool stop{false}, abort{false};
+        QByteArray file;
+        Spectrum sc;
+        QString e;
+    };
+
+    void abortUnanswered() {
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 200;
+        r.io.fails = [](const QString& pq) { return pq.contains("BRK=1"); };
+        QVERIFY(!r.run([&](int done) { if (done >= 3) r.abort = true; }));
+        QCOMPARE(r.e, QString("aborted"));
+        QVERIFY(!r.io.sent.filter("BRK=2").isEmpty());
+        QVERIFY(r.atRest());
+    }
+
+    void unfinishedRunIsRemembered() {
+        QTemporaryDir dir;
+        const QString memory = dir.path() + "/unfinished-runs.txt";
+        Rig r;
+        r.d.setMemory(memory);
+        QVERIFY(r.connect());
+        r.s.scans = 200;
+        bool dead = false;
+        r.io.fails = [&](const QString&) { return dead; };
+        QVERIFY(!r.run([&](int done) { if (done >= 3) dead = true; }));
+        QVERIFY(QFile::exists(memory));
+        QThread::msleep(500);
+        QVERIFY(!r.atRest());   // five files, waiting
+        Rig other(0.05);   // another serial number: nothing is sent, and it stays noted
+        other.io.change = [](const QString& pq, QByteArray* b) { if (pq == "/opuslinks.htm") b->replace(" SIM", " X77"); };
+        other.d.setMemory(memory);
+        QVERIFY2(other.connect(), qPrintable(other.e));
+        QVERIFY(other.io.sent.filter("/cmd.htm").isEmpty() && other.d.takeNotice().isEmpty() && QFile::exists(memory));
+        Rig again(0.05, r.sim);   // the program started anew
+        again.d.setMemory(memory);
+        QVERIFY2(again.connect(), qPrintable(again.e));
+        QVERIFY(!again.d.takeNotice().isEmpty());
+        QVERIFY(again.atRest() && !QFile::exists(memory));
+        again.s.scans = 2;
+        QVERIFY2(again.run(), qPrintable(again.e));
+        QVERIFY(!QFile::exists(memory));
+        dead = false;   // the same driver, the link back: it still knows, too
+        QVERIFY2(r.run([&](int done) { if (done >= 3) r.stop = true; }), qPrintable(r.e));
+        QVERIFY(!r.d.takeNotice().isEmpty());
+    }
+
+    void cableMovedDuringARun() {
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 200;
+        bool moved = false;
+        int failed = 0;
+        qsizetype from = 0;
+        r.io.fails = [&](const QString& pq) { return moved && pq == "/stat.htm" && ++failed == 1; };
+        r.io.change = [&](const QString& pq, QByteArray* b) { if (moved && pq == "/opuslinks.htm") b->replace(" SIM", " X77"); };
+        QVERIFY(!r.run([&](int done) { if (done >= 3 && !moved) moved = true, from = r.io.sent.size(); }));
+        QVERIFY2(r.e.contains("expected spectrometer"), qPrintable(r.e));
+        for (const QString& pq : r.io.sent.mid(from))
+            QVERIFY2(!pq.startsWith("/cmd.htm") && !pq.startsWith("/cfg.htm?") && (failed == 0 || !pq.startsWith("/W") || r.io.sent.indexOf(pq) < r.io.sent.lastIndexOf("/stat.htm")), qPrintable(pq));
+    }
+
+    void cleaningHasOneDeadline() {
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 200;
+        r.io.fails = [&](const QString& pq) {
+            if (!r.stop || !pq.startsWith("/W")) return false;
+            QThread::msleep(300);
+            return true;
+        };
+        QElapsedTimer t;
+        t.start();
+        QVERIFY(!r.run([&](int done) { if (done >= 3) r.stop = true; }));
+        QVERIFY(t.elapsed() < 15000);
+        QVERIFY(r.io.shortest < 8000);   // what is left of it goes with each request (alone, a file has 12 s)
+    }
+
+    void timedRunEndedEarly() {
+        for (const bool cut : {true, false}) {
+            Rig r(0.02);
+            QVERIFY(r.connect());
+            r.s.minutes = 0.5;
+            bool sent = false;
+            QVERIFY2(r.run([&](int done) {
+                QString type;
+                int code = 0;
+                if (cut && done >= 6 && !std::exchange(sent, true)) r.sim->handle("/cmd.htm?WRK=8&BRK=2", &type, &code);   // it ends by itself
+            }), qPrintable(r.e));
+            QCOMPARE(r.sc.meta["ended_early"].toBool(), cut);
+            QCOMPARE(r.sc.meta["minutes"].toDouble() < 0.4, cut);
+            QCOMPARE(r.sc.meta["note"].toString().contains("ended after"), cut);
+        }
+    }
+
+    void sameLengthOnly() {
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 2;
+        QVERIFY2(r.run(), qPrintable(r.e));
+        const int side = r.sc.meta["half_length"].toInt();
+        QVERIFY(side > 1000);
+        const QByteArray cut = alfie::shortened(r.file, side - 300);
+        QVERIFY(!cut.isEmpty() && alfie::shortened(r.file, side + 1).isEmpty());
+        Spectrum shorter, out, same;
+        QVERIFY(harry::singleChannelFromFile(cut, r.s.low, r.s.high, FtOptions(), &shorter, &r.e));
+        shorter.meta["half_length"] = side - 300;
+        QCOMPARE(shorter.x, r.sc.x);   // the axes do not show it
+        QVERIFY(!ratio(r.sc, shorter, kAbs, &out, &r.e));
+        QVERIFY(r.e.contains("different resolutions"));
+        QVERIFY(ratio(shorter, shorter, kPercentT, &same, &r.e));
+        QVERIFY(ratio(r.sc, r.sc, kPercentT, &same, &r.e));
+    }
+
+    void lostSweepIsReported() {
+        Rig r;
+        QVERIFY(r.connect());
+        r.s.scans = 6;
+        int files = 0;
+        r.io.fails = [&](const QString& pq) {
+            if (!pq.startsWith("/W") || ++files != 3) return false;
+            QString type;
+            int code = 0;
+            r.sim->handle(pq, &type, &code);   // its place is free, the file did not arrive
+            return true;
+        };
+        QVERIFY2(r.run(), qPrintable(r.e));
+        QCOMPARE(r.sc.meta["scans"].toInt(), 6);
+        QCOMPARE(r.sc.meta["scans_missing"].toInt(), 1);
+        QVERIFY(r.sc.meta["note"].toString().contains("1 scan lost"));
+    }
+
+    void stopKeepsWhatIsThere() {
+        Rig one(0.4);   // a single sweep is a result
+        QVERIFY(one.connect());
+        one.s.scans = 60;
+        QVERIFY2(one.run([&](int done) { if (done >= 1) one.stop = true; }), qPrintable(one.e));
+        QCOMPARE(one.sc.meta["scans"].toInt(), 1);
+        QVERIFY(one.atRest());
+        Rig r;   // the sweeps the bench has listed when it is told to stop count
+        QVERIFY(r.connect());
+        r.s.scans = 60;
+        int before = 0;
+        QVERIFY2(r.run([&](int done) {
+            if (done < 1 || before) return;
+            before = done;
+            QThread::msleep(600);
+            r.stop = true;
+        }), qPrintable(r.e));
+        QVERIFY2(r.sc.meta["scans"].toInt() >= 5, qPrintable(QString::number(r.sc.meta["scans"].toInt())));
+    }
+
+    void laserNotMeasured() {
+        Rig good, r;
+        good.s.scans = r.s.scans = 2;
+        QVERIFY(good.connect() && r.connect());
+        r.io.change = [](const QString& pq, QByteArray* b) { if (pq.startsWith("/W")) b->replace("ALW", "ALX"); };
+        QVERIFY2(good.run() && r.run(), qPrintable(good.e + r.e));
+        QVERIFY(!good.sc.meta.contains("note") && !r.sc.meta.contains("laser_measured"));
+        QVERIFY(r.sc.meta["note"].toString().contains("laser not measured"));
+        QVERIFY(toCsv(r.sc).contains("laser not measured"));
+        SpecFile f;
+        QVERIFY(parseSpecFile(r.file, &f, &r.e) && f.param("ALW").isValid() && f.param("ALW").toDouble() == 0);
+        Spectrum out;
+        QVERIFY(ratio(r.sc, good.sc, kAbs, &out, &r.e));
+        QVERIFY(out.meta["note"].toString().contains("for the background only"));
+    }
+
+    void previewPeakHasAScale() {
+        Rig r;
+        QVERIFY(r.connect());
+        double peak = 0;
+        QVERIFY(r.d.checkSignal(r.s, [&](const Spectrum& sc, double p, int) { peak = p; r.sc = sc; }, r.stop, 1, &r.e));
+        QCOMPARE(r.sc.meta["peak_full_scale"].toInt(), 32768);
+        QVERIFY(peak > 0 && peak <= 32768);
     }
 
     void stopKeepsPairs() {

@@ -261,6 +261,7 @@ SpecFile ScanSum::file(const SpecFile& instrument) const {
     ins.params["LWN"] = nominal;
     ins.params["HFL"] = ins.params["LWN"];   // two points to a fringe
     ins.params["LFL"] = 0.0;
+    ins.params["ALW"] = laser();   // as measured; 0: it was not, the points are on the nominal scale
     ins.params["ASS"] = scans();
     ins.params["GFW"] = m_n[0];
     ins.params["GBW"] = m_n[1];
@@ -270,6 +271,29 @@ SpecFile ScanSum::file(const SpecFile& instrument) const {
     for (const SpecBlock& b : instrument.blocks)
         if (b.isParams && b.type != specfile::kInstrument && b.type != specfile::kAcquisition) f.blocks << b;
     return f;
+}
+
+QByteArray shortened(const QByteArray& file, int side) {
+    SpecFile f;
+    if (side < 64 || !parseSpecFile(file, &f, nullptr)) return {};
+    const int sweeps = f.param("GFW", specfile::kInstrument).toInt() > 0 && f.param("GBW", specfile::kInstrument).toInt() > 0 ? 2 : 1;
+    int points = 0;
+    double top = -1e300, low = 1e300;
+    for (SpecBlock& b : f.blocks) {
+        if (b.isParams || b.type != specfile::kSampleIfg) continue;
+        const int each = int(b.data.size()) / sweeps, half = each / 2;
+        if (side > half) return {};
+        QVector<float> d;
+        for (int k = 0; k < sweeps; ++k) d += b.data.mid(k * each + half - side, 2 * side + 1);
+        for (float v : d) top = std::max(top, double(v)), low = std::min(low, double(v));
+        b.data = d;
+        points = int(d.size());
+    }
+    if (!points) return {};
+    for (SpecBlock& b : f.blocks)
+        if (b.isParams && b.type == specfile::kSampleIfgParams)
+            b.params["NPT"] = points, b.params["LXV"] = points - 1.0, b.params["MXY"] = top, b.params["MNY"] = low;
+    return writeSpecFile(f);
 }
 
 double storedLaser(const QString& list) {
