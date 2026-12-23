@@ -67,6 +67,32 @@ class TestAlfie : public QObject {
         job(s, {{"cmd", "connect"}, {"host", alfie::kKey + "-sim"}});
     }
 
+private:
+    struct Rig {
+        explicit Rig(double scale = 0.05, std::shared_ptr<HarrySimulator> have = nullptr)
+            : sim(have ? have : std::make_shared<HarrySimulator>(M::Alfie)), io(sim), d(&io, M::Alfie), s(harry::defaults(M::Alfie)) { sim->setTimeScale(scale); }
+        bool connect() { QJsonObject id; return d.connectBench(&id, &e); }
+        bool run(std::function<void(int)> at = nullptr) {
+            HarryDriver::Run r;
+            r.abort = &abort;
+            return d.measure(s, r, [&](int done, int, const BenchStatus&) { if (at) at(done); }, stop, &file, &sc, &e);
+        }
+        bool atRest() {
+            QString type;
+            int code = 0;
+            const QByteArray b = sim->handle("/stat.htm", &type, &code);
+            return harry::parseStatus(b, true).value("MSTCO") == "IDL" && alfie::resultNames(b).isEmpty();
+        }
+        std::shared_ptr<HarrySimulator> sim;
+        Wire io;
+        HarryDriver d;
+        ScanSettings s;
+        std::atomic_bool stop{false}, abort{false};
+        QByteArray file;
+        Spectrum sc;
+        QString e;
+    };
+
 private slots:
     void tremblingMirror() {   // fringes that come (almost) exactly three samples after the last one are not lost
         alfie::RawScan r;
@@ -349,30 +375,6 @@ private slots:
     }
 
     // ---- the bench is never left measuring, and the result says what it is
-    struct Rig {
-        explicit Rig(double scale = 0.05, std::shared_ptr<HarrySimulator> have = nullptr)
-            : sim(have ? have : std::make_shared<HarrySimulator>(M::Alfie)), io(sim), d(&io, M::Alfie), s(harry::defaults(M::Alfie)) { sim->setTimeScale(scale); }
-        bool connect() { QJsonObject id; return d.connectBench(&id, &e); }
-        bool run(std::function<void(int)> at = nullptr) {
-            HarryDriver::Run r;
-            r.abort = &abort;
-            return d.measure(s, r, [&](int done, int, const BenchStatus&) { if (at) at(done); }, stop, &file, &sc, &e);
-        }
-        bool atRest() {
-            QString type;
-            int code = 0;
-            const QByteArray b = sim->handle("/stat.htm", &type, &code);
-            return harry::parseStatus(b, true).value("MSTCO") == "IDL" && alfie::resultNames(b).isEmpty();
-        }
-        std::shared_ptr<HarrySimulator> sim;
-        Wire io;
-        HarryDriver d;
-        ScanSettings s;
-        std::atomic_bool stop{false}, abort{false};
-        QByteArray file;
-        Spectrum sc;
-        QString e;
-    };
 
     void abortUnanswered() {
         Rig r;
