@@ -698,7 +698,8 @@ bool HarryDriver::req(const QString& pq, QByteArray* body, QString* error, int t
     // has said again who it is. A cable can also be moved between two requests: after a pause, too, before a command or a
     // file is asked for
     const bool matters = pq.startsWith("/cmd.htm") || pq.startsWith("/cfg.htm?") || pq.endsWith(".0");
-    if (matters && m_sinceAnswer.isValid() && m_sinceAnswer.elapsed() > 2500) m_doubt = true;
+    if (m_sinceAnswer.isValid() && m_sinceAnswer.elapsed() > 2500) m_paused = true;   // (reading a page does not end it)
+    if (matters && m_paused) m_doubt = true;
     if (pq != "/opuslinks.htm" && !sameBench(error)) return false;
     if (!m_deadline.isForever()) {
         if (m_deadline.hasExpired()) return fail(error, "no time left for " + pq);
@@ -719,7 +720,7 @@ bool HarryDriver::sameBench(QString* error) {
     if (!req("/opuslinks.htm", &b, error, 5000)) return false;
     m_otherBench = !alfie::identity(b, &model, &serial) || model + " " + serial != m_heading;
     if (m_otherBench) return fail(error, "this address does not answer as the expected spectrometer");
-    m_doubt = false;
+    m_doubt = m_paused = false;
     return true;
 }
 
@@ -781,7 +782,7 @@ bool HarryDriver::connectAlfie(QJsonObject* id, QString* error) {
     (*id)["bench_lists"] = int(m_choices.size());
     m_listed = v;
     m_heading = model + " " + serial;
-    m_doubt = m_otherBench = false;
+    m_doubt = m_paused = m_otherBench = false;
     if (QFile f(m_memory); !m_memory.isEmpty() && f.open(QIODevice::ReadOnly))
         for (const QString& l : QString::fromUtf8(f.readAll()).split('\n'))
             if (l.mid(2) == m_heading) m_unfinished = l.startsWith('2') ? Checking : Measuring;
@@ -1016,7 +1017,7 @@ bool HarryDriver::readyAlfie(const Run& run, const std::atomic_bool& stop, Bench
     m_pages["opuslinks.htm"] = b;
     if (!alfie::identity(b, &model, &serial) || model + " " + serial != m_heading)
         return fail(error, "this is not the spectrometer that was connected: disconnect and connect again");
-    m_doubt = false;
+    m_doubt = m_paused = false;
     if (m_unfinished != None) {   // the last run was not brought to rest: it would never become idle by itself
         if (!req("/cfg.htm", &b, error)) return false;   // but never while another computer is at work there now
         const auto owner = alfie::values(b);

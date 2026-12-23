@@ -241,7 +241,7 @@ private:
         QDeadlineTimer outer;
     };
     QDeadlineTimer m_deadline{QDeadlineTimer::Forever};
-    bool m_doubt = false, m_otherBench = false;   // a request failed since the bench last said who it is; another one answered
+    bool m_doubt = false, m_paused = false, m_otherBench = false;   // a request failed since the bench last said who it is; another one answered
     QElapsedTimer m_sinceAnswer;   // since the last answer
     Unfinished m_unfinished = None;
     QString m_memory, m_notice;
