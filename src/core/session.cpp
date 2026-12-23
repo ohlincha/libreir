@@ -1,4 +1,5 @@
 #include "core/session.h"
+#include "core/alfiescan.h"
 #include "core/health.h"
 #include "core/filmcheck.h"
 
