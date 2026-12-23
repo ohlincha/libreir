@@ -16,7 +16,12 @@ not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than
 samples the same spectrum more coarsely.</li>
 <li>The zero path difference is moved to the first point and the sweep Fourier-transformed. The <b>magnitude</b> of
 the transform is used (no phase correction), then the sweeps are averaged. The point spacing follows from the laser
-wavenumber (@ALFIE@ has a diode laser: its value is read from each result file).</li>
+wavenumber (@ALFIE@ has a diode laser, whose wavenumber drifts: the bench measures it with every scan, and the mean over the scans is
+used).</li>
+<li>@ALFIE@ gives every sweep as samples at equal times. LibreIR takes the signal at each laser fringe and midway
+between two (band-limited interpolation), leaves out the ends where the mirror turns, and averages the forward and the
+backward sweeps separately. All its spectra are put on the points of the nominal laser wavenumber, so they subtract and
+compare point by point.</li>
 </ul>
 <p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own on
 files recorded on Harry, to about 6 × 10<sup>−5</sup> RMS relative to the channel's maximum. The magnitude adds the

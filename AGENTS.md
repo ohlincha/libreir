@@ -46,7 +46,7 @@ LibreIRCLI convert run.0 run.jdx
 | `abort` | `confirm` (true) | The vendor software's Abort: discards the run. Only when the operator asks |
 | `check_signal` | [`count`] | one-scan previews until `stop` (or `count` of them); `state.check_signal` has the peak amplitude; a job |
 | `vacuum` | `part` (sample, bench), `action` (vent, evacuate) | a job; `bench` only for the administrator |
-| `film_check` | | benches with a polystyrene film in their filter wheel (`capabilities.film_check`; the alfie bench): the empty beam, then the film, 16 scans at 4 cm-1; `state.film_check` has `level`, `verdict`, `advice`, the bands' shifts, resolution and noise; the operator's background and settings are kept; a job. Only when the operator asks |
+| `film_check` | | benches with a polystyrene film in their filter wheel (`capabilities.film_check`; the alfie bench): the empty beam, then the film, 16 scans at 4 cm-1; `state.film_check` has `level`, `verdict`, `advice`, the bands' shifts, resolution and noise, `laser_measured` beside the nominal `laser_wavenumber`; the operator's background and settings are kept; a job. Only when the operator asks |
 | `microscope` | `set` (ir, vis, refl, trans) or `read` (panel, light) | Selene's microscope (a job); `state.microscope` shows the last |
 | `stage` | `connect` (port or `sim`, optional `ini`), `disconnect`, `x`/`y` or `dx`/`dy` (µm), `joystick` | Eos's motorised stage on its own serial port; answers the position (`moving` until it arrives); untested on the real stage |
 | `admin` | `password`, or `off` (true) | the administrator's rights for this session (bench vacuum, lab methods) |

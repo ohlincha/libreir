@@ -64,7 +64,7 @@ with its own `DLY` (0; the original software 5) and the names left empty.
 - `ITC=2`: the message "Performance qualification is required" names `ITC=2`, and the saved spectra carry "IT Test 2". On Harry the
   value in `cfg.htm` for its ITC is the laser wavenumber in its files. So ITC picks the calibrated laser wavenumber. Inferred.
 - No DDM, so no progress files: no live view. A background and a sample are the same request.
-- Check signal (WRK=3) and ABP: not offered. Stop `BRK=2` and Abort `BRK=1` are listed; Abort only on the operator's explicit Abort.
+- Stop `BRK=2` and Abort `BRK=1` are listed; Abort only on the operator's explicit Abort.
 
 ## Status and result
 
@@ -76,6 +76,24 @@ with its own `DLY` (0; the original software 5) and the names left empty.
   The bench is idle within 3 s of the Stop. Seen.
 - LibreIR fetches files left from an earlier run before it starts, and everything still listed at the end.
 - The words of the bench's answer to a measure request are unknown: whether it starts decides, not the text.
+
+## Check signal
+
+Recorded from the original software on 2026-12-23. **LibreIR sends the same; on the real bench its own has not run yet.**
+
+`/cmd.htm?WRK=3&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=10.452157&SRC=101&HPF=1&BMS=1&DTC=0xFE60&VEL=7.5&AQM=DD`
+`&HFW=11605.305517&LFW=10.000000&SON=0&PGN=1&OPF=0&CMA=0&COR=0&CHN=1&SOT=0&NSS=1&RDX=42&FSS=0&REP=1`
+
+- `HFW` is the stored laser calibration minus 10. SRC, HPF and OPF: LibreIR takes the ones set.
+- One preview takes 2.2 s: the request; states BSY, (SET,) SCN; `A<n>.0`, one forward sweep of about 11740 samples, fetched while the bench
+  still says SCN; `A<n+1>.0`, the settings (572 bytes); IDL with nothing listed. Then the next request.
+- **The end:** `WRK=8&ABP=-1`, always the last command. The original software breaks a sweep off with Abort (`BRK=1`, answered only
+  after 5 s) before it; LibreIR never does: it waits for the sweep (about 2 s), and sends Stop (`BRK=2`) only if none comes within 4 s of
+  the operator's Stop (a source still warming up) or the bench does not come to rest after an error. How it answers a Stop here: unknown.
+- LibreIR sends the end after errors and when the program is closed, too.
+- **Full scan** (`FSS=1`, seen once, 36095 samples), followed by `ABP=-999802` (minus the `ABP` of the settings file): not offered. It finds
+  the place of the centre again, which has not moved.
+- The peak the original software shows is 1.26 times LibreIR's (32768 = the converter's full range), the same factor in three previews.
 
 ## Result files
 
@@ -117,9 +135,15 @@ measurement, whose request opens the wheel again (`OPF=0`).
 
 ## Unknown
 
-- Resolutions other than 4 cm-1, and a measurement by time (`SOT=1`).
+- A measurement by time (`SOT=1`) and 32 cm-1. 2, 8 and 16 cm-1 were measured with an empty beam only (water lines and the 100 % line right).
 - What it does with an unlisted parameter (LibreIR sends none).
 - Whether registering as `LIBREIR` matters to it, or to its own PC afterwards.
+
+## Measured with LibreIR
+
+2026-12-23, on the real bench: connect, 19 runs of 16 scans (13 at 4 cm-1, two each at 2, 8 and 16), Stop, and the film check: all bands within 0.51 cm-1 (limit 1.0),
+noise 0.068 %T RMS; the bench was idle afterwards, with no file left. No certified standard was measured. Next: Check signal, with the
+operator beside the bench.
 
 ## Checklist: the first supervised try
 
