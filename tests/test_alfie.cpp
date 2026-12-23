@@ -1,6 +1,7 @@
 // The alfie bench: its measure request against its own lists, its pages (both ways a page can be written), the
 // warnings in plain words, a session on the simulated bench, the check with the built-in polystyrene.
 // LIBREIR_ALFIE_PAGES=<folder with the bench's saved pages>: also those (they name the instrument: never in the repo).
+// LIBREIR_ALFIE_SCANS=<folder with scan files W*.0 of one run and its settings file>: also those.
 #include "core/bench.h"
 #include "core/emulator.h"
 #include "core/filmcheck.h"

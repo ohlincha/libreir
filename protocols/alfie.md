@@ -1,8 +1,8 @@
 # Alfie: the protocol
 
-A small transmission bench in the teaching lab. No command has been sent to it by
-LibreIR, and no traffic between it and its original software has been recorded. What is known comes from:
+A small transmission bench in the teaching lab. What is known comes from:
 
+- a measurement started by LibreIR and a recording of its original software, both on 2026-12-23,
 - its own pages, saved in a browser on 2026-12-22 (`opuslinks.htm`, `cfg.htm`, `opt_comp.htm`, `diag.htm`, `msg.htm`, `stat.htm`),
 - 70 spectra its original software saved in 2018 and 2019 (their parameter blocks),
 - Harry's recordings (`harry.md`): the same kind of web server.
@@ -43,7 +43,7 @@ The pages and files name the instrument and its owner: they stay private.
 | PGN | 1 | that one |
 | HPF | 0 off, 1 on | both (1 in the saved files) |
 | CMA | 4, 8, 32 (bits) | 44 (all three), 0, 8, as Harry's |
-| RDX | 2 detector, 8 sample temperature, 32 source, 34 "Ovp" | those, and 0 |
+| RDX | 2 detector, 8 sample temperature, 32 source, 34 "Ovp" | 42 (all three waits, the default), 34, 32, 8, 2, 0 |
 | SON | 0 to 3 | all |
 | LWN | 10000 to 15000 | never sent |
 | ITC | two stored laser calibrations, 1 and 2 (about 11614 and 11615 cm-1) | 2 |
@@ -53,38 +53,44 @@ No aperture (APT), low-pass (LPF), gain (GNS) or vacuum (VAC). The high-pass fil
 ## Measure
 
 `/cmd.htm?WRK=1&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=4.000000&SRC=101&HPF=1&BMS=1&DTC=0xFE60&VEL=7.5&AQM=DD`
-`&HFW=8000.000000&LFW=0.000000&SON=0&PGN=1&OPF=0&CMA=44&COR=1&CHN=1&SOT=0&NSS=16&RDX=0&FSS=0&TSR=256&REP=1`
+`&HFW=8000.000000&LFW=0.000000&SON=0&PGN=1&OPF=0&CMA=44&COR=0&CHN=1&SOT=0&NSS=32&RDX=42&FSS=0&REP=1`   (16 scans)
 
-**Never sent to the bench. The whole form is inferred:** Harry's request in Harry's order, field by field against this bench's list:
+**Recorded from the original software on 2026-12-23** (a background and a sample, 16 scans each: the same request). LibreIR sends the same,
+with its own `DLY` (0; the original software 5) and the names left empty.
 
-- Every name in Harry's request (all but WRK itself) stands in Harry's own list. Seen. This bench's list lacks nine of them: **AMD, LPF, APT, PHR,
-  LCL, LCH, GNS, DDM, DLR**. They are left out. That the original software leaves them out too is inferred.
+- **`NSS` is twice the scans asked for**: the bench is stopped after the last one wanted (below).
+- Against Harry's request it lacks AMD, LPF, APT, PHR, LCL, LCH, GNS, DDM, DLR and TSR.
+- `RDX=42` = 2 + 8 + 32: wait for detector, sample temperature and source. Seen as a sum, though the list has only the single bits and 34.
 - `ITC=2`: the message "Performance qualification is required" names `ITC=2`, and the saved spectra carry "IT Test 2". On Harry the
   value in `cfg.htm` for its ITC is the laser wavenumber in its files. So ITC picks the calibrated laser wavenumber. Inferred.
-- `CMA=44`: the saved spectra have 44 as their correlation mode (as `COR`; here COR itself can only be 0 or 1). Inferred.
-- HFW 8000, LFW 0, HPF 1, PGN 1, SON off, DD, 7.5 kHz, 4 cm-1, 16 scans: in the saved spectra. Seen.
-- DLY was 5 s in the saved spectra; LibreIR's default is 0, as on Harry.
-- `UWN=1`, `COR=1`, `FSS=0`, `TSR=256`, `RDX=0`, `CNM=Administrator`, the hexadecimal `DTC`: as Harry. Inferred.
 - No DDM, so no progress files: no live view. A background and a sample are the same request.
 - Check signal (WRK=3) and ABP: not offered. Stop `BRK=2` and Abort `BRK=1` are listed; Abort only on the operator's explicit Abort.
 
 ## Status and result
 
 - `stat.htm`: `MSTCO` state (IDL seen), `SCAN`, `SRSC`, `SRTI`, `NERR` (18, seen while three messages stood in `msg.htm`), `STSO*` probe inputs. Seen.
-- **The result file's name is not certain.** The page was idle and had neither `DAFI` nor `IMDAFI`. On Harry `DAFI` stands there only
-  between the end of a measurement and the fetching of the file, so its absence fits, but it has not been seen here. LibreIR
-  expects `DAFI`, with any plain file name. If the bench goes idle without it, LibreIR waits 6 s, reads `stat.htm`,
-  `msg.htm` and `datafile.htm` ("Result Files" in the bench's own links; content unknown), saves them, and says so. It does not guess
-  a file name.
+- **Every scan (one sweep) is a file of its own**, `W<n>.0`, listed as a cell `DAFI` until it is fetched. Seen. One comes about every 0.95 s.
+  There are five places: when they are full the bench waits in SCN. After a fetch the place is free (`datafile.htm`: "Free").
+- **The order of a run** (recorded): the request; each file as it comes; after the last one wanted `BRK=2`; then one more small file (572 bytes)
+  with the settings only, among them the laser wavenumber. One number in between is skipped: its name is taken from `stat.htm`, never computed.
+  The bench is idle within 3 s of the Stop. Seen.
+- LibreIR fetches files left from an earlier run before it starts, and everything still listed at the end.
 - The words of the bench's answer to a measure request are unknown: whether it starts decides, not the text.
 
 ## Result files
 
 From the saved spectra (seen): LWN = HFL (about 11615 cm-1), so the point spacing follows the laser as on Harry; 16384 transform points
 at 4 cm-1 (LibreIR's own grid gives the same wavenumbers); zero path difference at point 5226; 15.9 s for 16 scans.
-Inferred: the bench's file has the interferogram in the same block as Harry's, two sweeps of about 10450 points.
-If the two directions are already averaged, LibreIR sees it from the number of points.
-**The laser wavenumber always comes from the result file** (10000 to 15000 cm-1, else the file is refused); never Harry's.
+
+**A scan file** (seen): block 0x1800007 holds 32-bit integers (`DPF` 3), two interleaved channels of `NPT` (about 21030) values: the infrared
+signal at constant time (`RDR` 21600/s), and the time stamp of the last laser fringe (value / 2^28 of a sample; a new fringe changes it by more
+than 3e6). Block 0x1800017: NPT, NSN (the scan's number from 0; even forward, odd backward), date, time. A fringe comes every 2.888 samples.
+LibreIR (`src/core/alfiescan.cpp`) takes the signal at every fringe and midway between two, leaves out the turning points, averages the forward and the
+backward sweeps apart (aligned by correlation, whole fringes) and writes one ordinary file with two sweeps of 10453 points at 4 cm-1.
+Five real scans give the same water lines, to one grid point (1.4 cm-1), as spectra saved by the original software. Other resolutions:
+the same share of the path (inferred).
+**The laser wavenumber comes from the settings file**, or without it from the bench's stored calibration 2 (`cfg.htm`); never Harry's.
+The raw scans are kept in `raw-scans-<time>` of the day's folder (`set raw_scans=false` turns that off).
 
 ## Diagnostics
 
@@ -107,9 +113,8 @@ measurement, whose request opens the wheel again (`OPF=0`).
 
 ## Unknown
 
-- Whether the bench accepts the request above, and what it answers.
-- Where it names the result file, and the file's form.
-- What it does with an unlisted parameter (LibreIR sends none), and what a Stop returns.
+- Resolutions other than 4 cm-1, and a measurement by time (`SOT=1`).
+- What it does with an unlisted parameter (LibreIR sends none).
 - Whether registering as `LIBREIR` matters to it, or to its own PC afterwards.
 
 ## Checklist: the first supervised try

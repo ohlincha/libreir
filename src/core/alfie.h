@@ -1,7 +1,7 @@
 #pragma once
 // The teaching lab's small transmission bench: the same web server form as Harry (harry.h), other lists. What is seen,
 // inferred and unknown: protocols/alfie.md. Built from the bench's own pages and from files its original software
-// had saved; no command has been sent to it yet.
+// had saved, and a recording (2026-12-23). Its scans: alfiescan.h.
 //
 // Key and name are these two constants (menu, simulator, messages,
 // help, settings, host prefix); by hand only: README.md, AGENTS.md, protocols/alfie.md and the file names.
