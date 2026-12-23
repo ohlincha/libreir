@@ -559,6 +559,7 @@ private slots:
                                                   stop, &file, &sc, &e);
             QVERIFY2(good == (way == "stop lost"), qPrintable(way + ": " + e));
             if (way == "abort") QCOMPARE(e, QString("aborted"));
+            if (way == "stop lost") QCOMPARE(io.sent.filter("BRK=2").size(), 3);
             if (preview) QCOMPARE(io.sent.last(), alfie::checkSignalEnd());
             if (way == "old files") {
                 QVERIFY2(e.contains("earlier result"), qPrintable(e));

@@ -1180,7 +1180,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
         if (!fileToSingleChannel(*file, s, false, sc, &f, nullptr, &e, run.ft, m_model)) failure = e;
     }
     if (!failure.isEmpty()) {
-        if (st.state != "IDL") rest(&failure);
+        if (st.state != "IDL" || !st.resultFiles.isEmpty()) rest(&failure);
         keepScans();
         return fail(error, failure);
     }
@@ -1205,7 +1205,9 @@ bool HarryDriver::clearPlaces(QString* error) {
         if (st.resultFiles.isEmpty()) return st.state == "IDL" || fail(error, "the spectrometer is busy (" + st.state + "); wait or press Stop");
         for (const QString& n : st.resultFiles) {
             QByteArray b;
-            if (!req("/" + n, &b, &e, kFetchMs)) m_io->note(n + " (left from an earlier run) not fetched: " + e);
+            if (req("/" + n, &b, &e, kFetchMs)) continue;
+            m_io->note(n + " (left from an earlier run) not fetched: " + e);
+            break;
         }
     }
     return fail(error, "an earlier result (" + st.resultFiles.join(", ") + ") is still on the spectrometer and could not be fetched" +
@@ -1233,9 +1235,11 @@ bool HarryDriver::settle(int stopAfterMs, bool unsure, bool keep, QString* error
             if (restSince >= 0 && (!unsure || t.elapsed() - restSince >= (sim ? 60 : 1200))) return true;
             if (st.state != "IDL" && !stopped && stopAfterMs >= 0 && t.elapsed() >= stopAfterMs) stopped = stopScan(&e);
         } else restSince = -1;
-        if (t.elapsed() > (sim ? 2500 : 15000))
+        if (t.elapsed() > (sim ? 2500 : 15000)) {
+            if (st.state.isEmpty() && stopAfterMs >= 0) stopScan(&e);   // it never answered: Stop all the same, it may be running
             return fail(error, "The spectrometer has not come to rest (" + (st.state.isEmpty() ? e : st.state) +
                                    "): wait until it is idle, or press Stop");
+        }
         QThread::msleep(sim ? 10 : 200);
     }
 }
@@ -1355,7 +1359,7 @@ bool HarryDriver::checkScans(const ScanSettings& s, const Preview& preview, cons
     // Whatever happened: the bench at rest, its files fetched, then the closing command. A sweep under way ends by itself
     QByteArray b;
     QString rest;
-    const bool idle = settle(stop ? 0 : 3000, !good || stop, false, &rest);
+    const bool idle = settle(stop ? 0 : m_io->isSimulated() ? 300 : 3000, !good || stop, false, &rest);
     const bool left = req(alfie::checkSignalEnd(), &b, &e, 5000) || req(alfie::checkSignalEnd(), &b, &e, 5000);
     if (good && idle && left) return true;
     QStringList why;
