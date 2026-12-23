@@ -109,6 +109,7 @@ private:
     ScanSettings keptSettings(const QJsonObject& o) const;
     QJsonObject cmdFilmCheck();
     void savePages(Bench& bench, QString* error);
+    void saveScans(Bench& bench, Spectrum* sc);
     QJsonObject cmdVacuum(const QJsonObject& r);
     QJsonObject cmdMicroscope(const QJsonObject& r);
     QJsonObject cmdDirect(const QJsonObject& r);
@@ -198,6 +199,7 @@ private:
     bool applyFt(const FtOptions& ft, const QString& ord, QString* error);
     QString m_userSlug, m_vacSeen;
     bool m_admin = false, m_requireUser = false;
+    bool m_keepRaw = true;   // the raw scans of every run in the day's folder (Alfie); under m_mutex
     QJsonObject m_method;   // the method loaded last: name, path, settings
     double m_simScale = 1;
     std::atomic_bool m_simFilmByHand{false};   // "sim sample=" used: the film no longer follows background/sample

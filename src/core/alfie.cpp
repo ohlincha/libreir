@@ -23,7 +23,8 @@ Choices choices() {
         add("SRC", {{"0", "Off"}, {"101", "MIR"}});
         add("DTC", {{"65120", "RT-DLaTGS [Internal Pos.1]"}});
         add("PGN", {{"1", "Standard"}});
-        add("RDX", {{"0", "Off"}, {"2", "Detector"}, {"8", "Sample temperature"}, {"32", "Source"}, {"34", "Source and detector"}});
+        add("RDX", {{"0", "Off"}, {"2", "Detector"}, {"8", "Sample temperature"}, {"32", "Source"}, {"34", "Source and detector"},
+                    {"42", "Source, detector, sample temperature"}});
         add("VEL", {{"7.5", "7.5 kHz"}});
         add("AQM", {{"DD", "Double Sided,Forward-Backward"}});
         add("BMS", {{"1", "KBr"}});
@@ -48,6 +49,7 @@ ScanSettings defaults() {
     s.preampSample = s.preampBackground = 1;
     s.highPass = 1;
     s.correlation = 44;   // files saved from this bench: the scan checks on
+    s.waitReady = 42;     // source, detector and sample temperature, as the original software
     s.apertureUm = 0;     // none
     s.liveView = false;   // no progress files (DDM is not listed)
     return s;
@@ -101,7 +103,7 @@ bool validate(const ScanSettings& s, QString* why) {
     if (!in("PGN", QString::number(s.preampSample)) || !in("PGN", QString::number(s.preampBackground))) return no(why, "preamp: 1 standard");
     if (!in("SON", QString::number(s.trigger))) return no(why, "trigger: 0 off, 1 internal, 2 external, 3 both");
     if (!in("CMA", QString::number(s.correlation))) return no(why, "correlation: 44 on, 0 off, 8 velocity");
-    if (!in("RDX", QString::number(s.waitReady))) return no(why, "wait for: 0, 2 detector, 8 sample temperature, 32 source, 34 both");
+    if (!in("RDX", QString::number(s.waitReady))) return no(why, "wait for: 0, 2 detector, 8 sample temperature, 32 source, or their sums 34 and 42");
     if (s.wantedLow < 0 || s.wantedHigh > 11000 || s.wantedLow >= s.wantedHigh) return no(why, "wanted range: 0 to 11000 cm-1, low below high");
     if (s.delayDevice < 0 || s.delayDevice > 3600 || s.delayMeasure < 0 || s.delayMeasure > 600) return no(why, "delays: 0 to 600 s");
     if (s.repeat < 1 || s.repeat > 100) return no(why, "repeat: 1 to 100");
@@ -122,14 +124,24 @@ QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del)
     q += QStringLiteral("&VEL=%1&AQM=%2&HFW=%3&LFW=%4&SON=%5&PGN=%6&OPF=%7&CMA=%8")
              .arg(s.velocity, s.acquisition, f6(s.wantedHigh), f6(s.wantedLow))
              .arg(s.trigger).arg(sample ? s.preampSample : s.preampBackground).arg(s.filter).arg(s.correlation);
-    q += "&COR=1&CHN=" + QString::number(s.channel);
-    q += s.minutes > 0 ? "&SOT=1&MIN=" + f6(s.minutes) : "&SOT=0&NSS=" + QString::number(s.scans);
-    q += QStringLiteral("&RDX=%1&FSS=0&TSR=256&REP=%2").arg(s.waitReady).arg(repLeft);
+    q += "&COR=0&CHN=" + QString::number(s.channel);
+    q += s.minutes > 0 ? "&SOT=1&MIN=" + f6(s.minutes) : "&SOT=0&NSS=" + QString::number(2 * s.scans);   // twice the scans, then Stop: as the original software
+    q += QStringLiteral("&RDX=%1&FSS=0&REP=%2").arg(s.waitReady).arg(repLeft);
     return q;
 }
 
 QString registerRequest(qint64 utc, int offset) {
     return QStringLiteral("/cfg.htm?UTC=%1&TIZ=%2&DAL=0&IAM=LIBREIR").arg(utc).arg(offset);
+}
+
+QStringList resultNames(const QByteArray& page) {
+    static const QRegularExpression td("<td\\s+id\\s*=\\s*\"?DAFI\"?[^>]*>(?:\\s*<a[^>]*>)?([^<]*)<", QRegularExpression::CaseInsensitiveOption);
+    QStringList l;
+    for (auto it = td.globalMatch(QString::fromUtf8(page)); it.hasNext();) {
+        const QString name = it.next().captured(1).simplified();
+        if (resultName(name) && !l.contains(name)) l << name;
+    }
+    return l;
 }
 
 bool resultName(const QString& name) {
@@ -165,7 +177,7 @@ static bool checkMeasure(const QString& pq, QString* why) {
     s.channel = v["CHN"].toInt();
     s.waitReady = v["RDX"].toInt();
     if (v["SOT"] == "1") s.minutes = v["MIN"].toDouble();
-    else s.scans = v["NSS"].toInt();
+    else s.scans = v["NSS"].toInt() / 2;
     const int rep = v["REP"].toInt();
     if (rep < 1 || rep > 100) return no(why, "REP: 1 to 100");
     if (!validate(s, why)) return false;
@@ -218,7 +230,7 @@ bool knownBench(const QByteArray& cfg, QString* why) {
     if (!missing.isEmpty()) return no(why, "this bench does not list: " + missing.join(", "));
     const struct { const char* key; const char* code; } fixed[] = {{"SRC", "101"}, {"DTC", "65120"}, {"BMS", "1"}, {"VEL", "7.5"},
                                                                    {"AQM", "DD"}, {"CHN", "1"}, {"PGN", "1"}, {"OPF", "0"},
-                                                                   {"HPF", "1"}, {"UWN", "1"}, {"COR", "1"}};
+                                                                   {"HPF", "1"}, {"UWN", "1"}, {"COR", "0"}};
     for (const auto& f : fixed)
         if (!v[f.key].contains(QStringLiteral("*!%1=").arg(QLatin1String(f.code))))
             return no(why, QStringLiteral("this bench does not offer %1=%2").arg(QLatin1String(f.key), QLatin1String(f.code)));

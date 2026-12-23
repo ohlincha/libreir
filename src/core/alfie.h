@@ -24,7 +24,7 @@ void fit(ScanSettings* s);
 QStringList unusedSettings();   // not taken by the bench, or with one possible value only: not shown
 
 // The measure request: Harry's, without the parameters this bench does not list (AMD, LPF, APT, PHR, LCL, LCH, GNS,
-// DDM, DLR), and with ITC=2
+// DDM, DLR) and TSR, with ITC=2, COR=0 and twice the scans in NSS: as recorded from the original software (2026-12-23)
 QString measureRequest(const ScanSettings& s, bool sample, int repLeft, int del);
 // Before the first measurement of a connection: clock, time zone and this program's name, as at the start of Harry's
 QString registerRequest(qint64 utc, int offset);
@@ -38,6 +38,7 @@ bool knownBench(const QByteArray& cfgPage, QString* why);
 // a measure request against what the connected bench itself lists (values(cfg.htm)): every name, and every code of a list
 // (0 is "off" where the list has bits only; CMA and RDX are sums of listed bits)
 bool fitsLists(const QString& pathAndQuery, const QMap<QString, QString>& listed, QString* why);
+QStringList resultNames(const QByteArray& statPage);   // every file the status page lists, oldest first
 bool resultName(const QString& name);   // a plain file name, as named by the status page
 
 // one of the bench's messages in plain words

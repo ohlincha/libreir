@@ -233,7 +233,8 @@ QJsonObject Session::commandHelp() {
                 "high=4000 ordinate=A|%T; advanced (codes as listed in state.capabilities.choices): source filter "
                 "detector beamsplitter velocity gain_sample gain_background preamp_sample preamp_background high_pass "
                 "low_pass wanted_high wanted_low phase_resolution=16|32 delay_device delay_measure wait_ready trigger "
-                "acquisition=DD|SD|DN correlation sample_position background_position (sample changer, choices.SNR) repeat=1..100 repeat_delay live_view=true|false"},
+                "acquisition=DD|SD|DN correlation sample_position background_position (sample changer, choices.SNR) repeat=1..100 repeat_delay live_view=true|false; raw_scans=true|false (Alfie: every scan as the bench gave it, "
+                "in raw-scans-<time> of the day's folder; default true)"},
         {"background", "[name=background]: measure the background (empty beam), autosaved (a job)"},
         {"measure", "[name=]: measure the sample (repeat times); shown and saved as A or %T against the background (a job)"},
         {"stop", "stop the measurement and keep the scans so far, or leave Check Signal"},
@@ -306,7 +307,7 @@ QJsonObject Session::state() const {
                   {"settings", m_settings.toJson()},
                   // LibreIR's own FT (set with "set" too; never sent to the bench)
                   {"calculation", QJsonObject{{"zero_filling", m_ft.zeroFill}, {"apodization", m_ft.apodization}}},
-                  {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
+                  {"raw_scans", m_keepRaw}, {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
                   {"user", QJsonObject{{"name", m_operator}, {"folder", userSlug()}, {"admin", m_admin},
                                        {"signed_in", !m_userSlug.isEmpty()}}},
                   {"folder", folder()}, {"data_root", m_root}, {"shown", m_shownKind},
@@ -717,6 +718,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
         ord = r["ordinate"].toString();
         if (ord != kAbs && ord != kPercentT) return err("ordinate: A or %T");
     }
+    if (r.contains("raw_scans") && !r["raw_scans"].isBool()) return err("raw_scans: true or false");
     ScanSettings s, cur;
     {
         QMutexLocker l(&m_mutex);
@@ -740,6 +742,7 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
     }
     {
         QMutexLocker l(&m_mutex);
+        if (r.contains("raw_scans")) m_keepRaw = r["raw_scans"].toBool();
         if (!ordinateOnly) m_settings = s;   // (an ordinate alone leaves the settings a running measurement uses)
         if (ord != m_ordinate) {
             m_ordinate = ord;
@@ -996,6 +999,7 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 savePages(*m_driver, e);
                 return false;
             }
+            saveScans(*m_driver, &sc);
             // (Harry, Selene: the driver computed it with the run's zero filling and apodization; Sally: its own)
             const bool keepFile = m_driver->kind() != "sally";
             {   // the file's own serial number: the same in every file of this bench
@@ -1083,6 +1087,23 @@ void Session::savePages(Bench& bench, QString* error) {
     *error += ". The spectrometer's pages are saved in " + QDir::toNativeSeparators(dir);
 }
 
+// The scans as the bench gave them, for a bench that gives them singly: into a folder of their own
+void Session::saveScans(Bench& bench, Spectrum* sc) {
+    const QMap<QString, QByteArray> scans = bench.takeScans();
+    {
+        QMutexLocker l(&m_mutex);
+        if (!m_keepRaw || scans.isEmpty()) return;
+    }
+    const QString name = "raw-scans-" + QDateTime::currentDateTime().toString("HHmmss-zzz"), dir = folder() + "/" + name;
+    bool good = QDir().mkpath(dir);
+    for (auto it = scans.begin(); it != scans.end(); ++it) {
+        QFile f(dir + "/" + it.key());
+        good = f.open(QIODevice::WriteOnly) && f.write(it.value()) == it.value().size() && good;
+    }
+    if (good) sc->meta["raw_scans"] = name;
+    else m_log.note("the raw scans could not all be saved in " + dir);
+}
+
 // The check with the built-in polystyrene film: always the bench's defaults (so that checks compare over time), the
 // filter wheel open, then the film. The operator's own background and settings stay as they are.
 QJsonObject Session::cmdFilmCheck() {
@@ -1123,6 +1144,7 @@ QJsonObject Session::cmdFilmCheck() {
                 savePages(*m_driver, e);
                 return false;
             }
+            saveScans(*m_driver, &sc[k]);
             if (m_stop) {   // fewer scans: no fair check
                 *e = "stopped";
                 return false;

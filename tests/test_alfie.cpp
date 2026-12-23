@@ -8,6 +8,8 @@
 #include "core/health.h"
 #include "core/session.h"
 #include "core/alfie.h"
+#include "core/alfiescan.h"
+#include "core/ft.h"
 
 #include <QDirIterator>
 #include <QJsonArray>
@@ -59,8 +61,8 @@ private slots:
         QVERIFY2(harry::validate(s, &why, M::Alfie), qPrintable(why));
         const QString q = harry::measureRequest(s, false, 1, -1, M::Alfie);
         QCOMPARE(q, QString("/cmd.htm?WRK=1&UWN=1&ITC=2&CNM=Administrator&SNM=&SFM=&DLY=0&DEL=0&RES=4.000000&SRC=101&HPF=1&BMS=1"
-                            "&DTC=0xFE60&VEL=7.5&AQM=DD&HFW=8000.000000&LFW=0.000000&SON=0&PGN=1&OPF=0&CMA=44&COR=1&CHN=1&SOT=0"
-                            "&NSS=16&RDX=0&FSS=0&TSR=256&REP=1"));
+                            "&DTC=0xFE60&VEL=7.5&AQM=DD&HFW=8000.000000&LFW=0.000000&SON=0&PGN=1&OPF=0&CMA=44&COR=0&CHN=1&SOT=0"
+                            "&NSS=32&RDX=42&FSS=0&REP=1"));
         QVERIFY(harry::checkRequest(q, &why, false, M::Alfie));
         QVERIFY(alfie::notListed(q.section('?', 1)).isEmpty());
         // a sample is the same request; only the film's filter differs in the check
@@ -179,7 +181,20 @@ private slots:
         QCOMPARE(io.sent.filter("/cfg.htm?UTC=").size(), 1);
         QVERIFY(io.sent.indexOf(QRegularExpression("^/cfg\\.htm\\?UTC=.*")) < io.sent.indexOf(QRegularExpression("^/cmd\\.htm.*")));
         QCOMPARE(io.sent.filter("WRK=1&").size(), 2);
-        QVERIFY(io.sent.filter("WRK=8").isEmpty());
+        // as the original software: exactly the scans asked for, Stop, then the settings file; nothing left on the bench
+        QCOMPARE(io.sent.filter("WRK=8"), (QStringList{"/cmd.htm?WRK=8&BRK=2", "/cmd.htm?WRK=8&BRK=2"}));
+        const QStringList after = io.sent.mid(io.sent.lastIndexOf("/cmd.htm?WRK=8&BRK=2") + 1);
+        QVERIFY(after.filter("/W").size() >= 1);
+        QVERIFY(io.sent.filter("/W").size() >= 34);
+        QVERIFY(d.status(&st, &e));
+        QCOMPARE(st.state, QString("IDL"));
+        QVERIFY(st.resultFiles.isEmpty());
+        QCOMPARE(sc.meta["scans"].toInt(), 16);
+        QCOMPARE(d.takeScans().size() >= 17, true);
+        SpecFile f;
+        QVERIFY(parseSpecFile(file, &f, &e));
+        QCOMPARE(f.data(specfile::kSampleIfg)->size(), 2 * 10453);
+        QCOMPARE(f.param("NSS", specfile::kAcquisition).toInt(), 16);
         // the wavenumbers come from the file's own laser, never Harry's
         QCOMPARE(sc.meta["laser_wavenumber"].toDouble(), alfie::kSimLaser);
         QVERIFY(std::abs((sc.x[0] - sc.x[1]) - 2 * alfie::kSimLaser / 16384) < 1e-9);
@@ -189,31 +204,28 @@ private slots:
     void whenSomethingDiffers() {
         struct Case { const char* what; const char* expect; std::function<void(const QString&, QByteArray*)> change; };
         const QList<Case> cases{
-            {"no result file listed", "names no result file",
+            {"no result file listed", "no result in time",
              [](const QString& pq, QByteArray* b) { if (pq == "/stat.htm") b->replace("DAFI", "OTHER"); }},
             {"no laser wavenumber", "laser wavenumber",
              [](const QString& pq, QByteArray* b) {
-                 if (!pq.startsWith("/w")) return;
+                 if (pq.startsWith("/cfg.htm")) b->replace("*!2=", "*!2=x");
+                 if (!pq.startsWith("/W")) return;
                  for (qsizetype i; (i = b->indexOf(QByteArray("LWN\0", 4))) >= 0;) b->replace(i, 3, "LWX");
+             }},
+            {"a scan cut short", "not complete", [](const QString& pq, QByteArray* b) { if (pq.startsWith("/W")) b->truncate(b->size() / 2); }},
+            {"no laser fringes", "could not be used",
+             [](const QString& pq, QByteArray* b) {
+                 if (pq.startsWith("/W") && alfie::isScan(*b)) for (int i = 52; i < 100000; i += 8) std::memset(b->data() + i, 0, 4);
              }},
             {"another bench on the cable", "not the spectrometer that was connected",
              [](const QString& pq, QByteArray* b) { if (pq == "/opuslinks.htm") b->replace("SIMULATED SIM", "VERTEX 80V SN_SIM"); }},
             {"another resolution in the file", "not from this measurement",
              [](const QString& pq, QByteArray* b) {
-                 if (!pq.startsWith("/w")) return;
+                 if (!pq.startsWith("/W") || alfie::isScan(*b)) return;
                  SpecFile f;
                  parseSpecFile(*b, &f, nullptr);
                  for (SpecBlock& x : f.blocks)
                      if (x.params.contains("RES")) x.params["RES"] = 8.0;
-                 *b = writeSpecFile(f);
-             }},
-            {"another point spacing", "another point spacing",
-             [](const QString& pq, QByteArray* b) {
-                 if (!pq.startsWith("/w")) return;
-                 SpecFile f;
-                 parseSpecFile(*b, &f, nullptr);
-                 for (SpecBlock& x : f.blocks)
-                     if (x.params.contains("HFL")) x.params["HFL"] = alfie::kSimLaser / 2;
                  *b = writeSpecFile(f);
              }},
             {"held by another computer", "another computer",
@@ -225,6 +237,7 @@ private slots:
             HarryDriver d(&io, M::Alfie);
             QJsonObject id;
             QString e;
+            io.change = QString(c.what) == "no laser wavenumber" ? c.change : nullptr;   // (read at the connect)
             QVERIFY2(d.connectBench(&id, &e), qPrintable(e));
             io.change = c.change;
             std::atomic_bool stop{false};
@@ -233,9 +246,9 @@ private slots:
             QVERIFY(!d.measure(harry::defaults(M::Alfie), HarryDriver::Run(), nullptr, stop, &file, &sc, &e));
             QVERIFY2(e.contains(c.expect), qPrintable(e));
             bool kept = false;   // a result that cannot be read is kept
-            for (const QString& k : d.pages().keys()) kept = kept || k.startsWith('w');
+            for (const QString& k : d.pages().keys()) kept = kept || k.startsWith('W');
             QCOMPARE(kept, QString(c.what) == "no laser wavenumber" || QString(c.what).startsWith("another resolution") ||
-                               QString(c.what).startsWith("another point"));
+                               QString(c.expect) == "not complete" || QString(c.what) == "no laser fringes");
             if (QString(c.expect).contains("computer") || QString(c.expect).contains("connected"))
                 QVERIFY(io.sent.filter("WRK=").isEmpty());   // nothing was started
         }
@@ -266,6 +279,134 @@ private slots:
         QCOMPARE(sweepCount(f, 10453), 1);
         f.blocks[0].params["LWN"] = 15799.797586;
         QCOMPARE(sweepCount(f, 14730), 2);   // Harry: as before
+    }
+
+    void scansAreRead() {
+        // the simulator's files, then broken ones
+        HarrySimulator sim(M::Alfie);
+        sim.setTimeScale(1e-6);
+        QString type, e;
+        int status = 0;
+        sim.handle(harry::measureRequest(harry::defaults(M::Alfie), false, 1, -1, M::Alfie), &type, &status);
+        QTest::qSleep(10);
+        const QStringList names = alfie::resultNames(sim.handle("/stat.htm", &type, &status));
+        QCOMPARE(names.size(), 5);   // five places
+        const QByteArray b = sim.handle("/" + names[1], &type, &status);
+        alfie::RawScan r;
+        QVERIFY2(alfie::readScan(b, &r, &e), qPrintable(e));
+        QCOMPARE(r.number, 1);
+        alfie::Sweep w;
+        QVERIFY2(alfie::resample(r, &w, &e), qPrintable(e));
+        QVERIFY(w.first > 0 && w.last < w.y.size() - 1 && w.last - w.first > 2 * 5226);
+        for (int n = 0; n < b.size(); n += 1 + n / 8) {
+            alfie::RawScan x;
+            QVERIFY(!alfie::readScan(b.left(n), &x, &e));
+            alfie::isScan(b.left(n));
+        }
+        const qsizetype at = b.indexOf(QByteArray("NPT\0", 4)) + 8;
+        for (qint32 bad : {-1, 0, 100, 2147483647, r.signal.size() > 0 ? int(r.signal.size()) + 1 : 0}) {
+            QByteArray x = b;
+            std::memcpy(x.data() + at, &bad, 4);
+            QVERIFY(!alfie::readScan(x, &r, &e));
+        }
+        QCOMPARE(alfie::storedLaser("*!2=11615.305517cm-1@*!1=11613.844471cm-1@"), 11615.305517);
+        QCOMPARE(alfie::storedLaser("*!1=11613.844471cm-1@"), 0.0);
+        QCOMPARE(alfie::storedLaser("*!2=15799.7cm-1@"), 0.0);
+    }
+
+    void stopKeepsPairs() {
+        for (const int want : {0, 6}) {   // stopped before the first scan; after six or so
+            auto sim = std::make_shared<HarrySimulator>(M::Alfie);
+            sim->setTimeScale(0.05);
+            Wire io(sim);
+            HarryDriver d(&io, M::Alfie);
+            QJsonObject id;
+            QString e;
+            QVERIFY(d.connectBench(&id, &e));
+            std::atomic_bool stop{false};
+            QByteArray file;
+            Spectrum sc;
+            ScanSettings s = harry::defaults(M::Alfie);
+            s.scans = 60;
+            const bool good = d.measure(s, HarryDriver::Run(), [&](int done, int, const BenchStatus&) { if (done >= want) stop = true; }, stop, &file, &sc, &e);
+            QCOMPARE(good, want > 0);
+            if (!good) QCOMPARE(e, QString("stopped"));
+            else QVERIFY(sc.meta["scans"].toInt() >= 6 && sc.meta["scans"].toInt() < 60 && sc.meta["stopped_early"].toBool());
+            BenchStatus st;
+            QVERIFY(d.status(&st, &e));
+            QVERIFY(st.state == "IDL" && st.resultFiles.isEmpty());
+        }
+    }
+
+    void realScans() {   // files from the real bench, when they are on this computer (never in the repository)
+        const QString dir = qEnvironmentVariable("LIBREIR_ALFIE_SCANS");
+        if (dir.isEmpty()) QSKIP("LIBREIR_ALFIE_SCANS not set");
+        QString e;
+        SpecFile settings;
+        alfie::ScanSum sum(4), single[2] = {alfie::ScanSum(4), alfie::ScanSum(4)};
+        for (const QFileInfo& i : QDir(dir).entryInfoList({"W*.0"}, QDir::Files, QDir::Name)) {
+            QFile f(i.filePath());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray b = f.readAll();
+            if (!alfie::isScan(b)) {
+                QVERIFY(parseSpecFile(b, &settings, &e));
+                continue;
+            }
+            alfie::RawScan r;
+            QVERIFY2(alfie::readScan(b, &r, &e), qPrintable(e));
+            QVERIFY2(sum.add(r, &e), qPrintable(e));
+            if (sum.scans() == 1 || sum.scans() == 3) QVERIFY(single[sum.scans() / 2].add(r, &e));
+        }
+        QVERIFY(sum.scans() >= 5);
+        auto spectrum = [&](const alfie::ScanSum& s, int zero) {
+            Spectrum sc;
+            FtOptions ft;
+            ft.zeroFill = zero;
+            if (!harry::singleChannelFromFile(writeSpecFile(s.file(settings)), 400, 4500, ft, &sc, &e)) qWarning() << e;
+            return sc;
+        };
+        const Spectrum fine = spectrum(sum, 8);
+        QVERIFY(!fine.isEmpty());
+        auto dip = [&](double lo, double hi) {   // the deepest point under a straight line between the ends
+            QVector<int> k;
+            for (int i = 0; i < fine.size(); ++i) if (fine.x[i] > lo && fine.x[i] < hi) k << i;
+            double best = 1e9, at = 0;
+            const int a = k.first(), b = k.last();
+            for (int i : k) {
+                const double line = fine.y[a] + (fine.y[b] - fine.y[a]) * (fine.x[i] - fine.x[a]) / (fine.x[b] - fine.x[a]);
+                if (fine.y[i] / line < best) best = fine.y[i] / line, at = fine.x[i];
+            }
+            return at;
+        };
+        const double water = dip(1650, 1657), co2 = dip(660, 675), water2 = dip(3850, 3858);
+        // the 100 % line of two single scans of the same direction
+        const Spectrum a = spectrum(single[0], 2), b = spectrum(single[1], 2);
+        double q = 0, m = 0;
+        int n = 0;
+        QVector<double> r;
+        for (int i = 0; i < a.size(); ++i) if (a.x[i] > 1900 && a.x[i] < 2200) r << a.y[i] / b.y[i];
+        for (int i = 0; i + 1 < r.size(); ++i) q += std::pow(r[i + 1] - r[i], 2), m += r[i], ++n;
+        qInfo() << "water" << water << water2 << "CO2" << co2 << "100 % line" << 100 * m / n << "noise %" << 100 * std::sqrt(q / n / 2);
+        QVERIFY(std::abs(water - 1653.3) < 0.5);
+        QVERIFY(std::abs(co2 - 667.4) < 0.5);
+        QVERIFY(std::abs(m / n - 1) < 0.02 && std::sqrt(q / n / 2) < 0.001);
+        // against the prototype (two columns, wavenumber and single channel), when it is there
+        QFile proto(dir + "/prototype.txt");
+        if (!proto.open(QIODevice::ReadOnly)) return;
+        const Spectrum same = spectrum(sum, 4);
+        QMap<int, double> theirs;
+        const double step = 2 * settings.param("LWN").toDouble() / 32768;
+        for (const QByteArray& l : proto.readAll().split('\n'))
+            if (l.contains(' ')) theirs[qRound(l.split(' ')[0].toDouble() / step)] = l.split(' ')[1].toDouble();
+        double x = 0, xx = 0, k = 0, dd = 0, top = 0;
+        for (int i = 0; i < same.size(); ++i) {
+            const double t = theirs.value(qRound(same.x[i] / step));
+            x += t * same.y[i], xx += t * t, top = std::max(top, double(same.y[i]));
+        }
+        k = x / xx;
+        for (int i = 0; i < same.size(); ++i) dd += std::pow(same.y[i] - k * theirs.value(qRound(same.x[i] / step)), 2);
+        qInfo() << "against the prototype: rms of the maximum" << std::sqrt(dd / same.size()) / top;
+        QVERIFY(std::sqrt(dd / same.size()) / top < 0.005);
     }
 
     void failedRunKeepsThePages() {

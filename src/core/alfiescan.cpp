@@ -1,0 +1,255 @@
+#include "core/alfiescan.h"
+
+#include "core/ft.h"
+
+#include <QRegularExpression>
+#include <QtEndian>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace ir::alfie {
+
+static bool fail(QString* e, const QString& m) {
+    if (e) *e = m;
+    return false;
+}
+
+static constexpr quint32 kScan = 0x1800007, kScanParams = 0x1800017;
+static constexpr double kTick = double(1 << 28);       // time stamps: this many to a sample
+static constexpr qint64 kNewFringe = 3000000;          // a smaller change of the stamp is not a new fringe (1 or 16384, seen)
+static constexpr int kMaxPoints = 4000000, kRefHalf = 256;
+
+static quint32 u32(const QByteArray& b, qsizetype at) {
+    quint32 v;
+    std::memcpy(&v, b.constData() + at, 4);
+    return qFromLittleEndian(v);
+}
+
+// offset and bytes of a block, whole within the file
+static bool blockAt(const QByteArray& b, quint32 type, qint64* off, qint64* len) {
+    if (b.size() < 24 || u32(b, 0) != 0xfefe0a0a) return false;
+    const qint64 dir = u32(b, 12), count = u32(b, 20);
+    if (dir < 24 || count > 1000 || dir + count * 12 > b.size()) return false;
+    for (qint64 i = 0; i < count; ++i)
+        if (u32(b, dir + 12 * i) == type) {
+            *len = qint64(u32(b, dir + 12 * i + 4)) * 4;
+            *off = u32(b, dir + 12 * i + 8);
+            return *off + *len <= b.size();
+        }
+    return false;
+}
+
+bool isScan(const QByteArray& b) {
+    if (b.size() < 24 || u32(b, 0) != 0xfefe0a0a) return false;
+    const qint64 dir = u32(b, 12), count = std::min<qint64>(u32(b, 20), 1000);
+    for (qint64 i = 0; i < count && dir + 12 * i + 12 <= b.size(); ++i)
+        if (u32(b, dir + 12 * i) == kScan) return true;
+    return false;
+}
+
+bool readScan(const QByteArray& b, RawScan* out, QString* error) {
+    qint64 off = 0, len = 0;
+    if (!blockAt(b, kScan, &off, &len)) return fail(error, "the scan file is not complete");
+    SpecFile f;
+    if (!parseSpecFile(b, &f, error)) return false;
+    const quint32 params = kScanParams & 0xffffff;
+    const int npt = f.param("NPT", params).toInt(), form = f.param("DPF", params).toInt();
+    if (form != 3) return fail(error, QStringLiteral("the scan file has an unknown number format (DPF %1)").arg(form));
+    if (npt < 1000 || npt > kMaxPoints || qint64(npt) * 8 > len)
+        return fail(error, QStringLiteral("the scan file does not hold the %1 points it names").arg(npt));
+    if (!f.param("NSN", params).isValid() || f.param("NSN", params).toInt() < 0) return fail(error, "the scan file has no scan number");
+    out->number = f.param("NSN", params).toInt();
+    out->rate = f.param("RDR", params).toDouble();
+    out->date = f.param("DAT", params).toString();
+    out->time = f.param("TIM", params).toString();
+    const double csf = f.param("CSF", params).toDouble() > 0 ? f.param("CSF", params).toDouble() : 1;
+    out->signal.resize(npt);
+    out->stamp.resize(npt);
+    for (int i = 0; i < npt; ++i) {
+        out->signal[i] = qint32(u32(b, off + 8 * qint64(i))) * csf;
+        out->stamp[i] = qint32(u32(b, off + 8 * qint64(i) + 4));
+        if (out->stamp[i] < 0 || out->stamp[i] > (1 << 28)) return fail(error, "the scan file's laser channel holds something else than time stamps");
+    }
+    return true;
+}
+
+bool resample(const RawScan& scan, Sweep* out, QString* error) {
+    const int n = int(scan.signal.size());
+    QVector<double> t;   // the laser fringes, in samples
+    t.reserve(n / 2);
+    for (int i = 1; i < n; ++i)
+        if (std::abs(qint64(scan.stamp[i]) - scan.stamp[i - 1]) > kNewFringe) t << i + scan.stamp[i] / kTick;
+    const int fringes = int(t.size());
+    if (fringes < 200) return fail(error, QStringLiteral("the scan has too few laser fringes (%1)").arg(fringes));
+
+    // the signal 16 times finer (band limited), then linear between those points. The transform is a power of two long:
+    // the gap between end and start is bridged by a straight line, far from the part that is used
+    constexpr int kFiner = 16;
+    int m = 1;
+    while (m < n + 64) m <<= 1;
+    QVector<cplx> a(m);
+    const double y0 = scan.signal[0], y1 = scan.signal[n - 1];
+    for (int i = 0; i < m; ++i) a[i] = i < n ? scan.signal[i] : y1 + (y0 - y1) * (i - n + 1) / double(m - n + 1);
+    fft(a);
+    QVector<cplx> f(m * kFiner, cplx(0));   // conjugated, so that the forward transform goes back; positive frequencies twice
+    f[0] = a[0].real() / m;
+    for (int k = 1; k < m / 2; ++k) f[k] = 2.0 * std::conj(a[k]) / double(m);
+    fft(f);
+    auto at = [&](double time) {
+        const double p = std::clamp(time, 0.0, n - 1.0) * kFiner;
+        const int i = int(p);
+        return f[i].real() + (p - i) * (f[i + 1].real() - f[i].real());
+    };
+    out->y.resize(2 * fringes - 1);
+    for (int k = 0; k < fringes; ++k) {
+        out->y[2 * k] = at(t[k]);
+        if (k + 1 < fringes) out->y[2 * k + 1] = at((t[k] + t[k + 1]) / 2);
+    }
+    // where the mirror moves evenly: the longest stretch of fringes at the usual distance (a lost fringe ends it, too)
+    QVector<double> d(fringes - 1);
+    for (int k = 0; k + 1 < fringes; ++k) d[k] = t[k + 1] - t[k];
+    QVector<double> s = d;
+    std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
+    const double usual = s[s.size() / 2];
+    int best = 0, from = 0;
+    for (int k = 0; k <= d.size(); ++k) {
+        if (k < d.size() && std::abs(d[k] - usual) < 0.25 * usual) continue;
+        if (k - from > best) {
+            best = k - from;
+            out->first = 2 * from;
+            out->last = 2 * k;
+        }
+        from = k + 1;
+    }
+    if (best < 100) return fail(error, "the mirror did not move evenly during the scan");
+    return true;
+}
+
+int pointsPerSide(double resolution) { return int(2 * 11615.0 * 0.9 / resolution); }
+
+bool ScanSum::add(const RawScan& scan, QString* error) {
+    Sweep w;
+    if (!resample(scan, &w, error)) return false;
+    const int dir = scan.number % 2;
+    double mean = 0;
+    for (int i = w.first; i <= w.last; ++i) mean += w.y[i];
+    mean /= w.last - w.first + 1;
+    int c = w.first;
+    for (int i = w.first; i <= w.last; ++i)
+        if (std::abs(w.y[i] - mean) > std::abs(w.y[c] - mean)) c = i;
+    if (m_n[dir]) {   // on the first sweep of this direction, by correlation, in whole fringes
+        auto match = [&](int at) {
+            if (at - kRefHalf < 0 || at + kRefHalf >= w.y.size()) return -1.0;
+            double xy = 0, xx = 0, sum = 0;
+            for (int i = -kRefHalf; i <= kRefHalf; ++i) sum += w.y[at + i];
+            sum /= 2 * kRefHalf + 1;
+            for (int i = -kRefHalf; i <= kRefHalf; ++i) {
+                const double v = w.y[at + i] - sum;
+                xy += v * m_ref[dir][i + kRefHalf];
+                xx += v * v;
+            }
+            return xx > 0 ? xy / std::sqrt(xx) : -1.0;
+        };
+        const int own = c + ((c ^ m_center[dir]) & 1);   // the same place within a fringe
+        double top = -2;
+        for (int base : {m_center[dir], own})
+            for (int k = -64; k <= 64; k += 2)
+                if (const double v = match(base + k); v > top) {
+                    top = v;
+                    c = base + k;
+                }
+    }
+    const int room = std::min(c - w.first, w.last - c);
+    if (!m_side) {
+        // the bench may turn a little earlier than at 4 cm-1: down to 80 % of the usual length, else it is not this scan
+        const int side = room >= m_want ? m_want : room - 64;
+        if (side < 0.8 * m_want || side < 128)
+            return fail(error, QStringLiteral("the scan is too short: %1 points beside the centre, %2 expected").arg(room).arg(m_want));
+        m_side = side;
+    }
+    if (room < m_side) return fail(error, QStringLiteral("the scan is too short: %1 points beside the centre, %2 needed").arg(room).arg(m_side));
+    if (!m_n[dir]) {
+        m_center[dir] = c;
+        m_sum[dir].fill(0, 2 * m_side + 1);
+        m_ref[dir].fill(0, 2 * kRefHalf + 1);
+        double sum = 0;
+        for (int i = -kRefHalf; i <= kRefHalf; ++i) sum += w.y.value(c + i);
+        for (int i = -kRefHalf; i <= kRefHalf; ++i) m_ref[dir][i + kRefHalf] = w.y.value(c + i) - sum / (2 * kRefHalf + 1);
+    }
+    for (int i = -m_side; i <= m_side; ++i) m_sum[dir][i + m_side] += w.y[c + i];
+    if (!scans()) {
+        m_date = scan.date;
+        m_time = scan.time;
+    }
+    ++m_n[dir];
+    return true;
+}
+
+SpecFile ScanSum::file(const SpecFile& instrument) const {
+    SpecBlock d, p;
+    d.type = specfile::kSampleIfg;
+    double top = -1e300, low = 1e300;
+    for (int dir = 0; dir < 2; ++dir) {
+        if (!m_n[dir]) continue;
+        for (double v : m_sum[dir]) {
+            v /= m_n[dir] * 2147483648.0;   // of the converter's full range
+            d.data << float(v);
+            top = std::max(top, v);
+            low = std::min(low, v);
+        }
+    }
+    p.type = specfile::kSampleIfgParams;
+    p.isParams = true;
+    p.params = {{"DPF", 1}, {"NPT", int(d.data.size())}, {"NSN", -1}, {"TPX", -1}, {"FXV", 0.0}, {"LXV", double(d.data.size() - 1)},
+                {"CSF", 1.0}, {"MXY", top}, {"MNY", low}, {"DXU", QStringLiteral("PNT")}, {"DAT", m_date}, {"TIM", m_time}};
+    SpecFile f;
+    f.blocks = {d, p};
+    auto block = [&](quint32 type) {
+        SpecBlock b;
+        if (const SpecBlock* have = instrument.find(type)) b = *have;
+        b.type = type;
+        b.isParams = true;
+        return b;
+    };
+    SpecBlock ins = block(specfile::kInstrument), acq = block(specfile::kAcquisition);
+    ins.params["LWN"] = instrument.param("LWN").toDouble();
+    ins.params["HFL"] = ins.params["LWN"];   // two points to a fringe
+    ins.params["LFL"] = 0.0;
+    ins.params["ASS"] = scans();
+    ins.params["GFW"] = m_n[0];
+    ins.params["GBW"] = m_n[1];
+    acq.params["NSS"] = scans();
+    acq.params["AQM"] = QStringLiteral("DD");
+    f.blocks << ins << acq;
+    for (const SpecBlock& b : instrument.blocks)
+        if (b.isParams && b.type != specfile::kInstrument && b.type != specfile::kAcquisition) f.blocks << b;
+    return f;
+}
+
+double storedLaser(const QString& list) {
+    static const QRegularExpression re("\\*!2=([0-9.]+)\\s*cm-1@");
+    const double v = re.match(list).captured(1).toDouble();
+    return v >= 10000 && v <= 15000 ? v : 0;
+}
+
+QByteArray writeScan(int number, int fileNo, int samples, const QVector<qint32>& values, const QString& date, const QString& time) {
+    SpecFile f;
+    SpecBlock d, p, i;
+    d.type = kScan;
+    d.data.fill(0, values.size());
+    p.type = kScanParams;
+    p.isParams = i.isParams = true;
+    p.params = {{"DPF", 3}, {"NPT", samples}, {"FXV", 0.0}, {"LXV", samples - 1.0}, {"CSF", 1.0}, {"DXU", QStringLiteral("PNT")},
+                {"DAT", date}, {"TIM", time}, {"NSN", number}, {"RDS", 4096}, {"RDR", 21600.0}, {"XAD", 43.2}, {"RSN", fileNo}};
+    f.blocks = {d, p};
+    QByteArray b = writeSpecFile(f);
+    const qint64 off = 24 + 12 * f.blocks.size();
+    for (qsizetype k = 0; k < values.size(); ++k) {
+        const qint32 v = qToLittleEndian(values[k]);
+        std::memcpy(b.data() + off + 4 * k, &v, 4);
+    }
+    return b;
+}
+
+}  // namespace ir::alfie

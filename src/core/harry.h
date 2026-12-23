@@ -156,6 +156,7 @@ struct BenchStatus {
     int scan = 0, restScans = 0;
     double restTime = 0;
     QString resultFile, intermediateFile;   // DAFI, IMDAFI
+    QStringList resultFiles;     // Alfie: every DAFI (a file for each scan)
     int error = 0;               // NERR (a counter)
     double pressureBench = NAN, pressureSample = NAN;   // hPa (PRESIC, PRESSM)
     int vacuumBench = -1, vacuumSample = -1;            // STPRESIC/STPRESSM: 1 vented, 2 evacuated, +0x100 changing
@@ -205,6 +206,8 @@ public:
     // Alfie: the pages read (name -> bytes), for a report when something is not as expected
     QMap<QString, QByteArray> pages() const { return m_pages; }
     bool hasFilm() const { return m_film; }        // Alfie: polystyrene in its filter list
+    // Alfie: the scans of the last run as the bench gave them (name -> bytes), once
+    QMap<QString, QByteArray> takeScans() { return std::exchange(m_scans, {}); }
     void forgetPages() { m_pages.clear(); }   // once saved: a result among them belongs to who measured it
 
 private:
@@ -213,6 +216,9 @@ private:
     bool connectAlfie(QJsonObject* identity, QString* error);
     bool measureRun(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
                     QByteArray* specFile, Spectrum* singleChannel, QString* error);
+    bool measureScans(const ScanSettings& s, const Run& run, const Progress& progress, const std::atomic_bool& stop,
+                      QByteArray* specFile, Spectrum* singleChannel, QString* error);   // Alfie
+    void keepScans();
     void explainFailure(int errorsBefore, QString* error);   // Alfie: the bench's own pages after a failed run
     mutable QMutex m_healthMx;
     QJsonObject m_health;
@@ -225,6 +231,7 @@ private:
     QString m_heading;                    // Alfie: model and serial number at the connect (checked before every run)
     QMap<QString, QString> m_listed;      // Alfie: its configuration page (every request is held against it)
     bool m_registered = false;            // Alfie: this program has announced itself (before the first measurement)
+    QMap<QString, QByteArray> m_scans;    // Alfie: the raw scans and the settings file of the last run
     QMap<QString, QByteArray> m_pages;    // Alfie: the bench's last pages, whole
 };
 
@@ -283,6 +290,17 @@ private:
     int m_vacFromB = 2, m_vacFromS = 2;
     int m_errFlag = 336;
     QString m_fault = QStringLiteral("none");
+    // Alfie: its files (number -1: the settings), the unfetched ones in order, and the last interferogram computed
+    struct SimScan { int number = -1; bool sample = false; QString query; double resolution = 4; };
+    void advanceScans();
+    void endScans(bool withSettings);
+    QByteArray scanFile(const QString& name);
+    QMap<QString, SimScan> m_scanFiles;
+    QStringList m_listedScans;
+    int m_scansDone = 0;
+    double m_scanDue = 0;
+    QVector<float> m_wave;
+    QString m_waveKey;
     QStringList m_refused;   // Alfie: parameters it did not know (its message page lists them)
 };
 
