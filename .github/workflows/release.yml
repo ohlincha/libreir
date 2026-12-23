@@ -209,7 +209,7 @@ jobs:
           tag="${GITHUB_REF#refs/tags/}"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "LibreIR ${tag#v}" \
-              --notes "Installers for LibreIR ${tag#v}. Untested on real hardware."
+              --notes "Installers for LibreIR ${tag#v}. What was tested on which spectrometer: see the README."
           gh release upload "$tag" files/* -R "$GITHUB_REPOSITORY" --clobber
 
   apt:
