@@ -25,6 +25,7 @@ struct RawScan {
     double rate = 0;              // samples per second
     double laser = 0;             // ALW, cm-1; 0: not given
     QString date, time;
+    bool saturated = false;       // a value at the end of the converter's range
     QVector<double> signal;       // times CSF
     QVector<qint32> stamp;
 };

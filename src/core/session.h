@@ -64,6 +64,8 @@ public:
     Spectrum sampleBackground() const;   // the background to show with the sample channel (its own, if it is not of this bench)
     Spectrum sampleChannel() const;
     Spectrum result() const;   // the last sample's result (A or %T), as measured
+    Spectrum checkCurve() const { QMutexLocker l(&m_mutex); return m_check; }
+    QVector<QPair<QDateTime, double>> checkCourse() const { QMutexLocker l(&m_mutex); return m_checkCourse; }
     void setSimTimeScale(double s) { m_simScale = s; }
     void setPollInterval(int ms) { m_pollMs = ms; }
     bool waitIdle(int timeoutMs);
@@ -107,6 +109,7 @@ private:
     QJsonObject cmdConnect(const QJsonObject& r);
     QJsonObject cmdMeasure(const QJsonObject& r, bool background);
     ScanSettings keptSettings(const QJsonObject& o) const;
+    QJsonObject cmdStoppedBackground(const QJsonObject& r);
     QJsonObject cmdFilmCheck();
     void savePages(Bench& bench, QString* error);
     void saveScans(Bench& bench, Spectrum* sc);
@@ -155,6 +158,11 @@ private:
     QString m_bgFromKey;                    // m_bgFrom's m_benchSeen
     QString m_fileSerial;                   // the serial number in this bench's result files (the first one seen)
     bool m_sampleElsewhere = false;         // the sample shown was measured on another bench than the connected one
+    Spectrum m_stoppedBg;                   // a background stopped early, until it is used or left
+    QByteArray m_stoppedBgFile;
+    double m_stoppedBgLow = 0, m_stoppedBgHigh = 0;
+    QJsonObject m_lastStopped;              // the last job, when it stopped early: name, text, in_use
+    std::atomic_bool m_ask{false};          // the window asks about it
     QString m_bgFrom;                       // where a background dropped with its bench came from (until a new one)
     std::atomic_bool m_wrongBench{false};   // after a lost link another bench answered: nothing is sent to it
     QJsonObject m_filmCheck;   // the last check with the built-in polystyrene (this connection)
@@ -166,6 +174,8 @@ private:
     BenchStatus m_status;
     double m_statusTime = 0;
     int m_done = 0, m_total = 0, m_run = 0, m_runs = 0;
+    QVector<QPair<QDateTime, double>> m_checkCourse;   // the peak height over the last minute
+    QString m_shownBeforeCheck, m_simBeam = QStringLiteral("auto");
     Spectrum m_check;          // the last Check Signal preview (single channel)
     double m_checkPeak = 0;
     int m_checkPoint = 0, m_checkCount = 0;

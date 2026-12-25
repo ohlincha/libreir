@@ -1,4 +1,6 @@
 #include "gui/theme.h"
+#include <QPainter>
+#include <cmath>
 #include <QStyleHints>
 #include <QGuiApplication>
 
@@ -143,4 +145,9 @@ void Theme::apply(QApplication* app, const QString& name0) {
     p.setColor(QPalette::Disabled, QPalette::WindowText, t.faint);
     app->setPalette(p);
     app->setStyleSheet(t.qss());
+}
+
+double Theme::line(const QPainter& p, double w) {
+    const double dpr = p.device() ? p.device()->devicePixelRatioF() : 1;
+    return w > 1 ? w : std::max(1.0, std::floor(w * dpr + 0.4)) / dpr;   // 100 and 125 %: one pixel, 150 %: one, 175 % up: two
 }

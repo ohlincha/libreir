@@ -23,6 +23,7 @@ struct Spectrum {
     QString title;
     QDateTime time;
     QJsonObject meta;
+    QVector<float> detector;   // a Check signal curve: its interferogram as measured, in ADC counts, one value per point
 
     bool isEmpty() const { return x.isEmpty(); }
     int size() const { return int(x.size()); }
@@ -30,6 +31,8 @@ struct Spectrum {
 };
 
 // sample / background on the same axis: A = -log10(S/B) (block 0x100f), or %T = 100 S/B.
+QVector<QPair<double, double>> cutBands(const Spectrum& s);   // where a too thick sample cut its bands (cm-1, low to high)
+QString measurementNotes(const QJsonObject& meta);   // stopped early, background, too thick, the bench's note: "" when as asked
 bool ratio(const Spectrum& sample, const Spectrum& background, const QString& ordinate, Spectrum* out, QString* error);
 
 bool writeCsv(const Spectrum& s, const QString& path, QString* error);

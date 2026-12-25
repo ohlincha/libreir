@@ -1,3 +1,9 @@
+#include <QHostAddress>
+#include <memory>
+#include "core/harry.h"
+#include "core/emulator.h"
+#include <QJsonDocument>
+#include <QRegularExpression>
 // The session end to end on the simulator: connect, background, sample, autosave, settings, vacuum, stop.
 #include "core/session.h"
 
@@ -10,6 +16,127 @@ using namespace ir;
 class TestSession : public QObject {
     Q_OBJECT
 private slots:
+    void endedByItself_data() {
+        QTest::addColumn<QString>("bench");
+        QTest::addColumn<bool>("lost");
+        for (const char* b : {"harry", "alfie"})
+            for (const bool lost : {false, true}) QTest::addRow("%s, %s", b, lost ? "link lost" : "ended") << b << lost;
+    }
+    void endedByItself() {   // the same words, with the reason; the background before stays
+        QFETCH(QString, bench);
+        QFETCH(bool, lost);
+        const bool alfie = bench == "alfie";
+        auto sim = std::make_shared<HarrySimulator>(alfie ? BenchModel::Alfie : BenchModel::Harry);
+        sim->setTimeScale(0.1);
+        auto emu = std::make_unique<HttpEmulator>(sim);
+        QString e;
+        QVERIFY(emu->listen(QHostAddress::LocalHost, 0, &e));
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setPollInterval(0);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", (alfie ? "alfie@127.0.0.1:" : "127.0.0.1:") + QString::number(emu->port())}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
+        s.handle({{"cmd", "set"}, {"scans", 64}});
+        QVERIFY(s.handle({{"cmd", "background"}})["ok"].toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(s.state()["progress"].toObject()["done"].toInt() >= 3, 60000);
+        QString type;
+        int code = 0;
+        if (lost) emu.reset();
+        else sim->handle("/cmd.htm?WRK=8&BRK=2", &type, &code);
+        QVERIFY(s.waitIdle(120000));
+        const QJsonObject st = s.state();
+        QVERIFY(s.background().isEmpty());
+        const QString text = lost ? st["last_error"].toString() : st["last_stopped"].toObject()["text"].toString();
+        QCOMPARE(st["last_ok"].toBool(), !lost);
+        static const QRegularExpression words("^Stopped after [0-9]+ of 64 scans\\. [A-Z]");
+        QVERIFY2(text.contains(words), qPrintable(text + " / " + st["last_error"].toString()));
+        qInfo() << text;
+    }
+    void stoppedEarly_data() {
+        QTest::addColumn<QString>("bench");
+        for (const char* b : {"sim", "sally-sim", "selene-sim", "alfie-sim"}) QTest::newRow(b) << b;
+    }
+    void stoppedEarly() {   // a background: used only on demand; a sample: kept; both say so, in the files too
+        QFETCH(QString, bench);
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setPollInterval(0);
+        s.setSimTimeScale(0.2);
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", bench}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000) && s.isConnected());
+        const QJsonArray list = s.state()["capabilities"].toObject()["resolutions"].toArray();
+        for (int i = 1; i < list.size(); ++i) QVERIFY(list[i - 1].toString().toDouble() < list[i].toString().toDouble());
+        const QJsonObject choices = s.state()["capabilities"].toObject()["choices"].toObject();
+        for (const char* k : {"APT", "VEL"}) {
+            double last = 0;
+            for (const QJsonValue& v : choices[k].toArray()) {
+                const double x = v.toObject()["name"].toString().section(' ', 0, 0).toDouble();
+                if (x > 0) { QVERIFY2(x >= last, k); last = x; }
+            }
+        }
+        auto run = [&](QJsonObject r, int stopAt) {
+            const QJsonObject a = s.handle(r);
+            QVERIFY2(a["ok"].toBool(), qPrintable(a["error"].toString()));
+            if (stopAt) {
+                QTRY_VERIFY_WITH_TIMEOUT(s.state()["progress"].toObject()["done"].toInt() >= stopAt, 60000);
+                s.handle({{"cmd", "stop"}});
+            }
+            QVERIFY(s.waitIdle(60000));
+            QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        };
+        QVERIFY(s.handle({{"cmd", "set"}, {"scans", 2}})["ok"].toBool());
+        run({{"cmd", "background"}, {"name", "whole"}}, 0);
+        QCOMPARE(s.background().title, QString("whole_001"));
+        QVERIFY(s.state()["last_stopped"].toObject().isEmpty());
+        s.handle({{"cmd", "set"}, {"scans", 64}});
+        run({{"cmd", "background"}, {"name", "part"}}, 3);
+        const QRegularExpression words("^Stopped after [0-9]+ of 64 scans\\.$");
+        const QJsonObject early = s.state()["last_stopped"].toObject();
+        QVERIFY2(early["text"].toString().contains(words), qPrintable(early["text"].toString()));
+        QVERIFY(!early["in_use"].toBool());
+        QCOMPARE(s.background().title, QString("whole_001"));   // the one before stays valid
+        QVERIFY(QFile::exists(s.folder() + "/part_001.json"));   // its file is kept
+        QVERIFY(s.handle({{"cmd", "stopped_background"}, {"use", false}})["ok"].toBool());
+        QCOMPARE(s.background().title, QString("whole_001"));
+        QVERIFY(!s.handle({{"cmd", "stopped_background"}, {"use", true}})["ok"].toBool());
+        for (int ms : {0, 10, 40, 100, 200}) {   // stopped before the first scan is reported: never used without a word
+            QVERIFY(s.handle({{"cmd", "background"}, {"name", "soon"}})["ok"].toBool());
+            QTest::qWait(ms);
+            s.handle({{"cmd", "stop"}});
+            QVERIFY(s.waitIdle(60000));
+            QCOMPARE(s.background().title, QString("whole_001"));
+            if (s.state()["last_ok"].toBool())
+                QVERIFY2(s.state()["last_stopped"].toObject()["text"].toString().contains(words), qPrintable(bench));
+        }
+        run({{"cmd", "background"}, {"name", "used"}, {"use_stopped", true}}, 3);
+        QCOMPARE(s.background().title, QString("used_001"));
+        QVERIFY(s.state()["last_stopped"].toObject()["in_use"].toBool());
+        const QString part = s.background().meta["coverage"].toString();
+        s.handle({{"cmd", "sample"}, {"name", "film"}});
+        run({{"cmd", "measure"}}, 3);
+        Spectrum r;
+        QString e;
+        QVERIFY(readSpectrumFile(s.folder() + "/film_001.csv", &r, &e));
+        QVERIFY2(r.meta["stopped"].toString().contains(words), qPrintable(r.meta["stopped"].toString()));
+        QCOMPARE(r.meta["background_coverage"].toString(), part);
+        QVERIFY(readSpectrumFile(s.folder() + "/film_001.jdx", &r, &e));
+        QVERIFY(r.meta["stopped"].toString().contains(words));
+        QVERIFY(measurementNotes(s.shown().meta).contains("Background: " + part + "."));
+        // a thick sample: said, and where; the usual film: not
+        s.handle({{"cmd", "set"}, {"scans", 16}});
+        run({{"cmd", "background"}}, 0);
+        run({{"cmd", "measure"}}, 0);
+        QVERIFY2(!s.shown().meta.contains("too_thick"), qPrintable(s.shown().meta["cut_bands"].toString()));
+        s.handle({{"cmd", "sim"}, {"beam", "thick"}});
+        run({{"cmd", "measure"}}, 0);
+        QVERIFY2(s.shown().meta["too_thick"].toString().startsWith("Sample too thick. Bands above A "), qPrintable(bench));
+        bool at698 = false;
+        for (const auto& b : cutBands(s.shown())) at698 = at698 || (b.first <= 699 && b.second >= 697);
+        QVERIFY2(at698, qPrintable(s.shown().meta["cut_bands"].toString()));
+        qInfo() << bench << s.shown().meta["too_thick"].toString() << s.shown().meta["cut_bands"].toString();
+        s.handle({{"cmd", "sim"}, {"beam", "auto"}});
+    }
     void endToEnd() {
         QTemporaryDir dir;
         Session s(dir.path());
@@ -101,6 +228,8 @@ private slots:
         s.handle({{"cmd", "stop"}});
         QVERIFY(s.waitIdle(30000));
         QVERIFY2(s.state()["last_ok"].toBool(), qPrintable(s.state()["last_error"].toString()));
+        QVERIFY(!s.background().meta["stopped_early"].toBool());   // not used unless asked for
+        QVERIFY(s.handle({{"cmd", "stopped_background"}, {"use", true}})["ok"].toBool());
         const QJsonObject bgMeta = s.background().meta;
         QVERIFY(bgMeta["stopped_early"].toBool());
         QVERIFY(bgMeta["scans"].toInt() < 200);

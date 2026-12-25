@@ -441,7 +441,15 @@ QJsonObject choicesToJson(const Choices& c) {
     QJsonObject o;
     for (auto it = c.begin(); it != c.end(); ++it) {
         QJsonArray a;
-        for (const Choice& x : it.value()) a.append(QJsonObject{{"code", x.code}, {"name", x.name}});
+        // numbers (apertures, velocities) in rising order; what is not a number ("Open", "Automatic") stays before or after them
+        QList<Choice> list(it.value().begin(), it.value().end());
+        static const QRegularExpression number(QStringLiteral("^([0-9.]+) ?(k?Hz|mm|µm|um|cm|s|$)"));
+        auto value = [](const Choice& x) { return number.match(x.name).captured(1).toDouble(); };
+        auto isNumber = [](const Choice& x) { return number.match(x.name).hasMatch(); };
+        const auto first = std::find_if(list.begin(), list.end(), isNumber);
+        const auto last = std::stable_partition(first, list.end(), isNumber);
+        std::stable_sort(first, last, [&](const Choice& p, const Choice& q) { return value(p) < value(q); });
+        for (const Choice& x : list) a.append(QJsonObject{{"code", x.code}, {"name", x.name}});
         o[it.key()] = a;
     }
     return o;
@@ -470,7 +478,7 @@ QByteArray simulatedConfigPage(M model) {
             "<FIELDSET><LEGEND><B>COMBO Cmds</B></LEGEND>\n<TABLE BORDER>\n" + rows + "</TABLE></FIELDSET></BODY></HTML>").toLatin1();
 }
 
-QStringList resolutions(M model) { return model == M::Alfie ? alfie::resolutions() : QStringList{"4", "2"}; }
+QStringList resolutions(M model) { return model == M::Alfie ? alfie::resolutions() : QStringList{"2", "4"}; }
 QList<int> apertures(M model) {
     QList<int> a;
     for (const Choice& c : allowedChoices(model).value("APT")) a << c.code.toInt();
@@ -1126,6 +1134,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     bool haveSettings = false, started = false, stopSent = false, stoppedEarly = false;
     QString failure, unusable, firstScan;
     QSet<int> numbers;
+    bool saturated = false;
     QMap<QString, int> tries;
     QElapsedTimer t;
     t.start();
@@ -1222,6 +1231,7 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
                 giveUp(n + QStringLiteral(": scan %1 came twice").arg(scan.number + 1));
                 continue;
             }
+            saturated = saturated || scan.saturated;
             numbers << scan.number;
             highest = std::max(highest, scan.number);
             if (scan.rate > 0) sweepSeconds = scan.signal.size() / scan.rate;
@@ -1272,8 +1282,6 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
     if (failure.isEmpty()) {
         if (!started) failure = "the spectrometer did not start the measurement";
         else if (numbers.isEmpty()) failure = "the measurement ran, but the spectrometer's status page names no result file";
-        else if (!stoppedEarly && s.minutes <= 0 && numbers.size() < s.scans)
-            failure = QStringLiteral("the spectrometer ended after %1 of %2 scans").arg(numbers.size()).arg(s.scans);
         else if (n == 0 || n < 0.75 * numbers.size())
             failure = QStringLiteral("%1 of %2 scans could not be used (%3)").arg(numbers.size() - n).arg(numbers.size()).arg(unusable);
     }
@@ -1334,9 +1342,10 @@ bool HarryDriver::measureScans(const ScanSettings& s, const Run& run, const Prog
         sc->meta["minutes_asked"] = s.minutes;
         if (early && !stoppedEarly) {
             sc->meta["ended_early"] = true;
-            notes << QStringLiteral("the spectrometer ended after %1 of %2 min").arg(real, 0, 'f', 2).arg(s.minutes);
         }
     }
+    if (!stoppedEarly && s.minutes <= 0 && numbers.size() < s.scans) sc->meta["ended_early"] = true;   // kept, and said
+    if (saturated) notes.prepend("Detector saturated. Reduce the signal.");
     if (!notes.isEmpty()) sc->meta["note"] = notes.join("; ");
     if (stoppedEarly) sc->meta["stopped_early"] = true;
     for (const char* k : {"SRC", "BMS", "DTC", "VEL", "INS", "SRN"})
@@ -1481,12 +1490,33 @@ bool HarryDriver::checkScans(const ScanSettings& s, const Preview& preview, cons
         }
         alfie::RawScan scan;
         alfie::ScanSum sum(alfie::kCheckResolution);
-        if (!alfie::readScan(b, &scan, &e) || !sum.add(scan, &e)) {   // (a knock at the bench spoils one)
+        alfie::Sweep sweep;
+        if (!alfie::readScan(b, &scan, &e) || !alfie::resample(scan, &sweep, &e)) {   // (a knock at the bench spoils one)
+            m_io->note("preview left out, " + name + ": " + e);
+            if (++unusable >= 3) good = fail(&err, "three previews in a row could not be used (" + e + ")");
+            continue;
+        }
+        Spectrum sc;
+        const int points = std::max(1, sweep.last - sweep.first + 1);
+        double mean = 0, square = 0;
+        int at = sweep.first;
+        for (int i = sweep.first; i <= sweep.last; ++i) mean += sweep.y[i] / points;
+        for (int i = sweep.first; i <= sweep.last; ++i) {
+            if (std::abs(sweep.y[i] - mean) > std::abs(sweep.y[at] - mean)) at = i;
+            square += (sweep.y[i] - mean) * (sweep.y[i] - mean) / points;
+            sc.detector << float(sweep.y[i] / 65536);
+        }
+        double peak = std::abs(sweep.y[at] - mean) / 65536;
+        // noise without a centre burst: the beam is blocked. The interferogram alone, and the check goes on
+        const bool centred = std::abs(sweep.y[at] - mean) > 8 * std::sqrt(square);
+        if (centred && !sum.add(scan, &e)) {
             m_io->note("preview left out, " + name + ": " + e);
             if (++unusable >= 3) good = fail(&err, "three previews in a row could not be used (" + e + ")");
             continue;
         }
         unusable = 0;
+        if (centred) peak = sum.peak(scan.number % 2);
+        at -= sweep.first;
         if (!(settings.param("LWN").toDouble() > 0)) {   // the small file did not come
             SpecBlock ins;
             ins.type = specfile::kInstrument;
@@ -1494,21 +1524,26 @@ bool HarryDriver::checkScans(const ScanSettings& s, const Preview& preview, cons
             ins.params["LWN"] = laser;
             settings.blocks = {ins};
         }
-        if (const double lwn = settings.param("LWN").toDouble(); !sum.fits(lwn)) {
+        if (const double lwn = settings.param("LWN").toDouble(); centred && !sum.fits(lwn)) {
             good = fail(&err, laserOff(sum.laser(), lwn));
             break;
         }
         ScanSettings range = s;
         range.low = 400;
         range.high = 7500;
-        Spectrum sc;
-        if (!(good = fileToSingleChannel(writeSpecFile(sum.file(settings)), range, true, &sc, &f, nullptr, &err, {}, m_model))) break;
+        if (centred) {
+            const QVector<float> detector = sc.detector;
+            if (!(good = fileToSingleChannel(writeSpecFile(sum.file(settings)), range, true, &sc, &f, nullptr, &err, {}, m_model))) break;
+            sc.detector = detector;
+        }
+        sc.ordinate = kSingleChannel;
         sc.title = "Check signal";
         sc.meta["result_file"] = name;
         sc.meta["peak_full_scale"] = 32768;   // of the converter
+        if (scan.saturated) sc.meta["saturated"] = true;
         if (sum.laser() > 0) sc.meta["laser_measured"] = sum.laser();
         ++shown;
-        if (preview) preview(sc, sum.peak(scan.number % 2), sum.center(scan.number % 2));
+        if (preview) preview(sc, peak, at);
     }
     // Whatever happened: the bench at rest, its files fetched, then the closing command. A sweep under way ends by itself
     QByteArray b;
@@ -1643,6 +1678,10 @@ bool HarryDriver::checkSignal(const ScanSettings& s, const Preview& preview, con
         const double peak = pka.isValid() ? std::abs(pka.toDouble()) : (ifg.isEmpty() ? 0 : std::abs(ifg[at]) * 32768);
         sc.title = "Check signal";
         sc.meta["result_file"] = st.resultFile;
+        sc.meta["peak_full_scale"] = 32768;
+        if (peak >= 32764) sc.meta["saturated"] = true;
+        // the file holds fractions of the converter's range
+        for (float v : ifg) sc.detector << v * 32768;
         if (preview) preview(sc, peak, at);
     }
     // leaving Check Signal, as the vendor software 6.5 does
@@ -2013,13 +2052,19 @@ static double simBackground(double w) {
 }
 namespace {
 std::atomic<int> g_simFilm{0};   // 0 polystyrene, 1 protein
+std::atomic_bool g_simBlocked{false}, g_simThick{false};
 }
-int simFilm() { return g_simFilm; }
+int simFilm() { return g_simBlocked ? 2 : int(g_simFilm) + (g_simThick ? 3 : 0); }
+void setSimThick(bool on) { g_simThick = on; }
+void setSimBlocked(bool on) { g_simBlocked = on; }
+bool simBlocked() { return g_simBlocked; }
 void setSimFilm(const QString& name) {
     const QString n = name.toLower();
     g_simFilm = n.contains("protein") || n.contains("bsa") ? 1 : 0;
 }
-double simFilmAbsorbance(double w) {
+static double thinFilmAbsorbance(double w);
+double simFilmAbsorbance(double w) { return g_simBlocked ? 4 : (g_simThick ? 5 : 1) * thinFilmAbsorbance(w); }
+static double thinFilmAbsorbance(double w) {
     struct B { double c, a, hw; };
     if (g_simFilm == 1) {   // a dried protein (BSA) film: amide A, B, I, II, III and the CH bands
         static const B prot[] = {{3290, .55, 110}, {3070, .12, 40}, {2960, .18, 14}, {2935, .14, 16},

@@ -130,7 +130,8 @@ QColor PlotWidget::wavelengthColor(double nm) {
 }
 
 void PlotWidget::setSpectra(const Spectrum& main, const Spectrum& prev) {
-    if (main.title != m_main.title && m_overlay.isEmpty()) m_zoomX = m_zoomY = false;   // a new measurement: show all
+    m_cut.clear();
+    if (main.title != m_main.title && m_overlay.isEmpty()) { m_zoomX = m_zoomY = false; m_following = true; }   // a new measurement: show all
     // another scale (A / %T, normalised, a derivative): the y zoom no longer means anything
     if (main.ordinate != m_main.ordinate || main.meta.value("y_label") != m_main.meta.value("y_label")) m_zoomY = false;
     if (main.isEmpty()) m_peaks.clear();
@@ -163,6 +164,10 @@ void PlotWidget::rescale() {
         m_fx0 = std::min({x0, a, b});
         m_fx1 = std::max({x1, a, b});
     }
+    if (m_main.meta.contains("y_from")) {   // the range wanted
+        y0 = std::min(y0, m_main.meta["y_from"].toDouble());
+        y1 = std::max(y1, m_main.meta["y_to"].toDouble());
+    }
     if (std::isfinite(y0)) {
         // flat: a little room around it (relative, so the tiny values of a normalised derivative keep their shape)
         if (y1 - y0 <= 1e-12 * std::max(std::abs(y0), std::abs(y1))) {
@@ -180,16 +185,17 @@ void PlotWidget::rescale() {
     update();
 }
 
-QRectF PlotWidget::plotRect() const { return QRectF(58, 30, width() - 70, height() - 30 - 34); }
+QRectF PlotWidget::plotRect() const { return QRectF(58, 30, width() - 70, height() - 30 - 48); }
 
 // IR convention: wavenumber decreases from left to right
 double PlotWidget::toPx(double x) const {
     const QRectF r = plotRect();
-    return r.right() - (x - m_x0) / (m_x1 - m_x0) * r.width();
+    const double f = (x - m_x0) / (m_x1 - m_x0);
+    return ascending() ? r.left() + f * r.width() : r.right() - f * r.width();
 }
 double PlotWidget::fromPx(double px) const {
     const QRectF r = plotRect();
-    return m_x0 + (r.right() - px) / r.width() * (m_x1 - m_x0);
+    return m_x0 + (ascending() ? px - r.left() : r.right() - px) / r.width() * (m_x1 - m_x0);
 }
 
 void PlotWidget::paintEvent(QPaintEvent*) {
@@ -200,6 +206,12 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     auto X = [&](double x) { return toPx(x); };
     auto Y = [&](double y) { return r.bottom() - (y - m_y0) / (m_y1 - m_y0) * r.height(); };
     const QFont mono = Theme::mono(12);
+    if (m_bare && m_main.isEmpty()) {
+        p.setPen(th.muted);
+        p.setFont(Theme::ui(15));
+        p.drawText(r, Qt::AlignCenter, m_placeholder);
+        return;
+    }
     p.setFont(mono);
 
     // horizontal grid and y labels
@@ -212,14 +224,16 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.drawLine(QPointF(r.left(), Y(y)), QPointF(r.right(), Y(y)));
         p.setPen(th.muted);
         p.drawText(QRectF(0, Y(y) - 9, r.left() - 10, 18), Qt::AlignRight | Qt::AlignVCenter,
-                   QString::number(std::abs(y) < ys * 1e-6 ? 0.0 : y, 'g', 3));
+                   std::abs(y) < ys * 1e-6 ? QStringLiteral("0") : ys >= 1 && std::abs(y) < 1e6 ? QString::number(y, 'f', 0) : QString::number(y, 'g', 3));
     }
     // y axis label
     p.save();
-    p.setPen(th.faint);
+    p.setPen(th.muted);
     p.setFont(Theme::ui(12));
     const QString yl = m_main.meta.contains("y_label") ? m_main.meta["y_label"].toString()   // processed
-                       : m_main.ordinate == kProcessed ? "processed" : m_main.ordinate == kAbs ? "A" : m_main.ordinate == kPercentT ? "%T" : m_main.isEmpty() ? "A" : "single channel";
+                       : m_main.ordinate == kProcessed ? "Processed (arb. units)" : m_main.isEmpty() || m_main.ordinate == kAbs ? "Absorbance"
+                       : m_main.ordinate == kPercentT ? "Transmittance (%)" : "Single channel (arb. units)";
+    const double labelEnd = std::max(r.left(), 6.0 + QFontMetrics(p.font()).horizontalAdvance(yl) + 10);
     if (QFontMetrics(p.font()).horizontalAdvance(yl) > r.left() - 10)   // a longer label from the left edge
         p.drawText(QRectF(6, 4, r.width(), 20), Qt::AlignLeft | Qt::AlignVCenter, yl);
     else
@@ -230,19 +244,17 @@ void PlotWidget::paintEvent(QPaintEvent*) {
     // x labels
     const double xs = niceStep(m_x1 - m_x0, 7);
     p.setPen(th.muted);
-    double last = NAN;
-    last = std::ceil(m_x0 / xs) * xs;   // the unit goes on the lowest wavenumber, at the right end
+    p.save();
+    p.setFont(Theme::ui(12));
+    p.drawText(QRectF(r.left(), r.bottom() + 25, r.width(), 20), Qt::AlignCenter,
+               ascending() ? m_main.meta["x_label"].toString() : QStringLiteral("Wavenumber (cm⁻¹)"));
+    p.restore();
     for (int k = 0; std::isfinite(xs) && xs > 0 && k < 100; ++k) {
         const double x = (std::ceil(m_x0 / xs) + k) * xs;
         if (x > m_x1 + xs * 1e-6) break;
-        QString t = QString::number(x, 'g', 6);
-        Qt::Alignment al = Qt::AlignHCenter | Qt::AlignTop;
         QRectF tr(X(x) - 40, band.bottom() + 6, 80, 18);
-        if (x == last) {
-            t += " cm⁻¹";
-            if (X(x) - 40 < 0) { tr = QRectF(2, band.bottom() + 6, 120, 18); al = Qt::AlignLeft | Qt::AlignTop; }
-        }
-        p.drawText(tr, al, t);
+        if (tr.right() > width()) tr.moveRight(width());
+        p.drawText(tr, Qt::AlignHCenter | Qt::AlignTop, QString::number(x, 'g', 6));
     }
 
     // curves
@@ -258,17 +270,33 @@ void PlotWidget::paintEvent(QPaintEvent*) {
             if (pen) path.lineTo(q); else path.moveTo(q);
             pen = true;
         }
-        p.setPen(QPen(c, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(c, Theme::line(p, w), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(path);
     };
-    curve(m_prev, th.faint, 1.5);
+    curve(m_prev, th.faint, 1);
     const double stepPx = m_sideAngle > 0 && m_sideStep > 0 ? std::abs(Y(m_sideStep) - Y(0)) : 0;
     for (int i = 0; i < m_overlay.size(); ++i) {
         dx = stepPx * std::tan(m_sideAngle * M_PI / 180) * (i + 1);
-        curve(m_overlay[i], i < m_overlayColours.size() ? m_overlayColours[i] : th.faint, 1.4);
+        curve(m_overlay[i], i < m_overlayColours.size() ? m_overlayColours[i] : th.faint, 1);
     }
     dx = 0;
-    curve(m_main, m_mainColour.isValid() ? m_mainColour : th.accent, m_overlay.isEmpty() ? 2.5 : 2.2);
+    curve(m_main, m_mainColour.isValid() ? m_mainColour : th.accent, m_overlay.isEmpty() ? 1 : 1.5);
+    double lastCut = -1;
+    for (const auto& b : m_cut) {   // a too thick sample: where its bands are cut
+        const double a = std::max(r.left(), std::min(X(b.first), X(b.second))), z = std::min(r.right(), std::max(X(b.first), X(b.second)));
+        if (z <= a) continue;
+        QColor fill = th.warn;
+        fill.setAlpha(45);
+        const QRectF at((a + z) / 2 - std::max(2.0, (z - a) / 2), r.top(), std::max(4.0, z - a), r.height());
+        p.fillRect(at, fill);
+        p.setPen(th.warn);
+        p.setFont(Theme::ui(12));
+        const double cx = std::min(at.center().x(), r.right() - 12);   // inside the plot; one word for bands side by side
+        if (lastCut < 0 || std::abs(cx - lastCut) >= 28) {
+            p.drawText(QRectF(cx - 30, r.bottom() - 20, 60, 18), Qt::AlignCenter, "cut");
+            lastCut = cx;
+        }
+    }
     p.restore();
     for (const QPointF& a : m_anchors) {   // baseline points
         if (a.x() < m_x0 || a.x() > m_x1 || !std::isfinite(a.y())) continue;
@@ -329,6 +357,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         const QString t = QStringLiteral("strongest %1 cm⁻¹ · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
         QRectF tag(X(lm) + 6, r.top() - 26, QFontMetrics(big).horizontalAdvance(t) + 16, 22);
         if (tag.right() > width() - 4) tag.moveRight(X(lm) - 6);
+        if (tag.left() < labelEnd) tag.moveLeft(labelEnd);   // beside the axis label
         if (!plotRect().contains(m_mouse)) {   // the hover readout uses this strip
             p.setPen(Qt::NoPen);
             p.setBrush(th.panel2);
@@ -349,7 +378,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setBrush(Qt::NoBrush);
     }
     if (m_zoomX || m_zoomY) {
-        p.setPen(th.faint);
+        p.setPen(th.muted);
         p.setFont(Theme::ui(11));
         p.drawText(QRectF(r.left() + 6, r.top() + 2, r.width(), 18), Qt::AlignLeft | Qt::AlignTop,
                    "Zoomed · double-click or 0 to show all");
@@ -400,7 +429,16 @@ double PlotWidget::fromPy(double py) const {
     return m_y0 + (r.bottom() - py) / r.height() * (m_y1 - m_y0);
 }
 
+void PlotWidget::follow(double centre, double half, bool again) {
+    if (again || m_main.isEmpty()) m_following = true;
+    if (!m_following) return;
+    setX(centre - half, centre + half);
+    m_following = true;
+    update();
+}
+
 void PlotWidget::setX(double a, double b) {
+    m_following = false;
     if (b - a < 5.0) {   // not narrower than this
         const double c = (a + b) / 2;
         a = c - 5.0 / 2;
@@ -423,6 +461,7 @@ void PlotWidget::zoomX(double xm, double f) {
 }
 
 void PlotWidget::showAll() {
+    m_following = false;
     m_zoomX = m_zoomY = false;
     m_x0 = m_fx0; m_x1 = m_fx1; m_y0 = m_fy0; m_y1 = m_fy1;
     update();

@@ -12,6 +12,10 @@ detector. Press <b>Stop check</b> before measuring.</li>
 Measure background and samples with the sample compartment in the same state (both evacuated or both vented):
 otherwise water and CO₂ bands do not cancel, and the program warns.</li>
 <li><b>Sample:</b> put the sample in, type its name and press <b>Measure</b>.</li>
+<li><b>Stop</b> ends a measurement early. A sample is kept and marked, on the screen and in its files (for example
+<i>5 of 64 scans</i>). For a background the program asks: <b>Discard</b> leaves the background before in use,
+<b>Use</b> takes the stopped one, and every sample measured against it says so. The file is kept either way.
+Fewer scans mean more noise: 5 instead of 64 scans give about 3.6 times the noise.</li>
 <li><b>Look and compare:</b> A or %T, a baseline (<i>Rubberband (automatic)</i> or <i>Your own points</i>), and
 <i>Processing</i> (smooth, normalise, derivative, peaks). The raw data never change. <i>Compare</i> overlays
 spectra.</li>
@@ -24,6 +28,11 @@ A bench file from Harry, Selene or @ALFIE@ is calculated again from its interfer
 settings; an opened spectrum is shown with the current A/%T, baseline and processing.</p>
 <h3>When something is wrong</h3>
 <ul>
+<li><b>Sample too thick:</b> bands marked <i>cut</i> let so little light through that their height is noise and stray
+light, not the sample. Their heights, areas and shapes cannot be used; the positions of the other bands can. The limit is
+A 2.5 (0.3 %T, about the stray light of a spectrometer; the stray light itself is not measured), or lower where three times
+the noise of this measurement is more than that. Where the background itself has less than a tenth of its greatest
+light, nothing is marked. Use a thinner sample, less of it in the pellet, or ATR.</li>
 <li><b>Check with the built-in polystyrene</b> (<i>Instrument</i> menu, on a bench with the film: @ALFIE@) measures the
 film in the bench's filter wheel and says whether band positions, resolution and noise are as they should be.</li>
 <li>The <b>status dot</b> (top) shows what the bench reports about itself: green no fault reported, yellow a

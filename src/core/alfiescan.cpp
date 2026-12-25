@@ -71,7 +71,9 @@ bool readScan(const QByteArray& b, RawScan* out, QString* error) {
     out->signal.resize(npt);
     out->stamp.resize(npt);
     for (int i = 0; i < npt; ++i) {
-        out->signal[i] = qint32(u32(b, off + 8 * qint64(i))) * csf;
+        const double raw = qint32(u32(b, off + 8 * qint64(i)));
+        if (std::abs(raw) >= 0.9999 * 2147483648.0) out->saturated = true;
+        out->signal[i] = raw * csf;
         out->stamp[i] = qint32(u32(b, off + 8 * qint64(i) + 4));
         if (out->stamp[i] < 0 || out->stamp[i] > (1 << 28)) return fail(error, "the scan file's laser channel holds something else than time stamps");
     }

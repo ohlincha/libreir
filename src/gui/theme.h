@@ -1,4 +1,5 @@
 #pragma once
+class QPainter;
 // Colours, fonts and the stylesheet. Dark graphite is the default; a light theme uses the same tokens
 // (resources/theme.qss has {{token}} placeholders), so the painters (plots) and the stylesheet always agree.
 #include <QColor>
@@ -23,5 +24,6 @@ struct Theme {
     static void apply(QApplication* app, const QString& name = "dark");
     static QString resolve(const QString& name);   // "system" -> "dark" or "light"
     static QFont ui(int px, int weight = QFont::Normal);   // Inter (or the system UI font)
+    static double line(const QPainter& p, double w = 1);   // a curve of w px at 100 %, whole pixels of the screen at any scaling
     static QFont mono(int px, int weight = QFont::Normal); // JetBrains Mono (or the system fixed font)
 };

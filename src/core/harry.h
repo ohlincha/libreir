@@ -267,7 +267,10 @@ private:
 // the simulators' test film (polystyrene-like), absorbance at w cm-1; shared by every simulated bench
 double simFilmAbsorbance(double w);
 void setSimFilm(const QString& name);
-int simFilm();   // 0 polystyrene, 1 protein (caches of simulated scans key on it)   // the simulators' test film: "protein"/"BSA", else polystyrene
+void setSimBlocked(bool on);   // instead of the film a card that lets nothing through
+bool simBlocked();
+void setSimThick(bool on);     // the film five times as thick
+int simFilm();   // 0 polystyrene, 1 protein, 2 blocked, +3 thick (caches of simulated scans key on it)   // the simulators' test film: "protein"/"BSA", else polystyrene
 
 class HarrySimulator {
 public:

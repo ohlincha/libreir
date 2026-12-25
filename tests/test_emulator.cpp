@@ -15,7 +15,7 @@ class TestEmulator : public QObject {
     template <class F> void runClient(F f) {
         bool done = false;
         std::thread th([&] { f(); done = true; });
-        QTRY_VERIFY_WITH_TIMEOUT(done, 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(done, 240000);   // (88 s on a slow computer)
         th.join();
     }
 private slots:
@@ -45,7 +45,7 @@ private slots:
 
     void vendorFeatures() {
         auto sim = std::make_shared<HarrySimulator>();
-        sim->setTimeScale(0.01);
+        sim->setTimeScale(0.1);   // slow enough that a poll of a busy computer sees each state
         sim->setSampleFollowsDdm(true);
         QTemporaryDir pages;
         QFile f(pages.filePath("cfg.htm"));

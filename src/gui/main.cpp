@@ -243,11 +243,47 @@ int main(int argc, char** argv) {
                 });
             }
         }
-        if (mode == "check" || mode == "check:run")   // check signal, shown in the main picture: three previews, or still running
-            QTimer::singleShot(ms - 5000, &w, [&w, mode] {
+        if (mode == "check" || mode == "check:run" || mode == "check:wait")   // check signal, shown in the main picture: three previews, or still running
+            QTimer::singleShot(ms - (mode == "check:wait" ? 1200 : mode == "check" ? 9000 : 22000), &w, [&w, mode] {
+                w.session()->setSimTimeScale(1);   // curves as often as from a real bench
                 if (w.session()->state()["simulated"].toBool())   // never on a real bench
                     w.session()->handle({{"cmd", "check_signal"}, {"count", mode == "check" ? 3 : 0}});
             });
+        if (qEnvironmentVariableIsSet("LIBREIR_SHOW_BEAM"))   // while it runs: a sample, or nothing comes through
+            QTimer::singleShot(ms - 8000, &w, [&w] {
+                w.session()->handle({{"cmd", "sim"}, {"beam", qEnvironmentVariable("LIBREIR_SHOW_BEAM")}});
+            });
+        if (qEnvironmentVariableIsSet("LIBREIR_SHOW_SINGLE"))
+            QTimer::singleShot(ms - 300, &w, [clickText] { clickText("Single channel");
+            });
+        if (mode == "stopbg" || mode == "stopsample")   // stopped after the first scans, by the window's own buttons
+            QTimer::singleShot(ms - 9000, &w, [&w, mode, clickText] {
+                w.session()->setSimTimeScale(0.2);
+                w.session()->handle({{"cmd", "set"}, {"scans", 64}});
+                clickText(mode == "stopbg" ? "Measure background" : "Measure");
+                auto* t = new QTimer(&w);
+                QObject::connect(t, &QTimer::timeout, &w, [&w, t, clickText] {
+                    if (w.session()->state()["progress"].toObject()["done"].toInt() < 5) return;
+                    t->stop();
+                    clickText("Stop");
+                });
+                t->start(20);
+            });
+        if (mode == "stopbg") QTimer::singleShot(ms - 400, &w, [grabTop] { grabTop("-ask"); });
+        if (mode == "thick")
+            QTimer::singleShot(ms - 8000, &w, [&w] {
+                w.session()->handle({{"cmd", "sim"}, {"beam", "thick"}});
+                w.session()->handle({{"cmd", "measure"}});
+            });
+        if (mode == "resolutions") {
+            QTimer::singleShot(ms - 1500, &w, [&w] { w.findChild<QComboBox*>("resolution")->showPopup(); });
+            QTimer::singleShot(ms - 800, &w, [p] {
+                if (QWidget* m = QApplication::activePopupWidget()) {
+                    m->grab().save(QString(p[0]).replace(".png", "-list.png"));
+                    m->close();
+                }
+            });
+        }
         if (mode == "collapsed") QTimer::singleShot(300, &w, [&w] { w.setLeftPanelHidden(true); });
         if (mode == "vented") {   // the simulator's sample compartment vented, then Measure background
             QTimer::singleShot(ms - 4000, &w, [&w] { w.session()->handle({{"cmd", "vacuum"}, {"part", "sample"}, {"action", "vent"}}); });

@@ -121,9 +121,9 @@ void FilmDialog::refresh(bool again) {
     const bool busy = st["busy"].toBool(), running = busy && st["job"].toString() == "film_check";
     const bool can = st["connected"].toBool() && st["capabilities"].toObject()["film_check"].toBool();
     m_start->setEnabled(can && !busy);
-    m_start->setText(running ? QStringLiteral("Measuring…") : QStringLiteral("Start check"));
     if (!can) m_failed.clear();
     const bool shown = !r.isEmpty() && !running && m_failed.isEmpty();   // (after a failed check not the one before)
+    m_start->setText(running ? QStringLiteral("Measuring…") : shown ? QStringLiteral("Check again") : QStringLiteral("Start check"));
     const char* role = m_failed.isEmpty() ? "info" : "warn";
     if (m_note->property("role").toString() != role) {
         m_note->setProperty("role", role);

@@ -76,6 +76,51 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!w->session()->isConnected(), 30000);
         QTRY_VERIFY(menu(*w)->filesOnly() && menu(*w)->isEnabled());
     }
+    void stoppedBackgroundAsks() {   // Discard is the default and Esc; Use uses it; closing the window leaves it
+        std::unique_ptr<MainWindow> w(window());
+        menu(*w)->choose("simulator");
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        w->session()->setSimTimeScale(0.2);
+        w->session()->handle({{"cmd", "set"}, {"scans", 64}});
+        auto stopped = [&]() -> QMessageBox* {
+            w->findChild<QPushButton*>("newBg")->click();
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["progress"].toObject()["done"].toInt() >= 3, 30000); }();
+            w->findChild<QPushButton*>("stop")->click();
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(w->findChild<QMessageBox*>("stoppedBackground"), 30000); }();
+            return w->findChild<QMessageBox*>("stoppedBackground");
+        };
+        QMessageBox* q = stopped();
+        QVERIFY(q);
+        QVERIFY(q->text().startsWith("Stopped after ") && q->text().endsWith("Use this background?"));
+        QCOMPARE(q->defaultButton()->text(), QString("Discard"));
+        QTest::keyClick(q, Qt::Key_Escape);
+        QTRY_VERIFY(!w->findChild<QMessageBox*>("stoppedBackground"));
+        QVERIFY(w->session()->background().isEmpty());
+        q = stopped();
+        QVERIFY(q);
+        for (QAbstractButton* b : q->buttons()) if (b->text() == "Use") { b->click(); break; }
+        QTRY_VERIFY(!w->session()->background().isEmpty());
+        const QString used = w->session()->background().title;
+        w->findChild<QPushButton*>("newBg")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["progress"].toObject()["done"].toInt() >= 1, 30000);
+        QVERIFY(w->close());
+        w->session()->handle({{"cmd", "stop"}});
+        QVERIFY(w->session()->waitIdle(30000));
+        QCOMPARE(w->session()->background().title, used);
+    }
+    void closedDuringCheckSignal() {   // stopped, disconnected, closed; a click on the running check does nothing
+        std::unique_ptr<MainWindow> w(window());
+        menu(*w)->choose("simulator");
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        auto* b = w->findChild<QPushButton*>("checkSignal");
+        b->click();
+        b->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["check_signal"].toObject()["previews"].toInt() >= 2, 60000);
+        b->click();
+        QCOMPARE(w->session()->state()["job"].toString(), QString("check_signal"));
+        QVERIFY(w->close());
+        QVERIFY(!w->session()->isConnected() && !w->session()->isActive());
+    }
     void theSimulatorPlaysEach() {
         std::unique_ptr<MainWindow> w(window());
         menu(*w)->choose(InstrumentMenu::simulatorKey());

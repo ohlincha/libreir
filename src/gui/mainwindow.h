@@ -108,6 +108,7 @@ private:
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
     bool m_switching = false;            // the menu's choice is being carried out
+    bool m_closing = false;              // Check signal is being stopped before the window closes
     bool m_disconnectWhenIdle = false;   // Disconnect during a measurement
     QLabel* m_simBanner = nullptr;
     // left panel (collapsible)
@@ -128,6 +129,11 @@ private:
     // the microscope's camera: a centre tab (Selene)
     class CameraView* m_cameraView = nullptr;
     class QStackedWidget* m_viewStack = nullptr;
+    class CheckView* m_checkView = nullptr;
+    QComboBox* m_simBeam = nullptr;
+    QLabel* m_noteLine = nullptr;
+    QDialog* m_bgAsk = nullptr;   // the question about a background stopped early
+    void askStoppedBackground();
     QPushButton* m_camSave = nullptr;
     void fillCameras();
     void saveCameraPicture();   // once per bench connection, once someone is signed in

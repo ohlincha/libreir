@@ -581,10 +581,10 @@ void TrendPlot::paintEvent(QPaintEvent*) {
     if (m_p.isEmpty()) {
         p.setPen(th.muted);
         p.setFont(Theme::ui(14));
-        p.drawText(rect(), Qt::AlignCenter, "No Check signal levels yet. Users run Check signal from the side panel.");
+        p.drawText(rect(), Qt::AlignCenter, "No peak heights yet. Run Check signal.");
         return;
     }
-    const QRectF plot = QRectF(rect()).adjusted(80, 20, -30, -42);
+    const QRectF plot = QRectF(rect()).adjusted(80, 28, -30, -58);
     double hi = 0;
     for (const auto& pt : m_p) hi = std::max(hi, pt.second);
     hi = hi > 0 ? hi * 1.15 : 1;
@@ -610,9 +610,12 @@ void TrendPlot::paintEvent(QPaintEvent*) {
         p.drawText(box, (k == 0 ? Qt::AlignLeft : k == 4 ? Qt::AlignRight : Qt::AlignHCenter) | Qt::AlignVCenter,
                    t.toString(t1 - t0 > 3 * 86400 ? "yyyy-MM-dd" : "MM-dd HH:mm"));
     }
+    p.setFont(Theme::ui(12));
+    p.drawText(QRectF(10, 4, width() - 20, 20), Qt::AlignLeft | Qt::AlignVCenter, "Peak height (ADC counts)");
+    p.drawText(QRectF(plot.left(), plot.bottom() + 28, plot.width(), 20), Qt::AlignCenter, "Date and time");
     QPolygonF line;
     for (const auto& pt : m_p) line << QPointF(X(pt.first), Y(pt.second));
-    p.setPen(QPen(th.accent, 2));
+    p.setPen(QPen(th.accent, Theme::line(p)));
     p.drawPolyline(line);
     p.setBrush(th.accent);
     for (const QPointF& q : line) p.drawEllipse(q, 3.5, 3.5);

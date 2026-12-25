@@ -37,7 +37,7 @@ Choices choices() {
     return c;
 }
 
-QStringList resolutions() { return {"4", "2", "8", "16", "32"}; }
+QStringList resolutions() { return {"2", "4", "8", "16", "32"}; }
 
 ScanSettings defaults() {
     ScanSettings s;

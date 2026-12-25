@@ -38,6 +38,69 @@ QJsonObject Spectrum::toJson(bool withPoints) const {
     return o;
 }
 
+// Bands where hardly any light comes through: there the height is noise and stray light, not the sample. The limit is
+// A 2.5 (0.3 %T, about the stray light of a bench), lower where three times the noise of this measurement is more than
+// that. Not where the background itself is weak (the ends of the range), and not below A 1.5: such noise says nothing.
+static void markCut(const Spectrum& b, const QVector<double>& q, Spectrum* r) {
+    const int n = int(q.size());
+    if (n < 16) return;
+    double top = 0;
+    for (double y : b.y) if (std::isfinite(y)) top = std::max(top, y);
+    if (!(top > 0)) return;
+    const double res = std::max(0.1, r->meta["resolution"].toVariant().toDouble() > 0 ? r->meta["resolution"].toVariant().toDouble() : 4.0);
+    const double step = std::abs(r->x.last() - r->x.first()) / (n - 1);
+    const int k = std::max(1, int(std::lround(res / std::max(step, 1e-9))));   // (neighbours are interpolated: not independent)
+    QVector<double> d, light;
+    for (int i = k; i + k < n; ++i)
+        if (b.y[i] >= 0.1 * top && std::isfinite(q[i - k]) && std::isfinite(q[i]) && std::isfinite(q[i + k])) {
+            d << std::abs(q[i - k] - 2 * q[i] + q[i + k]);
+            light << b.y[i];
+        }
+    if (d.size() < 16) return;
+    std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+    std::nth_element(light.begin(), light.begin() + light.size() / 2, light.end());
+    const double noise = d[d.size() / 2] / (0.6745 * std::sqrt(6.0)), mid = light[light.size() / 2];
+    const double limit = std::min(2.5, noise > 0 ? std::floor(-10 * std::log10(3 * noise)) / 10 : 2.5);
+    if (limit < 1.5) return;
+    const double cut = std::pow(10, -limit);
+    QVector<QPair<double, double>> bands;
+    int from = -1;
+    for (int i = 0; i <= n; ++i) {
+        const bool in = i < n && std::isfinite(q[i]) && q[i] < cut && b.y[i] >= 0.1 * top && 3 * noise * mid / b.y[i] <= 1.5 * cut;
+        if (in && from < 0) from = i;
+        if (in || from < 0) continue;
+        {   // (a single point counts: the noise is well below the limit here)
+            const double lo = std::min(r->x[from], r->x[i - 1]), hi = std::max(r->x[from], r->x[i - 1]);
+            if (!bands.isEmpty() && std::min(std::abs(bands.last().first - hi), std::abs(lo - bands.last().second)) < 4 * res)
+                bands.last() = {std::min(lo, bands.last().first), std::max(hi, bands.last().second)};
+            else bands << qMakePair(lo, hi);
+        }
+        from = -1;
+    }
+    if (bands.isEmpty()) return;
+    QStringList t;
+    for (const auto& x : bands) t << QStringLiteral("%1-%2").arg(x.first, 0, 'f', 0).arg(x.second, 0, 'f', 0);
+    r->meta["too_thick"] = QStringLiteral("Sample too thick. Bands above A %1 are cut.").arg(limit, 0, 'f', 1);
+    r->meta["cut_bands"] = t.join("; ");
+}
+
+QVector<QPair<double, double>> cutBands(const Spectrum& s) {
+    QVector<QPair<double, double>> out;
+    for (const QString& t : s.meta["cut_bands"].toString().split(';', Qt::SkipEmptyParts))
+        out << qMakePair(t.section('-', 0, 0).toDouble(), t.section('-', 1, 1).toDouble());
+    return out;
+}
+
+QString measurementNotes(const QJsonObject& meta) {
+    QStringList n;
+    if (meta["stopped"].isString()) n << meta["stopped"].toString();
+    else if (meta["coverage"].isString()) n << meta["coverage"].toString() + ".";
+    if (meta["background_coverage"].isString()) n << "Background: " + meta["background_coverage"].toString() + ".";
+    if (meta["too_thick"].isString()) n << meta["too_thick"].toString();
+    if (const QString own = meta["note"].toString(); !own.isEmpty()) n << own;
+    return n.join(" ");
+}
+
 bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectrum* out, QString* error) {
     if (s.size() != b.size() || s.isEmpty()) return fail(error, "sample and background have different axes (settings changed?)");
     for (int i = 0; i < s.size(); ++i)
@@ -48,8 +111,10 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
                                           "measure a new background").arg(ls).arg(lb));
     Spectrum r = s;
     r.ordinate = ordinate;
+    QVector<double> through(s.size());
     for (int i = 0; i < s.size(); ++i) {
         const double q = b.y[i] != 0 ? s.y[i] / b.y[i] : NAN;
+        through[i] = q;
         r.y[i] = ordinate == kPercentT ? 100 * q : (q > 0 ? -std::log10(q) : NAN);
     }
     if (ls > 0 && lb > 0 && s.meta.contains("laser_measured") != b.meta.contains("laser_measured")) {
@@ -57,9 +122,14 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
             "not reliable, measure both again").arg(s.meta.contains("laser_measured") ? "sample" : "background");
         r.meta["note"] = own.isEmpty() ? mixed : own + "; " + mixed;
     }
+    if (b.meta["coverage"].isString()) r.meta["background_coverage"] = b.meta["coverage"];
+    markCut(b, through, &r);
     *out = r;
     return true;
 }
+
+// what LibreIR's files say of how a measurement went, read back with them
+static const QStringList kKept{"coverage", "stopped", "background_coverage", "too_thick", "cut_bands"};
 
 static QString yName(const QString& o) {
     if (o == kAbs) return "absorbance";
@@ -96,6 +166,8 @@ QByteArray toJcamp(const Spectrum& s) {
     if (s.meta.contains("processing")) b += "##$PROCESSING=" + s.meta["processing"].toString().toUtf8() + "\n";
     if (s.meta.contains("peaks")) b += "##$PEAKS=" + s.meta["peaks"].toString().toUtf8() + "\n";
     if (s.meta.contains("measured_on")) b += "##$MEASURED ON=" + s.meta["measured_on"].toString().toUtf8() + "\n";
+    for (const QString& k : kKept)
+        if (s.meta[k].isString()) b += "##$" + QString(k).replace('_', ' ').toUpper().toUtf8() + "=" + s.meta[k].toString().toUtf8() + "\n";
     if (s.meta.contains("y_label")) b += "##$Y LABEL=" + s.meta["y_label"].toString().toUtf8() + "\n";
     b += "##XFACTOR=1\n##YFACTOR=1\n";
     if (!s.isEmpty()) {
@@ -128,7 +200,7 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
         if (l.startsWith('#')) {   // LibreIR's header: what was done to the data (processed files read back as such)
             static const QStringList keep{"processing", "y_label", "peaks", "measured_on"};
             const QString k = l.mid(1).section(':', 0, 0).trimmed();
-            if (keep.contains(k)) s.meta[k] = l.section(':', 1).trimmed();
+            if (keep.contains(k) || kKept.contains(k)) s.meta[k] = l.section(':', 1).trimmed();
             continue;
         }
         if (l.isEmpty()) continue;
@@ -370,6 +442,8 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
     } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;
     // LibreIR's processing record: a normalised or derivative spectrum (arbitrary units) stays what it is
     if (lab.contains("$MEASUREDON")) s.meta["measured_on"] = lab.value("$MEASUREDON");
+    for (const QString& k : kKept)
+        if (const QString l = "$" + QString(k).remove('_').toUpper(); lab.contains(l)) s.meta[k] = lab.value(l);
     if (lab.contains("$PROCESSING")) s.meta["processing"] = lab.value("$PROCESSING");
     if (lab.contains("$PEAKS")) s.meta["peaks"] = lab.value("$PEAKS");
     if (lab.contains("$YLABEL")) s.meta["y_label"] = lab.value("$YLABEL");

@@ -213,7 +213,7 @@ void SeriesPlot::paintEvent(QPaintEvent*) {
             if (pen) path.lineTo(q); else path.moveTo(q);
             pen = true;
         }
-        p.setPen(QPen(k < m_colours.size() ? m_colours[k] : th.series(k), 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(k < m_colours.size() ? m_colours[k] : th.series(k), Theme::line(p), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(path);
         if (!m_t.isEmpty() && !m_v.isEmpty() && k < m_v.last().size() && std::isfinite(m_v.last()[k])) {
             p.setBrush(k < m_colours.size() ? m_colours[k] : th.series(k));

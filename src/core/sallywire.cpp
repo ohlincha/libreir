@@ -1098,6 +1098,9 @@ bool SallyWireBench::checkSignal(const ScanSettings& s, const Preview& preview, 
         Spectrum sc;
         if (!(good = transform(ifg, {}, laserFor(1), 1, zpd, gain, range, FtOptions(), &sc, error))) break;
         sc.title = "Check signal";
+        sc.meta["peak_full_scale"] = 32768;   // 16-bit values
+        if (std::abs(int(scan[at])) >= 32767) sc.meta["saturated"] = true;
+        for (qint16 v : scan) sc.detector << v;
         if (preview) preview(sc, std::abs(scan[at]), at);
         pause(200);
     }

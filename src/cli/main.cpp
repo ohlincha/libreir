@@ -49,6 +49,8 @@ Session commands (state, connect, set, background, measure, stop, abort, check_s
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
                     (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
   in the program:   LibreIRCLI --remote measure --name film
+  stopped early:    a background stopped before its last scan is saved but not used. background --use-stopped uses it;
+                    afterwards: LibreIRCLI --remote stopped-background --use
   administrator:    venting or evacuating the bench and saving lab methods need the administrator's password:
                     LibreIRCLI vacuum --host sim --part bench --action vent --admin-password ...
                     (in the program: LibreIRCLI --remote admin --password ...)
@@ -92,7 +94,7 @@ int main(int argc, char** argv) {
         fputs(kUsage, stdout);
         return a.isEmpty() ? 2 : 0;
     }
-    const QString cmd = a[0];
+    const QString cmd = QString(a[0]).replace("stopped-background", "stopped_background");
     const QJsonObject args = parseArgs(a, 1);
     QStringList pos;
     for (int i = 1; i < a.size(); ++i) {
@@ -214,9 +216,11 @@ int main(int argc, char** argv) {
     }
     if (cmd == "measure" && args.contains("host") && !args["no_background"].toBool()) {   // one-shot: background first
         s.handle({{"cmd", "sim"}, {"sample", false}});
-        s.handle({{"cmd", "background"}});
+        s.handle({{"cmd", "background"}, {"use_stopped", args["use_stopped"].toBool()}});
         s.waitIdle(600000);
         if (!s.state()["last_ok"].toBool()) return fail("background: " + s.state()["last_error"].toString());
+        const QJsonObject early = s.state()["last_stopped"].toObject();
+        if (!early.isEmpty() && !early["in_use"].toBool()) return fail("background: " + early["text"].toString() + " Not used (--use-stopped uses it).");
         s.handle({{"cmd", "sim"}, {"sample", true}});
     }
     if (cmd == "check_signal" && !req.contains("count")) req["count"] = 3;   // in this process: not endless
@@ -225,6 +229,10 @@ int main(int argc, char** argv) {
         s.waitIdle(600000);
         const QJsonObject st = s.state();
         r = {{"ok", st["last_ok"].toBool()}, {"job", cmd}, {"state", st}};
+        if (const QJsonObject early = st["last_stopped"].toObject(); !early.isEmpty()) {
+            r["stopped"] = early["text"];
+            r["in_use"] = early["in_use"];
+        }
         if (!st["last_ok"].toBool()) r["error"] = st["last_error"];
     }
     if (r["ok"].toBool() && args.contains("out")) {

@@ -13,9 +13,13 @@ class PlotWidget : public QWidget {
 public:
     explicit PlotWidget(QWidget* parent = nullptr);
     void setSpectra(const ir::Spectrum& main, const ir::Spectrum& previous = {});
+    // An x range of its own, centre ± half, until the user zooms (again: also after that); showing all is a zoom, too.
+    void setBare(bool on) { m_bare = on; }   // no axes while there is nothing to show
+    void follow(double centre, double half, bool again = false);
     void setPlaceholder(const QString& text);
     void setShowLambdaMax(bool on);
     // A series of spectra: drawn oldest first in the given colours (red → blue), the main spectrum on top.
+    void setCut(const QVector<QPair<double, double>>& bands) { m_cut = bands; update(); }   // after setSpectra
     void setOverlay(const QVector<ir::Spectrum>& spectra, const QVector<QColor>& colours);
     // stacked with an angle: overlay i is also drawn (i + 1)·step·tan(angle) px to the right (step: the offset in the
     // plot's units), as a waterfall; 0: no sideways shift
@@ -62,10 +66,13 @@ private:
     double toPx(double wavenumber) const;
     double fromPx(double px) const;
     void rescale();
+    bool ascending() const { return m_main.meta.contains("x_label"); }   // points or so; else wavenumbers, high to low
+    bool m_following = true, m_bare = false;
     double fromPy(double py) const;
     void zoomX(double centre, double factor);   // factor < 1 zooms in
     void setX(double a, double b);
     void showAll();
+    QVector<QPair<double, double>> m_cut;
     QVector<ir::Spectrum> m_overlay;
     QVector<QColor> m_overlayColours, m_markerColours;
     QVector<double> m_markers;

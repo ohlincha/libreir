@@ -1,4 +1,5 @@
 #include "gui/mainwindow.h"
+#include "gui/checkview.h"
 #include "gui/healthdialog.h"
 #include "gui/instrumentmenu.h"
 
@@ -199,8 +200,11 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
                                  (instrumentName() != "Sally" ? "\n\nCheck the cable and this computer's fixed address "
                                                                "(Help > Network set-up)." : ""));
         else if (!ok && err == "aborted") message(jobWords(job, true) + " aborted; nothing was saved.", true);
+        else if (!ok && err == "stopped" && (job == "measure" || job == "background")) message("Stopped before the first scan. Nothing saved.", true);
+        else if (!ok && err.startsWith("Stopped after")) message(err + " Nothing saved.", true);
         else if (!ok && err != "stopped") message(jobWords(job, true) + " failed: " + err, true);
         else if (ok) message({});
+        if (ok && job == "background") askStoppedBackground();
         showSpectra();   // the readout still showed the progress after an abort
     });
     connect(&m_session, &Session::event, this, [this](const QJsonObject& e) {
@@ -264,7 +268,34 @@ MainWindow::~MainWindow() {
     m_recorder = nullptr;
 }
 
+// A background stopped early is used only when the operator says so; Discard, Esc and closing leave the one before valid
+void MainWindow::askStoppedBackground() {
+    const QJsonObject s = m_session.state()["background"].toObject()["stopped"].toObject();
+    if (s.isEmpty() || !s["ask"].toBool()) return;
+    auto* box = new QMessageBox(QMessageBox::Question, "Background", s["text"].toString() + "\n\nUse this background?", QMessageBox::NoButton, this);
+    box->setObjectName("stoppedBackground");
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    QPushButton* discard = box->addButton("Discard", QMessageBox::RejectRole);
+    QPushButton* use = box->addButton("Use", QMessageBox::AcceptRole);
+    box->setDefaultButton(discard);
+    box->setEscapeButton(discard);
+    m_bgAsk = box;
+    connect(box, &QMessageBox::finished, this, [this, box, use] {
+        const bool used = box->clickedButton() == use;
+        m_bgAsk = nullptr;
+        if (!m_session.state()["background"].toObject()["stopped"].toObject().isEmpty())
+            run({{"cmd", "stopped_background"}, {"use", used}});
+    });
+    box->open();
+}
+
 void MainWindow::closeEvent(QCloseEvent* e) {
+    if (m_closing) return e->ignore();   // a second click while the bench stops
+    if (m_session.state()["job"].toString() == "check_signal") {
+        m_closing = true;
+        m_session.handle({{"cmd", "disconnect"}});   // stops it first
+        m_closing = false;
+    }
     if (m_signedIn) {
         m_recorder->signOut("program closed");
         m_signedIn = false;
@@ -396,6 +427,13 @@ QWidget* MainWindow::buildCentre() {
     buildProcessingMenu();
     head->addWidget(m_procBtn);
     cv->addLayout(head);
+    m_noteLine = new QLabel;   // what is not as asked for: stopped early, too thick, scans lost
+    m_noteLine->setObjectName("resultNote");
+    m_noteLine->setProperty("role", "warn");
+    m_noteLine->setWordWrap(true);
+    m_noteLine->setTextFormat(Qt::PlainText);
+    m_noteLine->hide();
+    cv->addWidget(m_noteLine);
     auto* tr = new QHBoxLayout;
     m_tabs = new QTabBar;
     m_tabs->setObjectName("viewTabs");
@@ -545,6 +583,8 @@ QWidget* MainWindow::buildCentre() {
     m_viewStack = new QStackedWidget;
     m_viewStack->addWidget(m_plot);
     m_viewStack->addWidget(m_cameraView);
+    m_checkView = new CheckView;
+    m_viewStack->addWidget(m_checkView);
     cv->addWidget(m_viewStack, 1);
     v->addWidget(c, 1);
     return w;
@@ -665,7 +705,7 @@ QWidget* MainWindow::buildPanel() {
     mrow->addWidget(m_abort, 1);
     v->addLayout(mrow);
     m_check = ghost("Check signal");
-    m_check->setToolTip("Show one-scan previews of the signal until Stop; nothing is saved.");
+    m_check->setToolTip("Live detector signal until Stop. Nothing is saved.");
     connect(m_check, &QPushButton::clicked, this, [this] {
         m_tabs->setCurrentIndex(0);
         run({{"cmd", "check_signal"}});
@@ -673,7 +713,7 @@ QWidget* MainWindow::buildPanel() {
     m_newBg = ghost("Measure background");
     m_newBg->setToolTip("Measure the empty beam (no sample).");
     connect(m_newBg, &QPushButton::clicked, this, [this] {
-        run({{"cmd", "background"}});
+        run({{"cmd", "background"}, {"ask", true}});
     });
     auto* crow = new QHBoxLayout;
     crow->setSpacing(8);
@@ -694,6 +734,7 @@ QWidget* MainWindow::buildPanel() {
     f->setHorizontalSpacing(10);
     f->setVerticalSpacing(6);
     m_res = new QComboBox;
+    m_res->setObjectName("resolution");
     m_res->addItem("4 cm⁻¹", 4.0);
     m_res->addItem("2 cm⁻¹", 2.0);
     m_res->setToolTip("Spectral resolution.");
@@ -1041,6 +1082,20 @@ QWidget* MainWindow::buildLeftPanel() {
                 [this](int) { run({{"cmd", "sim"}, {"fault", m_simFault->currentData().toString()}}); });
         fr->addWidget(m_simFault, 1);
         sv->addLayout(fr);
+        auto* br = new QHBoxLayout;
+        br->addWidget(label("Beam", "muted"));
+        m_simBeam = new QComboBox;
+        m_simBeam->setObjectName("simBeam");
+        m_simBeam->addItem("Automatic", "auto");
+        m_simBeam->addItem("Empty", "empty");
+        m_simBeam->addItem("Sample in", "sample");
+        m_simBeam->addItem("Thick sample", "thick");
+        m_simBeam->addItem("Blocked", "blocked");
+        m_simBeam->setToolTip("What stands in the simulated beam. Automatic: empty, the sample for Measure.");
+        connect(m_simBeam, QOverload<int>::of(&QComboBox::activated), this,
+                [this](int) { run({{"cmd", "sim"}, {"beam", m_simBeam->currentData().toString()}}); });
+        br->addWidget(m_simBeam, 1);
+        sv->addLayout(br);
     }
     v->addWidget(m_simBox);
     v->addStretch(1);
@@ -1449,7 +1504,7 @@ QString MainWindow::instrumentName() const {
 // folder once; nothing is copied or shipped.
 bool MainWindow::instrumentFilesDialog() {
     if (!m_session.isAdmin() && m_session.restricted()) {
-        QMessageBox::information(this, "Instrument files", "The administrator sets up Sally's instrument files.");
+        QMessageBox::information(this, "Instrument files", "Instrument files locked. Ask the administrator.");
         return false;
     }
     QMessageBox intro(QMessageBox::Information, "Sally's instrument files",
@@ -1501,12 +1556,13 @@ void MainWindow::connectSimulator() {
 void MainWindow::connectDialog() {
     if (m_disconnectWhenIdle) return;
     if (m_session.isConnected()) {   // the same button disconnects; asked only while a measurement runs
+        if (m_session.state()["job"].toString() == "check_signal") return void(run({{"cmd", "disconnect"}}));   // stops it first
         if (m_session.state()["busy"].toBool() &&
             QMessageBox::question(this, "Disconnect", "Disconnect? The measurement in progress stops.") != QMessageBox::Yes)
             return;
         if (m_session.isActive()) {   // disconnected once it has stopped (refresh)
             m_disconnectWhenIdle = true;
-            run({{"cmd", "stop"}});
+            run({{"cmd", "stop"}, {"ask", false}});   // no question: the background before stays
         } else {
             run({{"cmd", "disconnect"}});
         }
@@ -1907,8 +1963,9 @@ void MainWindow::refresh() {
         m_tabs->setMinimumWidth(m_tabs->sizeHint().width());   // the layout does not follow a tab added later
         const bool cam = scope && m_tabs->currentIndex() == 3;
         if (cam && m_viewStack->currentIndex() != 1) fillCameras();
-        m_viewStack->setCurrentIndex(cam ? 1 : 0);
-        for (QWidget* x : QList<QWidget*>{m_ordA, m_ordT, m_baselineBtn, m_procBtn}) x->setVisible(!cam);
+        const bool check = m_tabs->currentIndex() == 0 && st["shown"].toString() == "check";
+        m_viewStack->setCurrentIndex(cam ? 1 : check ? 2 : 0);
+        for (QWidget* x : QList<QWidget*>{m_ordA, m_ordT, m_baselineBtn, m_procBtn}) x->setVisible(!cam && !check);
         m_camSave->setVisible(cam);
         m_camSave->setEnabled(!m_cameraView->image().isNull() || m_cameraView->source() == "sim");
         if (scope && m_signedIn && !m_stageTried && !busy) QTimer::singleShot(0, this, &MainWindow::connectStage);
@@ -1938,6 +1995,7 @@ void MainWindow::refresh() {
         QSignalBlocker b2(m_simFault);
         m_simFault->setCurrentIndex(std::max(0, m_simFault->findData(st["health"].toObject()["sim_fault"].toString("none"))));
         m_simFault->setEnabled(!busy);
+        m_simBeam->setCurrentIndex(std::max(0, m_simBeam->findData(st["sim_beam"].toString())));
         m_simModel->setEnabled(!busy);
     }
     // instrument and Connect
@@ -2016,6 +2074,9 @@ void MainWindow::refresh() {
         bgText = esc(bg["name"].toString()) + ", " + (age < 1 ? QStringLiteral("just now") : QStringLiteral("%1 min ago").arg(int(age)));
         if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
     }
+    if (const QString part = bg["coverage"].toString(); bg["valid"].toBool() && !part.isEmpty())
+        bgText += QStringLiteral(" <span style='color:%1'>· %2</span>").arg(th.accentHover.name(), part);
+    if (m_bgAsk && bg["stopped"].toObject().isEmpty()) m_bgAsk->reject();   // answered or gone meanwhile
     m_bgLabel->setText(connected ? "Background: <b>" + bgText + "</b>" : QString());
     const QString elsewhere = bg["other_bench"].toString();   // it stayed with the bench it was measured on
     m_bgState->setText(!elsewhere.isEmpty() ? QStringLiteral("<span style='color:%1'>The background was measured on %2: measure a new background.</span>")
@@ -2231,7 +2292,8 @@ void MainWindow::rebuildCompareChips() {
     const Theme& th = Theme::current();
     const QJsonArray list = m_session.state()["compare"].toObject()["spectra"].toArray();
     for (int i = 0; i < list.size(); ++i) {
-        auto* b = new QPushButton(QStringLiteral("●  %1   ✕").arg(list[i].toObject()["title"].toString()));
+        const QString part = list[i].toObject()["coverage"].toString();   // measured with fewer scans than asked for
+        auto* b = new QPushButton(QStringLiteral("●  %1%2   ✕").arg(list[i].toObject()["title"].toString(), part.isEmpty() ? QString() : " (" + part + ")"));
         b->setProperty("chip", true);
         b->setProperty("small", true);
         b->setCursor(Qt::PointingHandCursor);
@@ -2246,6 +2308,7 @@ void MainWindow::rebuildCompareChips() {
 void MainWindow::showSpectra() {
     const Theme& th = Theme::current();
     m_cmpBar->setVisible(m_tabs->currentIndex() == 2);
+    m_noteLine->hide();
     m_readout->setToolTip({});   // (Compare sets its own)
     if (m_tabs->currentIndex() == 2) {
         rebuildCompareChips();
@@ -2278,7 +2341,7 @@ void MainWindow::showSpectra() {
         m_plot->setOverlay(c.size() > 1 ? c.mid(1) : QVector<Spectrum>{}, cols);
         m_plot->setSideways(m_session.compareOffset() ? m_session.compareStepUsed() : 0, m_session.compareAngle());
         m_plot->setSpectra(c.isEmpty() ? Spectrum() : c.first(), {});
-        if (c.isEmpty()) m_plot->setPlaceholder("Nothing to compare yet. Add the result, or open files.");
+        if (c.isEmpty()) m_plot->setPlaceholder("Nothing to compare. Add the result or open files.");
         m_title->setText(QStringLiteral("Compare · %1 spectr%2").arg(c.size()).arg(c.size() == 1 ? "um" : "a"));
         bool mixed = false;   // a step could not be applied to every spectrum: their scales differ
         for (const Spectrum& x : c) mixed = mixed || x.meta.value("y_label") != c.first().meta.value("y_label") || x.ordinate != c.first().ordinate;
@@ -2304,6 +2367,18 @@ void MainWindow::showSpectra() {
         m_readout->setText(sc.isEmpty() ? QString() : QStringLiteral("<span style='color:%1'>—</span> sample  "
                                                                      "<span style='color:%2'>—</span> background")
                                                           .arg(th.accent.name(), th.faint.name()));
+        return;
+    }
+    if (m_session.state()["shown"].toString() == "check") {
+        const QJsonObject st = m_session.state(), c = st["check_signal"].toObject();
+        m_readout->clear();
+        if (c["previews"].toInt() == 0) {
+            m_title->setText("Check signal · waiting for the first curve");
+            m_checkView->clear();
+            return;
+        }
+        m_title->setText(QStringLiteral("Check signal · curve %1 · %2").arg(c["previews"].toInt()).arg(c["time"].toString()));
+        m_checkView->setCurve(m_session.checkCurve(), c["peak_amplitude"].toDouble(), c["peak_point"].toInt(), m_session.checkCourse());
         return;
     }
     const Baseline bl = m_session.baseline();
@@ -2338,14 +2413,6 @@ void MainWindow::showSpectra() {
         return;
     }
     m_title->setText(s.title);
-    if (m_session.state()["shown"].toString() == "check") {
-        const QJsonObject c = m_session.state()["check_signal"].toObject();
-        m_readout->setText(QStringLiteral("single channel · peak %1%4 at point %2 · preview %3")
-                               .arg(c["peak_amplitude"].toDouble(), 0, c["peak_amplitude"].toDouble() < 100 ? 'g' : 'f', c["peak_amplitude"].toDouble() < 100 ? 3 : 0)
-                               .arg(c["peak_point"].toInt()).arg(c["previews"].toInt())
-                               .arg(s.meta.contains("peak_full_scale") ? QStringLiteral(" of %1").arg(s.meta["peak_full_scale"].toInt()) : QString()));
-        return;
-    }
     // with processing on, the y axis and the Processing chip say what is shown; the readout keeps to the baseline
     // (no room for the scans and resolution next to a long chip at 1536x864, 125 %)
     QStringList ro;
@@ -2356,9 +2423,10 @@ void MainWindow::showSpectra() {
     if (raw) ro << "raw, baseline in amber";
     else if (s.meta.contains("baseline")) ro << "baseline corrected";
     if (!raw && s.ordinate == kPercentT && (pr.normalise != "none" || pr.derivative > 0)) ro << "normalise, derivative: A only";
-    const QString note = s.meta["note"].toString();   // what is not as asked for: first, and whole in the tip
-    if (!note.isEmpty()) ro.prepend("⚠ " + (note.size() > 60 ? note.left(58) + "…" : note));
-    m_readout->setToolTip(note);
+    const QString note = measurementNotes(s.meta);   // what is not as asked for
+    m_noteLine->setText(note);
+    m_noteLine->setVisible(!note.isEmpty());
+    m_plot->setCut(cutBands(s));
     m_readout->setText(ro.join(" · "));
 }
 

@@ -125,7 +125,8 @@ void Session::loadDefaults() {
 void Session::resetForNextUser() {
     {
         QMutexLocker l(&m_mutex);
-        m_background = m_sampleSc = m_result = m_file = m_check = Spectrum();
+        m_background = m_stoppedBg = m_sampleSc = m_result = m_file = m_check = Spectrum();
+        m_stoppedBgFile.clear();
         m_bgFrom.clear();
         m_filmCheck = {};
         clearKept();
@@ -236,7 +237,9 @@ QJsonObject Session::commandHelp() {
                 "low_pass wanted_high wanted_low phase_resolution=16|32 delay_device delay_measure wait_ready trigger "
                 "acquisition=DD|SD|DN correlation sample_position background_position (sample changer, choices.SNR) repeat=1..100 repeat_delay live_view=true|false; raw_scans=true|false (Alfie: the scans as the bench gave them, 300 at most, "
                 "in raw-scans-<time> of the day's folder; default true)"},
-        {"background", "[name=background]: measure the background (empty beam), autosaved (a job)"},
+        {"background", "[name=background] [use_stopped=true]: measure the background (empty beam), autosaved (a job). Stopped early it is "
+                       "kept as a file but not used, unless use_stopped=true; the answer says so (\"stopped\", \"in_use\")"},
+        {"stopped_background", "use=true|false: use the background that was stopped early, or leave it (the one before stays)"},
         {"measure", "[name=]: measure the sample (repeat times); shown and saved as A or %T against the background (a job)"},
         {"stop", "stop the measurement and keep the scans so far, or leave Check Signal"},
         {"abort", "confirm=true: abort (BRK=1), nothing kept. Only when the operator asks for it; sent once, "
@@ -272,7 +275,7 @@ QJsonObject Session::commandHelp() {
         {"sample", "name=: the next sample's name (files: <name>_NNN)"},
         {"health", "the bench's health (as in state.health: level grey|green|yellow|red, one part per component with its "
                    "state, values and advice); check=true reads it from the bench again (a job)"},
-        {"sim", "sample=true|false: insert or remove the simulator's test film; fault=none|warning|error: the "
+        {"sim", "beam=auto|empty|sample|thick|blocked: what stands in the simulated beam; sample=true|false: insert or remove the simulator's test film; fault=none|warning|error: the "
                 "simulator reports a warning or a fault (then reads the health again)"},
         {"log", "[since=seq]: the traffic log"},
         {"wait", "until the current job has finished"},
@@ -330,7 +333,7 @@ QJsonObject Session::state() const {
     }
     {
         QJsonArray c;
-        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}});
+        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}, {"coverage", s.meta["coverage"].toString()}});
         o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}, {"step", m_cmpStep}, {"angle", m_cmpAngle}};
     }
     QJsonObject st = m_status.toJson();
@@ -346,7 +349,10 @@ QJsonObject Session::state() const {
         bg["matches_settings"] = keptSettings(m_background.meta["settings"].toObject()).backgroundKey() ==
                                  m_settings.backgroundKey();
     }
+    if (m_background.meta["coverage"].isString()) bg["coverage"] = m_background.meta["coverage"];
+    if (!m_stoppedBg.isEmpty()) bg["stopped"] = QJsonObject{{"name", m_stoppedBg.title}, {"text", m_stoppedBg.meta["stopped"]}, {"ask", bool(m_ask)}};
     o["background"] = bg;
+    if (!m_lastStopped.isEmpty()) o["last_stopped"] = m_lastStopped;
     if (m_driver && m_driver->hasMicroscope()) o["microscope"] = m_scope;
     if (m_admin) {
         o["direct"] = m_direct;
@@ -371,7 +377,11 @@ QJsonObject Session::state() const {
                                                            m_settings.toJson() &&
                                                        m_method["settings"].toObject()["zero_filling"].toInt(2) == m_ft.zeroFill &&
                                                        m_method["settings"].toObject()["apodization"].toString("bh3") == m_ft.apodization}};
-    o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint}};
+    o["sim_beam"] = m_simBeam;
+    o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint},
+                                     {"time", m_checkCount > 0 ? m_check.time.toString("HH:mm:ss") : QString()},
+                                     {"full_scale", m_check.meta["peak_full_scale"].toDouble()},
+                                     {"saturated", m_check.meta["saturated"].toBool()}};
     {
         QJsonObject h = health::evaluate(m_driver ? m_driver->kind() : QString(), m_connected && m_driver,
                                          m_driver ? m_driver->healthReport() : QJsonObject(), m_status);
@@ -387,6 +397,11 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "state" || cmd == "status") return ok({{"state", state()}});
     if (cmd == "connect") return cmdConnect(r);
     if (cmd == "disconnect") {
+        if (m_busy && m_job == "check_signal") {   // Stop first; the bench is at rest when the job ends
+            m_stop = true;
+            if (!waitIdle(60000)) return err("The spectrometer does not stop. Switch it off and on.");
+            if (!isConnected()) return ok({{"disconnected", true}});   // (asked twice)
+        }
         if (m_busy) return err("busy with " + m_job);
         if (isConnected()) emit event({{"kind", "disconnect"}});
         m_pollTimer->stop();
@@ -408,7 +423,9 @@ QJsonObject Session::handle(const QJsonObject& r) {
     if (cmd == "background") return cmdMeasure(r, true);
     if (cmd == "measure") return cmdMeasure(r, false);
     if (cmd == "film_check") return cmdFilmCheck();
+    if (cmd == "stopped_background") return cmdStoppedBackground(r);
     if (cmd == "stop") {
+        if (r.contains("ask")) m_ask = r["ask"].toBool();
         m_stop = true;
         return ok({{"stopping", bool(m_busy)}});
     }
@@ -455,6 +472,16 @@ QJsonObject Session::handle(const QJsonObject& r) {
             if (!QStringList{"none", "warning", "error"}.contains(f)) return err("fault=none|warning|error");
             if (m_busy) return err("busy with " + m_job);
         }
+        if (r.contains("beam")) {
+            const QString b = r["beam"].toString();
+            if (!QStringList{"auto", "empty", "sample", "thick", "blocked"}.contains(b)) return err("beam=auto|empty|sample|thick|blocked");
+            m_simBeam = b;
+            m_simFilmByHand = b != "auto";
+            setSimBlocked(b == "blocked");
+            setSimThick(b == "thick");
+            m_driver->setSimSample(b == "sample" || b == "thick" || b == "blocked");
+            if (!r.contains("fault")) return ok({{"beam", b}, {"sample", m_driver->simSampleIn()}});
+        }
         if (r.contains("sample")) {   // the film may go in or out during a run; set by hand, it stays as set
             m_simFilmByHand = true;
             m_driver->setSimSample(r["sample"].toBool());
@@ -487,6 +514,7 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
         QMutexLocker l(&m_mutex);
         m_job = job;
         m_done = m_total = m_run = m_runs = 0;
+        m_lastStopped = {};
     }
     m_log.note("job " + job + " started");
     emit stateChanged();
@@ -509,7 +537,7 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             }
             m_busy = false;
             m_log.note("job " + job + (good ? " done" : " failed: " + e));
-            if (!good && job != "connect" && (e.startsWith("no answer from") || e.startsWith("no HTTP answer")))
+            if (!good && job != "connect" && (e.contains("no answer from", Qt::CaseInsensitive) || e.contains("no HTTP answer", Qt::CaseInsensitive)))
                 m_pollFails = 1;   // the link was lost during the job: register again when the bench answers
             if (good && job == "connect")
                 emit event({{"kind", "connect"}, {"host", m_host}, {"simulated", m_driver && m_driver->isSimulated()}});
@@ -623,8 +651,9 @@ bool Session::adoptBench(const Bench& bench, const QJsonObject& id) {
         }
         m_fileSerial.clear();
         m_sampleElsewhere = !m_sampleSc.isEmpty();
-        m_background = Spectrum();
+        m_background = m_stoppedBg = Spectrum();
         m_bgFile.clear();
+        m_stoppedBgFile.clear();
         ++m_measured;   // a calculation under way must not bring it back
     }
     if (m_bgFromKey == key) m_bgFrom.clear();
@@ -689,6 +718,9 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         }
         m_driver = std::move(drv);
         m_simFault = QStringLiteral("none");
+        setSimBlocked(false);
+        setSimThick(false);
+        m_simBeam = QStringLiteral("auto");
         m_simFilmByHand = false;   // a new simulator: the film follows background and sample again
         m_identity = id;
         m_scope = {};
@@ -917,6 +949,8 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
                      {"instrument", m_identity}, {"settings", st.toJson()}, {"meta", sc.meta},
                      {"software", "LibreIR " LIBREIR_VERSION}};
     if (!result.isEmpty()) side["background"] = result.meta["background"].toString();
+    for (const char* k : {"background_coverage", "too_thick", "cut_bands"})
+        if (result.meta.contains(QLatin1String(k))) side[QLatin1String(k)] = result.meta[QLatin1String(k)];
     if (!result.isEmpty() && bl.isActive()) side["baseline"] = bl.toJson();
     if (!result.isEmpty() && pr.isActive()) side["processing"] = pr.toJson();
     QFile j(base + ".json");
@@ -928,11 +962,72 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
         if (fresh) log.write("time,name,kind,file,operator,resolution,scans,aperture_mm,background\n");
         log.write(QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9\n")
                       .arg(data.time.toString(Qt::ISODate), name, kind, name + ".csv", m_operator)
-                      .arg(st.resolution).arg(sc.meta["scans"].toInt(st.scans)).arg(st.apertureUm > 0 ? QString::number(st.apertureUm / 1000.0) : QString())
+                      .arg(st.resolution).arg(sc.meta["scans_asked"].toInt() > 0 ? QStringLiteral("%1 of %2").arg(sc.meta["scans"].toInt()).arg(sc.meta["scans_asked"].toInt())
+                                                                      : QString::number(sc.meta["scans"].toInt(st.scans))).arg(st.apertureUm > 0 ? QString::number(st.apertureUm / 1000.0) : QString())
                       .arg(result.isEmpty() ? QString() : result.meta["background"].toString()).toUtf8());
     }
     if (row) *row = side;
     return true;
+}
+
+// What was measured of what was asked for, in the spectrum's own data (and so in every file of it): "coverage" when it is
+// less, "stopped" with the message when the run ended early, by Stop or by itself
+static void noteCoverage(Spectrum* sc, const ScanSettings& s, bool stop, int done, double minutes) {
+    QJsonObject& m = sc->meta;
+    const bool ended = m["ended_early"].toBool();
+    bool stopped = stop || m["stopped_early"].toBool() || m["stopped"].toBool();
+    // a bench that does not say how many it did: as last reported; stopped before that, the scan that was running
+    if (m["stopped"].toBool()) m["scans"] = std::max(done, 1);
+    for (const char* k : {"stopped", "stopped_early", "ended_early"}) m.remove(QLatin1String(k));
+    QString of;
+    if (s.minutes > 0) {
+        if (stopped && !m.contains("minutes_asked")) m["minutes"] = std::round(minutes * 100) / 100;
+        const double real = m["minutes"].toDouble(s.minutes);
+        if (real >= s.minutes || (!stopped && !ended)) return;
+        m["minutes_asked"] = s.minutes;
+        of = QStringLiteral("%1 of %2 min").arg(real, 0, 'f', real < 1 ? 2 : 1).arg(s.minutes);
+    } else {
+        const int n = m["scans"].toInt(s.scans);
+        if (n >= s.scans) return;
+        m["scans_asked"] = s.scans;
+        of = QStringLiteral("%1 of %2 scans").arg(n).arg(s.scans);
+        // some scans lost or left out of a run that went to its end: not stopped, but fewer
+        if (!stopped && !ended && (m.contains("scans_missing") || m.contains("scans_left_out"))) {
+            m["coverage"] = of;
+            return;
+        }
+    }
+    m["coverage"] = of;
+    m["stopped_early"] = true;
+    m["stopped"] = "Stopped after " + of + "." + (stopped ? "" : " The spectrometer ended the measurement.");
+}
+
+QJsonObject Session::cmdStoppedBackground(const QJsonObject& r) {
+    if (!r["use"].isBool()) return err("use=true or use=false");
+    if (m_busy) return err("busy with " + m_job);
+    const bool use = r["use"].toBool();
+    QString name;
+    {
+        QMutexLocker l(&m_mutex);
+        if (m_stoppedBg.isEmpty()) return err("no stopped background");
+        name = m_stoppedBg.title;
+        if (use) {
+            m_background = m_stoppedBg;
+            m_bgFrom.clear();
+            m_bgFile = m_stoppedBgFile;
+            m_bgLow = m_stoppedBgLow;
+            m_bgHigh = m_stoppedBgHigh;
+            m_shownKind = "background";
+            ++m_measured;
+        }
+        m_stoppedBg = Spectrum();
+        m_stoppedBgFile.clear();
+        if (!m_lastStopped.isEmpty()) m_lastStopped["in_use"] = use;
+    }
+    m_log.note("stopped background " + name + (use ? " used" : " not used"));
+    emit spectrumChanged();
+    emit stateChanged();
+    return ok({{"name", name}, {"in_use", use}});
 }
 
 QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
@@ -960,10 +1055,17 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
         ft = m_ft;   // the run's calculation, for its progress files and its result
     }
     const QString base0 = base;
+    const bool useStopped = r["use_stopped"].toBool();
+    m_ask = r["ask"].toBool();   // the window asks about a background stopped early; without a window it is not used
+    {
+        QMutexLocker l(&m_mutex);
+        m_stoppedBg = Spectrum();
+        m_stoppedBgFile.clear();
+    }
     // the simulator puts its test film in for a sample and takes it out for the background, as an operator would
     // (unless the film was set by hand); here, before the job, so it cannot cross a change made by hand during it
     if (m_driver && m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(!isBackground);
-    startJob(isBackground ? "background" : "measure", [this, s, ft, name, base0, isBackground](QString* e) {
+    startJob(isBackground ? "background" : "measure", [this, s, ft, name, base0, isBackground, useStopped](QString* e) {
         auto progress = [this](int done, int total, const BenchStatus& st) {
             {
                 QMutexLocker l(&m_mutex);
@@ -1021,9 +1123,22 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 };
             QByteArray file;
             Spectrum sc;
+            QElapsedTimer runClock;
+            runClock.start();
+            {
+                QMutexLocker l(&m_mutex);
+                m_done = 0;
+            }
             if (!m_driver->measure(s, run, progress, m_stop, &file, &sc, e)) {
                 savePages(*m_driver, e);
+                QMutexLocker l(&m_mutex);
+                if (m_done > 0 && s.minutes <= 0 && *e != "stopped" && *e != "aborted")   // ended by itself: the same words, with the reason
+                    *e = QStringLiteral("Stopped after %1 of %2 scans. ").arg(m_done).arg(s.scans) + e->left(1).toUpper() + e->mid(1);
                 return false;
+            }
+            {
+                QMutexLocker l(&m_mutex);
+                noteCoverage(&sc, s, m_stop, m_done, runClock.elapsed() / 60000.0);
             }
             saveScans(*m_driver, &sc);
             // (Harry, Selene: the driver computed it with the run's zero filling and apodization; Sally: its own)
@@ -1056,7 +1171,10 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 if (result.meta.contains("note")) sc.meta["note"] = result.meta["note"];
                 result.title = runName;
                 result.time = sc.time;
+                const QJsonObject own = result.meta;
                 result.meta = sc.meta;
+                for (const char* k : {"background_coverage", "too_thick", "cut_bands"})
+                    if (own.contains(QLatin1String(k))) result.meta[QLatin1String(k)] = own[QLatin1String(k)];
                 result.meta["background"] = m_background.title;
             }
             QJsonObject row;
@@ -1073,7 +1191,14 @@ QJsonObject Session::cmdMeasure(const QJsonObject& r, bool isBackground) {
                 QMutexLocker l(&m_mutex);
                 // kept with their interferograms (to compute again with other calculation options), only now it succeeded
                 ++m_measured;
-                if (isBackground) {
+                const bool early = sc.meta["stopped"].isString();
+                if (early) m_lastStopped = QJsonObject{{"name", runName}, {"text", sc.meta["stopped"]}, {"in_use", !isBackground || useStopped}};
+                if (isBackground && early && !useStopped) {   // its file is kept; the background before stays valid
+                    m_stoppedBg = sc;
+                    m_stoppedBgFile = keepFile ? file : QByteArray();
+                    m_stoppedBgLow = s.low;
+                    m_stoppedBgHigh = s.high;
+                } else if (isBackground) {
                     m_background = sc;
                     m_bgFrom.clear();
                     m_bgFile = keepFile ? file : QByteArray();
@@ -1444,6 +1569,7 @@ QJsonObject Session::cmdAbort(const QJsonObject& r) {
 
 QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
     if (m_requireUser && m_userSlug.isEmpty()) return err("nobody is signed in");
+    if (m_busy && m_job == "check_signal") return ok({{"job", "check_signal"}, {"started", false}});   // a second click
     if (m_busy) return err("busy with " + m_job);
     if (!isConnected()) return err("not connected");
     if (m_wrongBench) return err(kWrongBench);
@@ -1453,9 +1579,20 @@ QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
     {
         QMutexLocker l(&m_mutex);
         m_checkCount = 0;
+        m_check = {};
+        m_checkCourse.clear();
+        if (m_shownKind != "check") m_shownBeforeCheck = m_shownKind;
+        m_shownKind = "check";   // from the first moment: waiting for the first curve
     }
-    startJob("check_signal", [this, s, count](QString* e) {
-        return m_driver->checkSignal(s, [this](const Spectrum& sc, double peak, int at) {
+    // the simulated benches give a curve as often as the real ones
+    if (m_driver->isSimulated() && !m_simFilmByHand) m_driver->setSimSample(false);
+    const qint64 pace = m_driver->isSimulated() ? qint64((m_driver->kind() == "sally" ? 400 : 2500) * std::min(1.0, m_simScale)) : 0;
+    startJob("check_signal", [this, s, count, pace](QString* e) {
+        QElapsedTimer t;
+        t.start();
+        const bool good = m_driver->checkSignal(s, [this, pace, &t](const Spectrum& sc, double peak, int at) {
+            while (t.elapsed() < pace && !m_stop) QThread::msleep(10);
+            t.restart();
             {
                 QMutexLocker l(&m_mutex);
                 m_check = sc;
@@ -1463,11 +1600,16 @@ QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
                 m_checkPeak = peak;
                 m_checkPoint = at;
                 ++m_checkCount;
-                m_shownKind = "check";
+                m_checkCourse.append({m_check.time, peak});
+                while (m_checkCourse.first().first.secsTo(m_check.time) > 60) m_checkCourse.removeFirst();
             }
             QMetaObject::invokeMethod(this, [this] { emit spectrumChanged(); emit stateChanged(); });
         }, m_stop, count, e);
+        QMutexLocker l(&m_mutex);
+        if (m_checkCount == 0 && m_shownKind == "check") m_shownKind = m_shownBeforeCheck;   // no curve: as before
+        return good;
     });
+    emit spectrumChanged();
     return ok({{"job", "check_signal"}, {"started", true}, {"count", count}});
 }
 

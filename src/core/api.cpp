@@ -82,6 +82,10 @@ QJsonObject ApiServer::waitResult() const {
     const QJsonObject st = m_session->state();
     QJsonObject o{{"ok", st["last_ok"].toBool()}, {"job", st["last_job"]}, {"idle", !m_session->isActive()}};
     if (!st["last_ok"].toBool()) o["error"] = st["last_error"];
+    if (const QJsonObject s = st["last_stopped"].toObject(); !s.isEmpty()) {   // ended early: what was measured, and whether it is in use
+        o["stopped"] = s["text"];
+        o["in_use"] = s["in_use"];
+    }
     return o;
 }
 

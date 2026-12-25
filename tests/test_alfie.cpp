@@ -68,10 +68,18 @@ class TestAlfie : public QObject {
     }
 
 private:
+    static void clip(QByteArray* b) {   // one value in the middle of the file's largest block: the converter's highest
+        auto u = [b](qint64 at) { return qint64(qFromLittleEndian<quint32>(b->constData() + at)); };
+        qint64 off = 0, len = 0;
+        for (qint64 i = 0; i < u(20); ++i)
+            if (const qint64 e = u(12) + 12 * i; u(e + 4) * 4 > len) len = u(e + 4) * 4, off = u(e + 8);
+        qToLittleEndian<qint32>(0x7fffffff, b->data() + off + len / 16 * 8);
+    }
     struct Rig {
         explicit Rig(double scale = 0.05, std::shared_ptr<HarrySimulator> have = nullptr)
             : sim(have ? have : std::make_shared<HarrySimulator>(M::Alfie)), io(sim), d(&io, M::Alfie), s(harry::defaults(M::Alfie)) { sim->setTimeScale(scale); }
-        bool connect() { QJsonObject id; return d.connectBench(&id, &e); }
+        bool connect() { return d.connectBench(&id, &e); }
+        QJsonObject id;
         bool run(std::function<void(int)> at = nullptr) {
             HarryDriver::Run r;
             r.abort = &abort;
@@ -489,7 +497,6 @@ private slots:
             }), qPrintable(r.e));
             QCOMPARE(r.sc.meta["ended_early"].toBool(), cut);
             QCOMPARE(r.sc.meta["minutes"].toDouble() < 0.4, cut);
-            QCOMPARE(r.sc.meta["note"].toString().contains("ended after"), cut);
         }
     }
 
@@ -575,6 +582,72 @@ private slots:
         QVERIFY(peak > 0 && peak <= 32768);
     }
 
+    void checkSignalShowsWhatIsInTheBeam() {
+        Rig r;
+        QVERIFY(r.connect());
+        double peak[3] = {};
+        int n = 0;
+        r.stop = false;
+        QVERIFY2(r.d.checkSignal(r.s, [&](const Spectrum& sc, double p, int at) {
+            QVERIFY(sc.detector.size() > 5000 && at >= 0 && at < sc.detector.size());
+            QCOMPARE(sc.isEmpty(), n == 2);   // blocked: the interferogram alone, and the check goes on
+            peak[n++] = p;
+            r.sim->setSample(true);
+            setSimBlocked(n == 2);
+        }, r.stop, 3, &r.e), qPrintable(r.e));
+        setSimBlocked(false);
+        QCOMPARE(n, 3);
+        QVERIFY2(peak[1] < 0.9 * peak[0] && peak[2] < 0.1 * peak[0], qPrintable(QStringLiteral("%1 %2 %3").arg(peak[0]).arg(peak[1]).arg(peak[2])));
+    }
+
+    void oneScanIsOneSweep() {   // one scan, or one direction only: the same spectrum as from both
+        Rig both, one;
+        both.s.scans = 4;
+        one.s.scans = 1;
+        QVERIFY(both.connect() && one.connect());
+        QVERIFY2(both.run() && one.run(), qPrintable(both.e + one.e));
+        QCOMPARE(one.sc.meta["scans"].toInt(), 1);
+        double a = 0, d = 0;
+        QCOMPARE(one.sc.size(), both.sc.size());
+        for (int i = 0; i < one.sc.size(); ++i) a += both.sc.y[i], d += std::abs(one.sc.y[i] - both.sc.y[i]);
+        QVERIFY2(d < 0.05 * a, qPrintable(QString::number(d / a)));
+        Spectrum sc;   // and when the saved file is opened again
+        QVERIFY2(harry::singleChannelFromFile(one.file, one.s.low, one.s.high, FtOptions(), &sc, &one.e), qPrintable(one.e));
+        double k = 0;
+        for (int i = 0; i < std::min(sc.size(), one.sc.size()); ++i) k = std::max(k, std::abs(sc.y[i] - one.sc.y[i]));
+        QVERIFY(k < 1e-6);
+    }
+
+    void anotherBenchAtTheAddress() {   // while a check was unfinished: refused by its serial number, nothing sent to it
+        Rig r;
+        QVERIFY(r.connect());
+        r.io.fails = [&r](const QString&) { return !r.io.sent.filter("WRK=3").isEmpty(); };   // the link is lost in the check
+        QVERIFY(!r.d.checkSignal(r.s, nullptr, r.stop, 1, &r.e));
+        r.io.fails = nullptr;
+        QVERIFY(!r.io.sent.filter("WRK=3").isEmpty());
+        r.io.sent.clear();
+        const QString sn = r.id["serial"].toString();
+        QVERIFY(!sn.isEmpty());
+        r.io.change = [sn](const QString&, QByteArray* b) { b->replace(sn.toLatin1(), QByteArray(sn.size(), '7')); };
+        QJsonObject id;
+        QVERIFY(!r.d.connectBench(&id, &r.e));
+        QCOMPARE(r.io.sent.filter("/cmd.htm").size(), 0);
+    }
+
+    void saturated() {
+        Rig r;
+        r.s.scans = 2;
+        QVERIFY(r.connect());
+        r.io.change = [](const QString& pq, QByteArray* b) {   // one value of each scan at the end of the converter's range
+            if ((pq.startsWith("/W") || pq.startsWith("/A")) && b->size() > 50000) clip(b);
+        };
+        QVERIFY2(r.run(), qPrintable(r.e));
+        QVERIFY2(r.sc.meta["note"].toString().startsWith("Detector saturated. Reduce the signal."), qPrintable(r.sc.meta["note"].toString()));
+        Spectrum sc;
+        QVERIFY2(r.d.checkSignal(r.s, [&](const Spectrum& c, double, int) { sc = c; }, r.stop, 1, &r.e), qPrintable(r.e));
+        QVERIFY(sc.meta["saturated"].toBool());
+    }
+
     void stopKeepsPairs() {
         for (const int want : {0, 6}) {   // stopped before the first scan; after six or so
             auto sim = std::make_shared<HarrySimulator>(M::Alfie);
@@ -588,11 +661,11 @@ private slots:
             QByteArray file;
             Spectrum sc;
             ScanSettings s = harry::defaults(M::Alfie);
-            s.scans = 60;
+            s.scans = 600;   // on a slow computer 60 could be over before the Stop
             const bool good = d.measure(s, HarryDriver::Run(), [&](int done, int, const BenchStatus&) { if (done >= want) stop = true; }, stop, &file, &sc, &e);
             QCOMPARE(good, want > 0);
             if (!good) QCOMPARE(e, QString("stopped"));
-            else QVERIFY(sc.meta["scans"].toInt() >= 6 && sc.meta["scans"].toInt() < 60 && sc.meta["stopped_early"].toBool());
+            else QVERIFY(sc.meta["scans"].toInt() >= 6 && sc.meta["scans"].toInt() < 600 && sc.meta["stopped_early"].toBool());
             BenchStatus st;
             QVERIFY(d.status(&st, &e));
             QVERIFY(st.state == "IDL" && st.resultFiles.isEmpty());
@@ -894,6 +967,17 @@ private slots:
             QCOMPARE(s.state()["shown"].toString(), QString("check"));
             QVERIFY(s.background().isEmpty());
             job(s, {{"cmd", "background"}});
+            QVERIFY(s.handle({{"cmd", "check_signal"}})["ok"].toBool());
+            QCOMPARE(s.state()["shown"].toString(), QString("check"));   // waiting for the first curve
+            const QJsonObject again = s.handle({{"cmd", "check_signal"}});   // a second click: no second job
+            QVERIFY(again["ok"].toBool() && !again["started"].toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(s.state()["check_signal"].toObject()["previews"].toInt() >= 1, 60000);
+            QVERIFY(s.handle({{"cmd", "disconnect"}})["ok"].toBool());   // stops it first
+            QVERIFY(!s.isConnected() && !s.isActive() && s.state()["last_ok"].toBool());
+            QStringList out;
+            for (const auto& en : s.log()->since(0, 100000)) if (en.kind == "out") out << en.text;
+            QCOMPARE(out.filter("WRK=8&ABP=-1").size(), 2);   // the end of each check, once
+            connectSim(s);
             QVERIFY(s.handle({{"cmd", "check_signal"}})["ok"].toBool());
         }   // closed: must not hang or fall over
     }
