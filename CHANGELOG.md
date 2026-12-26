@@ -2,6 +2,12 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.3 (26 December 2026)
+
+- From the command line, the Selene test (Help) reached a spectrometer although nobody had signed in at the window. Now it is refused there, as everything else; in the practice run (selene-sim) it works.
+- *Stay signed in* cannot be pressed from the command line for somebody who signed in at the window, also not in a practice run.
+- A command that needs somebody signed in says so.
+
 ## 0.11.2 (in preparation)
 
 Everything in the window can be done from the command line: `LibreIRCLI --remote commands` lists every control and menu entry with its value and choices; `--remote panel.scans 32` sets one; `window`, `page`, `answer`, `picture`, `practice` and `quit` come on top. Questions are answered with a second call. The commands there were stay as they are. Who was signed in from outside gets the practice run only, no real spectrometer. The first administrator password is set at the window. The instrument menu lists spectrometers only: files open always, and the simulator is Help > Practice run, with the same steps as a spectrometer. Exit code 2: wrong call, or no program answers.

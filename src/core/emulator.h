@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QTcpServer>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -23,6 +24,7 @@ class HttpEmulator : public QObject {
 public:
     explicit HttpEmulator(std::shared_ptr<HarrySimulator> sim, QObject* parent = nullptr);
     bool listen(const QHostAddress& address, quint16 port, QString* error);
+    int connections() const { return m_connections; }   // so many so far
     quint16 port() const { return m_server.serverPort(); }
     void setPagesDir(const QString& dir) { m_pages = dir; }
     // called once per exchange: t, peer, request (line), headers, body (if any), status, type, length, source, preview
@@ -33,6 +35,7 @@ private:
     void readFrom(QTcpSocket* s);
     QByteArray pageFromDir(const QString& path) const;
     QTcpServer m_server;
+    std::atomic<int> m_connections = 0;
     std::shared_ptr<HarrySimulator> m_sim;
     QString m_pages;
 };

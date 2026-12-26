@@ -1333,6 +1333,12 @@ void MainWindow::seleneTestDialog() {
     });
     connect(openDir, &QPushButton::clicked, &d, [out] { QDesktopServices::openUrl(QUrl::fromLocalFile(out->text())); });
     connect(start, &QPushButton::clicked, &d, [&] {
+        // The test talks to the spectrometer itself, past outsideRefusal(): the same rule holds here
+        if (host->text().trimmed() != "selene-sim" && (m_commands->running() || m_signedInFromOutside || d.property("usedFromOutside").toBool())) {
+            log->appendPlainText("From outside only with selene-sim. Start the test at the window to use a spectrometer.");
+            message("From outside only with selene-sim. Start the test at the window to use a spectrometer.", true);
+            return;
+        }
         if (m_session.isConnected()) run({{"cmd", "disconnect"}});   // the test connects on its own
         ir::SeleneTestOptions o;
         o.host = host->text().trimmed();

@@ -31,7 +31,7 @@ LibreIRCLI open run.0                                        # a spectrometer fi
 LibreIRCLI convert run.0 run.jdx
 ```
 
-## The window (0.11.2)
+## The window (0.11.3)
 
 With the program open, every control and menu entry has a command, its part of the window and its caption (`panel.measure`, `file.save-as`):
 
@@ -40,7 +40,7 @@ With the program open, every control and menu entry has a command, its part of t
 - `window` (page, message, open question), `page NAME`, `answer CHOICE|FILE|TEXT|close`, `picture FILE.png [--replace]`, `practice on|off`, `quit`.
 - A dialog or question comes back as `question` with its `choices`; answer it with a second call, or give `--answer CHOICE` at once.
 - Exit code: 0 done, 1 refused (`error` says why) or a question is open, 2 wrong call or no program answers.
-- The session's rules hold. Who was signed in from outside can use the practice run only; for a real spectrometer someone signs in at the window. Refused at a real spectrometer: connect, measure, background, Check signal, self-test, vacuum, film check, microscope, stage, direct command. The first administrator password is set at the window, in a practice run as well. A password given from outside counts as signing in from outside. The question before the automatic sign-out is answered at the window; in a practice run it can be answered from outside, and the user then counts as signed in from outside.
+- The session's rules hold. Who was signed in from outside can use the practice run only; for a real spectrometer someone signs in at the window. Refused at a real spectrometer: connect, measure, background, Check signal, self-test, vacuum, film check, microscope, stage, direct command, Selene test. The first administrator password is set at the window, in a practice run as well. A password given from outside counts as signing in from outside. The question before the automatic sign-out is answered at the window; in a practice run it can be answered from outside, and the user then counts as signed in from outside.
 
 ## Session commands
 

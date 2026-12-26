@@ -344,8 +344,10 @@ QJsonObject WindowCommands::describe(QObject* o) const {
 }
 
 QString WindowCommands::refusal(QObject* o) const {
-    if (auto* a = qobject_cast<QAction*>(o)) return a->isEnabled() && a->isVisible() ? QString() : u("Not available now.");
+    if (auto* a = qobject_cast<QAction*>(o))
+        return a->isEnabled() && a->isVisible() ? QString() : m_w->m_signedIn ? u("Not available now.") : u("Not available now: nobody is signed in.");
     auto* w = static_cast<QWidget*>(o);
+    if (w->window() != m_w && w->window()->isHidden()) return u("Not shown now: its window is not open.");
     for (QWidget* p = w; p && !p->isWindow(); p = p->parentWidget()) {
         auto* s = qobject_cast<QStackedWidget*>(p->parentWidget());
         bool page = s && qobject_cast<QTabWidget*>(s->parentWidget());
@@ -366,7 +368,9 @@ static QStringList tabs(const QTabBar* t) {
 }
 bool WindowCommands::isGeneral(const QString& c) { return c.contains('.') || kGeneral.contains(c); }
 bool WindowCommands::onlyAtTheWindow(const QWidget* w) const {
-    return w && w->window() == m_w->m_warn && !(m_w->m_instBox->practice() && (!m_w->session()->isConnected() || m_w->session()->simulated()));
+    // (who was signed in from outside may stay so in the practice run)
+    return w && w->window() == m_w->m_warn
+        && !(m_w->m_signedInFromOutside && m_w->m_instBox->practice() && (!m_w->session()->isConnected() || m_w->session()->simulated()));
 }
 // The first administrator password is set by somebody at the window, in the practice run as well (it is the same password).
 QJsonObject WindowCommands::firstPassword(const QObject* o) const {

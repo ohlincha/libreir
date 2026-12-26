@@ -391,6 +391,35 @@ private slots:
             check(ask("help.about-libreir")["message"].toString().contains("LibreIR"), "about");
         });
     }
+    void theSeleneTestFromOutside() {   // it talks to the spectrometer by itself: the same rule
+        StandIn real;
+        QVERIFY(!real.host.isEmpty());
+        std::unique_ptr<MainWindow> w(window());
+        for (bool somebody : {false, true}) {
+            w->signOut("signed out");
+            outside(*w, [&] {
+                if (somebody) signInFromOutside();
+                check(ask("help.selene-test").contains("question"), "the dialog opens", ask("window"));
+                QString hostField;
+                for (const QJsonValue& v : ask("commands", {"selene-test."})["commands"].toArray())
+                    if (v.toObject()["kind"].toString() == "text" && hostField.isEmpty()) hostField = v.toObject()["command"].toString();
+                check(ask(hostField, {real.host})["ok"].toBool(), "the address " + hostField);
+                ask("selene-test.start");
+                settle();
+                check(real.emu->connections() == 0, "nothing was asked at the spectrometer");
+                closeAll("selene-test");
+            });
+        }
+    }
+    void staySignedInIsForHands() {   // its window is hidden until the time has come, and somebody signed in by hand stays by hand
+        std::unique_ptr<MainWindow> w(window());
+        outside(*w, [&] {
+            check(ask("practice", {"on"})["ok"].toBool(), "practice on");
+            settle();
+            for (const QJsonValue& v : ask("commands", {"stay"})["commands"].toArray()) check(!ask(v.toObject()["command"].toString())["ok"].toBool(), "not while it is hidden", v.toObject());
+            check(ask("window")["real_spectrometer_from_outside"].toString() == "as at the window", "who signed in by hand keeps the rights", ask("window"));
+        });
+    }
     void signedInFromOutsideOnly() {   // the practice run, and nothing at a spectrometer
         qputenv("LIBREIR_DEMO_HOST", "");
         StandIn real;
@@ -624,14 +653,23 @@ private slots:
             qunsetenv("LIBREIR_AUTO_SIGNOUT_S");
             gui([&] { w->signOut("signed out"); w->signInBySlug("admin"); });
             core({{"cmd", "disconnect"}});
-            // practice run: may be answered, and counts as signed in from outside
+            // practice run: who signed in by hand is kept signed in by hand only
             check(ask("practice", {"on"})["ok"].toBool(), "practice");
+            settle();
+            qputenv("LIBREIR_AUTO_SIGNOUT_S", "30");
+            wait();
+            const QJsonObject no = ask("answer", {"Stay signed in"});
+            check(!no["ok"].toBool() && no["error"].toString().contains("Only at the window"), "signed in by hand, in the practice run", no);
+            qunsetenv("LIBREIR_AUTO_SIGNOUT_S");
+            gui([&] { w->signOut("signed out"); });
+            // who was signed in from outside may be, and still has no rights at a spectrometer
+            signInFromOutside();
             settle();
             qputenv("LIBREIR_AUTO_SIGNOUT_S", "30");
             wait();
             const QJsonObject o = ask("answer", {"Stay signed in"});
             qunsetenv("LIBREIR_AUTO_SIGNOUT_S");
-            check(o["ok"].toBool() || o["question"].isObject(), "answered in the practice run", o);
+            check(o["ok"].toBool() || o["question"].isObject(), "signed in from outside, answered in the practice run", o);
             check(refused(core({{"cmd", "connect"}, {"host", real.host}})), "then a spectrometer");
         });
         qunsetenv("LIBREIR_AUTO_SIGNOUT_S");

@@ -13,6 +13,7 @@ namespace ir {
 
 HttpEmulator::HttpEmulator(std::shared_ptr<HarrySimulator> sim, QObject* parent) : QObject(parent), m_sim(std::move(sim)) {
     connect(&m_server, &QTcpServer::newConnection, this, [this] {
+        ++m_connections;
         while (QTcpSocket* s = m_server.nextPendingConnection()) {
             connect(s, &QTcpSocket::readyRead, this, [this, s] { readFrom(s); });
             connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
