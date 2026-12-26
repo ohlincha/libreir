@@ -49,6 +49,10 @@ Session commands (state, connect, set, background, measure, stop, abort, check_s
   in this process:  LibreIRCLI measure --host sim --name film --out film.csv
                     (--host connects first, sim = the simulator; jobs are waited for; --out saves the spectrum)
   in the program:   LibreIRCLI --remote measure --name film
+  its window:       LibreIRCLI --remote commands [TEXT]    every control and menu entry, with its values and choices
+                    LibreIRCLI --remote panel.scans 32     (a control's name: its value; with a value: sets it)
+                    LibreIRCLI --remote window | page NAME | answer CHOICE | picture FILE.png | practice on|off | quit
+                    exit code: 0 done, 1 refused or a question is open, 2 wrong call or no program answers
   stopped early:    a background stopped before its last scan is saved but not used. background --use-stopped uses it;
                     afterwards: LibreIRCLI --remote stopped-background --use
   administrator:    venting or evacuating the bench and saving lab methods need the administrator's password:
@@ -188,11 +192,16 @@ int main(int argc, char** argv) {
     QJsonObject req = args;
     req["cmd"] = cmd;
     if (remote) {
+        static const QStringList window{"commands", "window", "page", "answer", "picture", "practice", "quit"};
+        const QString name = a[0].toLower();
+        if (window.contains(name) || name.contains('.')) {   // the window's own commands: the words as they are
+            req = {{"cmd", name}, {"args", QJsonArray::fromStringList(a.mid(1))}, {"cwd", QDir::currentPath()}, {"wait", true}};
+        }
         ApiClient c(server);
         QJsonObject resp;
         QString e;
-        if (!args.contains("wait")) req["wait"] = true;   // the server waits only for what starts a job
-        if (!c.request(req, &resp, &e, 600000)) return fail(e + " (is LibreIR running? or: LibreIRCLI serve)");
+        if (!req.contains("wait")) req["wait"] = true;   // the server waits only for what starts a job
+        if (!c.request(req, &resp, &e, 600000)) return fail(e + " (is LibreIR running? or: LibreIRCLI serve)", 2);
         print(resp);
         return resp["ok"].toBool() ? 0 : 1;
     }

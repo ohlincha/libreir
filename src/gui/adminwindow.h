@@ -1,5 +1,5 @@
 #pragma once
-// The administrator's window: Usage log | Users | Problems | Signal trend | Lab methods | Settings, and Export CSV.
+// The administrator's window: Usage log | Users | Problems | Signal trend | Lab methods | Settings, and Export usage log.
 // A row of the usage log (or a problem) opens that session's whole log.
 #include "core/usage.h"
 

@@ -2,6 +2,12 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.2 (in preparation)
+
+Everything in the window can be done from the command line: `LibreIRCLI --remote commands` lists every control and menu entry with its value and choices; `--remote panel.scans 32` sets one; `window`, `page`, `answer`, `picture`, `practice` and `quit` come on top. Questions are answered with a second call. The commands there were stay as they are. Who was signed in from outside gets the practice run only, no real spectrometer. The first administrator password is set at the window. The instrument menu lists spectrometers only: files open always, and the simulator is Help > Practice run, with the same steps as a spectrometer. Exit code 2: wrong call, or no program answers.
+
+Clearer texts: "Measuring time", "Background", "repeat 2 of 5"; long times in h and min, also in the usage log. A spectrometer that reports a fault shows "fault", not "idle". Advanced settings: "Measure the sample 5 ×". Administrator: "Export usage log…", and long lines of a session's log wrap.
+
 ## 0.11.1 (25 December 2026)
 
 Check signal shows the interferogram around its centre burst (or the single channel), the peak height against full scale and its course over the last minute; Disconnect stops it first; every axis has its label and unit; a saturated detector is reported.

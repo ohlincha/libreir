@@ -17,10 +17,13 @@ public:
     void reload(const QString& dataRoot, const QString& instrument);   // the list, the last user and their notes
     bool eventFilter(QObject* o, QEvent* e) override;
 
+    bool fromOutside() const { return m_fromOutside; }   // the dialog of this sign-in was used by a command from outside
+
 signals:
     void signIn(const ir::User& user, bool admin);
 
 private:
+    bool m_fromOutside = false;
     void filter();
     void start();
     void newUser();

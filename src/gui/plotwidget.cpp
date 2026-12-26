@@ -354,7 +354,7 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setPen(dash);
         p.drawLine(QPointF(X(lm), r.top()), QPointF(X(lm), r.bottom()));
         const QFont big = Theme::mono(12, QFont::DemiBold);
-        const QString t = QStringLiteral("strongest %1 cm⁻¹ · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
+        const QString t = QStringLiteral("strongest band %1 cm⁻¹ · A %2").arg(lm, 0, 'f', 1).arg(am, 0, 'f', 3);
         QRectF tag(X(lm) + 6, r.top() - 26, QFontMetrics(big).horizontalAdvance(t) + 16, 22);
         if (tag.right() > width() - 4) tag.moveRight(X(lm) - 6);
         if (tag.left() < labelEnd) tag.moveLeft(labelEnd);   // beside the axis label

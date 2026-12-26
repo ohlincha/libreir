@@ -84,6 +84,7 @@ LoginPage::LoginPage(QWidget* parent) : QWidget(parent) {
     v->addSpacing(6);
     m_search = new QLineEdit;
     m_search->setObjectName("userSearch");
+    m_search->setProperty("command", "signin.search");   // (its caption is the last user's line)
     m_search->setPlaceholderText("Type to find your name");
     m_search->addAction(searchIcon(Theme::current().muted), QLineEdit::LeadingPosition);
     m_search->installEventFilter(this);
@@ -92,6 +93,7 @@ LoginPage::LoginPage(QWidget* parent) : QWidget(parent) {
     v->addWidget(m_search);
     m_list = new QListWidget;
     m_list->setObjectName("userList");
+    m_list->setProperty("command", "signin.users");   // (its caption is the last user's line)
     m_list->setItemDelegate(new UserDelegate(m_list));
     m_list->setMouseTracking(true);
     m_list->setFixedHeight(5 * 44 + 4);
@@ -292,8 +294,10 @@ void LoginPage::newUser() {
         d.accept();
     });
     if (d.exec() != QDialog::Accepted) return;
+    m_fromOutside = d.property("usedFromOutside").toBool();
     Q_UNUSED(existing);
     emit signIn(chosen, false);
+    m_fromOutside = false;
 }
 
 void LoginPage::adminLogin() {
@@ -308,6 +312,7 @@ void LoginPage::adminLogin() {
     auto* pw2 = new QLineEdit;
     pw2->setEchoMode(QLineEdit::Password);
     if (first) {
+        d.setProperty("firstPassword", true);   // (not from outside)
         auto* t = new QLabel("Set the administrator password.");
         t->setWordWrap(true);
         v->addWidget(t);
@@ -341,5 +346,7 @@ void LoginPage::adminLogin() {
         d.accept();
     });
     if (d.exec() != QDialog::Accepted) return;
+    m_fromOutside = d.property("usedFromOutside").toBool();
     emit signIn(User{"Admin", {}, "admin", false, {}, {}}, true);
+    m_fromOutside = false;
 }

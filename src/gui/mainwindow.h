@@ -36,6 +36,7 @@ class PlotWidget;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    class WindowCommands* commands() const { return m_commands; }
     bool signedIn() const { return m_signedIn; }
     MainWindow(const QString& serverName, const QString& settingsFile = {}, const QString& dataRoot = {},
                QWidget* parent = nullptr);
@@ -93,6 +94,11 @@ private:
 
     ir::Session m_session;
     ir::ApiServer m_api;
+    friend class WindowCommands;
+    class WindowCommands* m_commands = nullptr;   // the window driven from outside
+    bool m_signedInFromOutside = false;           // nobody signed in at the window: no real spectrometer
+    QString outsideRefusal(const QJsonObject& request);
+    int m_errorCount = 0;                         // error messages so far (a refusal is the answer to a command from outside)
     QSettings* m_settings;
     QString m_serverInfo;
     qint64 m_logSeq = 0;
@@ -102,11 +108,12 @@ private:
     QPointer<HealthDialog> m_healthDlg;   // Diagnostics, not modal (one at a time)
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
-    InstrumentMenu* m_instBox = nullptr;   // files only, a spectrometer, or the simulator
-    QAction* m_filesAct = nullptr;
+    InstrumentMenu* m_instBox = nullptr;   // which spectrometer
+    QAction *m_filesAct = nullptr, *m_practiceAct = nullptr;
     QAction *m_filmAct = nullptr, *m_checkAct = nullptr, *m_vacAct = nullptr;   // hidden on a bench without them
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
+    void setPractice(bool on);
     bool m_switching = false;            // the menu's choice is being carried out
     bool m_closing = false;              // Check signal is being stopped before the window closes
     bool m_disconnectWhenIdle = false;   // Disconnect during a measurement

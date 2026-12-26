@@ -15,13 +15,13 @@ Users can vent and evacuate the sample compartment, not the whole bench.
 
 ## For the administrator
 
-Choose *Admin…* on the sign-in page. The password is set the first time; only a salted hash of it is kept, in `admin.json`.
+Choose *Admin…* on the sign-in page. The password is set at the window the first time; only a salted hash of it is kept, in `admin.json`.
 
 The administrator can:
 
 - vent and evacuate the bench
 - read the usage log: who measured when, the vacuum at sign-out, the signal level, notes and errors. A row opens the whole log of that
-  session. *Export CSV* saves it.
+  session. *Export usage log…* saves it as CSV.
 - add, rename, group, merge and retire users
 - read the reported problems and the trend of the *Check signal* level
 - save methods for the whole lab
@@ -34,3 +34,5 @@ Files: the user list is `<data>/users.json`, the usage log `<data>/logs/usage.cs
 
 The same rules hold. Nothing is measured while nobody is signed in, and venting the bench needs the administrator's password
 (`--admin-password` on the command line).
+
+Someone signed in from outside, with `LibreIRCLI --remote`, can use the practice run only. To use a spectrometer, sign in at the window.

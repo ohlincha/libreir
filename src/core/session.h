@@ -34,6 +34,9 @@ public:
     ~Session() override;
 
     QJsonObject handle(const QJsonObject& request);
+    void setGuard(std::function<QString(const QJsonObject&)> f) { m_guard = std::move(f); }   // why a request is refused ("": it is not)
+    bool simulated() const { return state()["simulated"].toBool(); }
+    bool stageIsReal();                                  // a stage is connected and it is not the simulated one
     static QJsonObject commandHelp();
     // vacuumNote: a sample measured at a different sample-compartment state than its background ("" when they match)
     QString vacuumNote() const;
@@ -218,6 +221,7 @@ private:
     // register again (cfg.htm) once the bench answers, as the vendor software does on connect
     std::atomic_bool m_pollPending{false};
     std::atomic_int m_pollFails{0}, m_pollSkip{0};
+    std::function<QString(const QJsonObject&)> m_guard;
 };
 
 }  // namespace ir

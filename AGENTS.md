@@ -14,8 +14,8 @@ open (`LibreIRCLI --remote ...`), or a headless one (`LibreIRCLI serve`), or a o
    The sample compartment is the user's. Lab methods (`<data>/methods/`) are saved by the administrator only.
    `background` and `measure` are refused while the sample compartment is vented or venting ("The sample compartment
    is vented. Evacuate it before measuring."); `check_signal` is allowed. Evacuate only when the operator asks.
-4. Only a first run on Harry so far (2026-12-02: connect, background, samples, vacuum, with the default settings):
-   everything else, including all of 0.3.0's settings, Check signal, live view and repeats, is untested on the bench.
+4. Tried on Harry: connect, background, samples, vacuum, with the default settings.
+   Everything else, including all of 0.3.0's settings, Check signal, live view and repeats, is untested on the bench.
 
 ## Design rule (window)
 
@@ -30,6 +30,17 @@ LibreIRCLI measure --host sim --name film --out film.csv     # simulator: backgr
 LibreIRCLI open run.0                                        # a spectrometer file as a spectrum (computed from its interferogram)
 LibreIRCLI convert run.0 run.jdx
 ```
+
+## The window (0.11.2)
+
+With the program open, every control and menu entry has a command, its part of the window and its caption (`panel.measure`, `file.save-as`):
+
+- `LibreIRCLI --remote commands [TEXT]`: all of them (or those with TEXT in the name) with value, limits, unit, choices.
+- `LibreIRCLI --remote NAME [VALUE]`: without a value tells it, with one sets it; a button or menu entry is pressed.
+- `window` (page, message, open question), `page NAME`, `answer CHOICE|FILE|TEXT|close`, `picture FILE.png [--replace]`, `practice on|off`, `quit`.
+- A dialog or question comes back as `question` with its `choices`; answer it with a second call, or give `--answer CHOICE` at once.
+- Exit code: 0 done, 1 refused (`error` says why) or a question is open, 2 wrong call or no program answers.
+- The session's rules hold. Who was signed in from outside can use the practice run only; for a real spectrometer someone signs in at the window. Refused at a real spectrometer: connect, measure, background, Check signal, self-test, vacuum, film check, microscope, stage, direct command. The first administrator password is set at the window, in a practice run as well. A password given from outside counts as signing in from outside. The question before the automatic sign-out is answered at the window; in a practice run it can be answered from outside, and the user then counts as signed in from outside.
 
 ## Session commands
 

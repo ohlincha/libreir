@@ -1,10 +1,8 @@
 #pragma once
-// The instrument menu, the same control in every program: at the top left of the window,
-//   Files only (at the first start) · the program's instruments · Simulator (last).
-// The last choice is selected again at the next start (remember, restore), except the simulator.
-// Choosing never connects to an instrument by itself: the program shows its Connect button for that. An instrument
-// found without sending it anything (setDetected) is selected as long as the user has not chosen.
-// One file, identical in all programs (Qt 5.6 to 6).
+// The instrument menu at the top left of the window: which spectrometer this computer works with, nothing else. Files open always
+// (File > Open), the simulator is Help > Practice run. The last choice is selected again at the next start.
+// Choosing never connects by itself: the program shows its Connect button for that.
+// In a practice run the menu shows the spectrometer that is simulated and cannot be changed (the panel at the left does that).
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QKeyEvent>
@@ -17,73 +15,51 @@
 
 class InstrumentMenu : public QComboBox {
 public:
-    static QString filesKey() { return QStringLiteral("files"); }
-    static QString simulatorKey() { return QStringLiteral("simulator"); }
-
     explicit InstrumentMenu(const QList<QPair<QString, QString>> &instruments, QWidget *parent = nullptr) : QComboBox(parent) {
         setObjectName(QStringLiteral("instrumentMenu"));
         setAccessibleName(QStringLiteral("Instrument"));
-        setToolTip(QStringLiteral("Instrument, simulator, or files only"));
+        setToolTip(QStringLiteral("The spectrometer to connect to"));
         setSizeAdjustPolicy(QComboBox::AdjustToContents);
         setMinimumWidth(170);
-        addItem(QStringLiteral("Files only"), filesKey());
         for (const auto &i : instruments) addItem(i.second, i.first);
-        addItem(QStringLiteral("Simulator"), simulatorKey());
-        key_ = base_ = filesKey();
+        key_ = base_ = itemData(0).toString();
         QObject::connect(this, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, [this](int) {
             const QString to = currentData().toString(), from = key_;
-            const bool byHand = byHand_;
-            byHand_ = true;
-            if (to == from) return keep(to);   // a detected one, now chosen
-            key_ = to;
-            if (chosen && !chosen(to, from)) {   // refused: back to what it was
-                byHand_ = byHand;
-                put(from);
-                return;
-            }
+            if (practice_ || (to != from && chosen && !chosen(to, from))) return put(from);   // refused: back to what it was
+            put(to);
             keep(to);
         });
     }
 
     QString key() const { return key_; }
-    bool filesOnly() const { return key_ == filesKey(); }
-    bool simulator() const { return key_ == simulatorKey(); }
+    bool practice() const { return practice_; }
 
     // the user chose: (new, old); false refuses, and the menu goes back to the old one
     std::function<bool(const QString &to, const QString &from)> chosen;
-
-    // called with the choice to select again at the next start: files only or an instrument, never the simulator
+    // called with the choice to select again at the next start (never by a practice run)
     std::function<void(const QString &key)> remember;
-    // at the start: the choice kept last time. It connects nothing, and a detected instrument still goes before it.
-    void restore(const QString &key) {
-        if (byHand_ || key.isEmpty() || key == simulatorKey()) return;
-        base_ = key;   // (also one not listed now: it may come back)
+    // At the start: the choice kept last time. False: not one of the instruments (older versions also kept "files" and "simulator").
+    bool restore(const QString &key) {
+        if (findData(key) < 0) return false;
+        base_ = key;
+        put(key);
+        return true;
+    }
+    // a practice run begins, or goes on with another simulated spectrometer
+    void startPractice(const QString &key) {
+        practice_ = true;
         put(key);
     }
-
-    // called before the list opens (a program whose instruments come and go lists them again: setInstruments)
-    std::function<void()> opening;
-
-    // the instruments between Files only and Simulator; the one selected stays, also when it is not among them
-    void setInstruments(const QList<QPair<QString, QString>> &instruments) {
-        const QString keep = key_, keepText = currentText();
-        while (count() > 2) removeItem(1);
-        bool there = keep == filesKey() || keep == simulatorKey();
-        for (const auto &i : instruments) {
-            insertItem(count() - 1, i.second, i.first);
-            there = there || i.first == keep;
-        }
-        if (!there) insertItem(count() - 1, keepText, keep);
-        put(keep);
+    void endPractice() {   // back to the instrument chosen before
+        practice_ = false;
+        put(base_);
     }
-
-    // set by the program (connected from elsewhere, a demonstration): no call to chosen
-    // (remembered false: shown now, but the choice kept for the next start stays)
-    void select(const QString &key, bool remembered = true) {
+    // connected from elsewhere: shown and kept, no call to chosen
+    void select(const QString &key) {
         if (findData(key) < 0) return;
-        byHand_ = true;
+        practice_ = false;
         put(key);
-        if (remembered && key != filesKey()) keep(key);   // (files only here: a simulator that has gone, not a choice)
+        keep(key);
     }
     // as if the user chose it
     void choose(const QString &key) {
@@ -91,28 +67,6 @@ public:
         if (i < 0) return;
         setCurrentIndex(i);
         emit activated(i);
-    }
-    // true until the user (or the program) has chosen: a detected instrument is then selected
-    bool following() const { return !byHand_; }
-    // the instrument found without sending anything (empty: none, the restored one is
-    // selected again). True when the selection followed it.
-    bool setDetected(const QString &key) {
-        if (byHand_) return false;
-        const QString to = !key.isEmpty() ? key : findData(base_) >= 0 ? base_ : filesKey();
-        if (to == key_ || findData(to) < 0) return false;
-        put(to);
-        return true;
-    }
-
-    // the open list again at its new size, when the instruments changed under it
-    void reopen() {
-        if (!view()->isVisible()) return;
-        hidePopup();
-        QComboBox::showPopup();
-    }
-    void showPopup() override {
-        if (opening) opening();
-        QComboBox::showPopup();
     }
 
 protected:
@@ -131,7 +85,7 @@ protected:
 
 private:
     void keep(const QString &key) {
-        if (key == simulatorKey() || key == base_) return;
+        if (key == base_) return;
         base_ = key;
         if (remember) remember(key);
     }
@@ -142,5 +96,5 @@ private:
         setCurrentIndex(i);
     }
     QString key_, base_;   // base_: the last choice kept
-    bool byHand_ = false;
+    bool practice_ = false;
 };

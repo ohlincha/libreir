@@ -8,6 +8,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 class QLocalServer;
 class QLocalSocket;
 
@@ -24,6 +26,9 @@ public:
     ~ApiServer() override;
     bool listen(const QString& name, QString* error);
     QString serverName() const;
+    // commands of the program's window: false when it is none of them; else it answers once, perhaps later
+    using Window = std::function<bool(const QJsonObject&, const std::function<void(const QJsonObject&)>&)>;
+    void setWindow(Window f) { m_window = std::move(f); }
 
 private:
     void onConnection();
@@ -33,6 +38,7 @@ private:
     QJsonObject waitResult() const;
 
     Session* m_session;
+    Window m_window;
     QLocalServer* m_server;
     struct Waiter { QLocalSocket* socket; qint64 deadlineMs; };
     QList<Waiter> m_waiters;

@@ -126,7 +126,9 @@ int main(int argc, char** argv) {
             if (tab == 0)
                 QTimer::singleShot(ms - 1800, &w, [grabTop] {
                     grabTop("-admin");
-                    for (QTableWidget* t : QApplication::activeModalWidget()->findChildren<QTableWidget*>())
+                    QWidget* top = QApplication::activeModalWidget();
+                    if (!top) return;   // (LIBREIR_SHOT_USER=admin)
+                    for (QTableWidget* t : top->findChildren<QTableWidget*>())
                         if (t->isVisible() && t->rowCount()) return void(emit t->cellClicked(t->rowCount() > 1 ? 1 : 0, 0));
                 });
             QTimer::singleShot(ms - 900, &w, [grabTop, tab] {

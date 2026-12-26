@@ -15,7 +15,7 @@ every measurement in files that other programs can read.
 | macOS | `LibreIR-…-macOS-universal.dmg` |
 | Debian 13, Ubuntu 24.04 | the `.deb` with your system in its name, or `sudo apt install libreir` from the [APT repository](https://ohlincha.github.io/apt) |
 
-To try the program without a spectrometer, start *LibreIR (simulator, no instrument)*, or choose *Simulator* in the instrument menu.
+To try the program without a spectrometer, start *LibreIR (simulator, no instrument)*, or choose *Help > Practice run*.
 
 ## Instruments
 

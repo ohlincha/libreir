@@ -133,7 +133,7 @@ static QIcon levelDot(int level) {
     return QIcon(pm);
 }
 
-static QString hmm(int minutes) { return QStringLiteral("%1:%2").arg(minutes / 60).arg(minutes % 60, 2, 10, QChar('0')); }
+static QString hmm(int minutes) { return minutes < 60 ? QStringLiteral("%1 min").arg(minutes) : QStringLiteral("%1 h %2 min").arg(minutes / 60).arg(minutes % 60); }
 
 static QPushButton* button(const QString& text) {
     auto* b = new QPushButton(text);
@@ -162,7 +162,8 @@ AdminWindow::AdminWindow(Session* session, QSettings* settings, Hooks hooks, QWi
         if (i == 2) m_problemsTab = b;
     }
     bar->addStretch(1);
-    auto* exp = button("Export CSV");
+    auto* exp = button("Export usage log…");
+    exp->setProperty("command", "admin.export-csv");
     exp->setToolTip("Save the usage log as a CSV file");
     connect(exp, &QPushButton::clicked, this, &AdminWindow::exportCsv);
     bar->addWidget(exp);
@@ -189,7 +190,7 @@ void AdminWindow::showTab(int i) {
 // ---------------------------------------------------------------- usage log
 
 QWidget* AdminWindow::buildUsage() {
-    m_usage = table({"Start", "End", "Duration", "User", "Group", "Spectra", "Vacuum at sign-out", "Signal", "Ended",
+    m_usage = table({"Start", "End", "Duration", "User", "Group", "Spectra", "Vacuum at sign-out", "Check signal", "Sign-out",
                      "Notes / errors"});
     m_usage->setCursor(Qt::PointingHandCursor);
     m_usage->setToolTip("Click a session to see its log. Green: normal; orange: warnings; red: errors.");
@@ -237,7 +238,7 @@ void AdminWindow::reload() {
         for (const QString& p : r.problems) notes << "⚠ “" + p + "”";
         if (r.errors) notes << QStringLiteral("%1 error%2").arg(r.errors).arg(r.errors == 1 ? "" : "s");
         for (const QString& n : r.notes) notes << n.left(1).toUpper() + n.mid(1);
-        const QString ended = !r.ended.isEmpty() ? r.ended : r.log == m_hooks.currentLog ? QStringLiteral("signed in")
+        const QString ended = !r.ended.isEmpty() ? r.ended : r.log == m_hooks.currentLog ? QStringLiteral("still signed in")
                                                                                        : QStringLiteral("not signed out");
         const bool vented = r.vacuum.contains("vent");
         const int level = r.level();
@@ -264,6 +265,7 @@ void AdminWindow::reload() {
     m_usage->sortItems(0, Qt::DescendingOrder);
     filterUsage();
     // problems: one row per note, newest first
+    m_problems->findChild<QLabel*>("noProblems")->setVisible(m_problemRows.isEmpty());
     m_problems->setRowCount(0);
     int n = 0;
     QVector<UsageRow> expanded;
@@ -301,7 +303,7 @@ void AdminWindow::filterUsage() {
         m_usage->setRowHidden(i, !show);
         if (show) ++n, minutes += r.minutes();
     }
-    m_usageTotal->setText(QStringLiteral("%1 session%2 · %3 h:mm in total").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
+    m_usageTotal->setText(QStringLiteral("%1 session%2 · %3 signed in").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
 }
 
 void AdminWindow::openSession(const UsageRow& r) {
@@ -334,7 +336,7 @@ void AdminWindow::openSession(const UsageRow& r) {
     auto* text = new QPlainTextEdit;
     text->setObjectName("trafficLog");
     text->setReadOnly(true);
-    text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    text->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     v->addWidget(text, 1);
     const QVector<QJsonObject> ev = usage::readSession(m_session->dataRoot(), r.log);
     int nWarn = 0, nErr = 0;
@@ -397,7 +399,7 @@ void AdminWindow::exportCsv() {
     QFile out(f);
     const QByteArray b = usage::toCsv(usage::read(m_session->dataRoot()));
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(b) != b.size())
-        QMessageBox::warning(this, "Export CSV", "Can't write " + f);
+        QMessageBox::warning(this, "Export usage log", "Not saved: " + f);
 }
 
 // ---------------------------------------------------------------- users
@@ -414,12 +416,15 @@ QWidget* AdminWindow::buildUsers() {
     auto* merge = button("Merge into…");
     m_retire = button("Retire");
     auto* open = button("Open folder");
+    open->setProperty("command", "admin.open-user-folder");   // (which page is in front changes the order of the controls)
     for (QPushButton* b : {add, ren, grp, merge, m_retire, open}) row->addWidget(b);
     row->addStretch(1);
     m_showRetired = new QCheckBox("Show retired users");
     row->addWidget(m_showRetired);
     v->addLayout(row);
+    // (names given here: which page is in front changes the order of the controls)
     m_users = table({"Name", "Group", "Folder", "Sessions", "Last used", "Also known as"});
+    m_users->setProperty("command", "admin.user-table");
     v->addWidget(m_users, 1);
     auto* note = new QLabel("Renaming keeps the folder. Merging moves the files of the first user into the folder of the "
                             "second. Retired users are hidden from the sign-in list; their files stay.");
@@ -556,6 +561,10 @@ QWidget* AdminWindow::buildProblems() {
     connect(m_problems, &QTableWidget::cellClicked, this, [this](int r) {
         if (r >= 0 && r < m_problemRows.size()) openSession(m_problemRows[r]);
     });
+    auto* none = new QLabel("No problems.", m_problems);
+    none->setObjectName("noProblems");
+    none->setProperty("role", "muted");
+    none->move(12, 48);
     return m_problems;
 }
 
@@ -634,6 +643,7 @@ QWidget* AdminWindow::buildLabMethods() {
     imp->setToolTip("Experiment files (.xpm) as lab methods, one per file");
     auto* del = button("Delete…");
     auto* open = button("Open folder");
+    open->setProperty("command", "admin.open-method-folder");   // (which page is in front changes the order of the controls)
     row->addWidget(save);
     row->addWidget(imp);
     row->addWidget(del);
@@ -641,6 +651,7 @@ QWidget* AdminWindow::buildLabMethods() {
     row->addStretch(1);
     v->addLayout(row);
     m_methods = table({"Name", "Settings", "Saved", "Note"});
+    m_methods->setProperty("command", "admin.lab-method-table");
     v->addWidget(m_methods, 1);
     auto* note = new QLabel("Lab methods are listed for every user under Method in the side panel. Users can load them "
                             "and save copies in their own folder.");

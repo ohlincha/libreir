@@ -16,6 +16,12 @@ public:
     // An x range of its own, centre ± half, until the user zooms (again: also after that); showing all is a zoom, too.
     void setBare(bool on) { m_bare = on; }   // no axes while there is nothing to show
     void follow(double centre, double half, bool again = false);
+    // the ranges shown (left, right: x; top, bottom: y; low to high), and other ones, as with the mouse
+    QRectF shown() const { return QRectF(QPointF(qMin(m_x0, m_x1), m_y0), QPointF(qMax(m_x0, m_x1), m_y1)); }
+    const ir::Spectrum& spectrum() const { return m_main; }
+    void showX(double from, double to) { setX(from, to); }
+    void showY(double from, double to) { m_y0 = from, m_y1 = to, m_zoomY = true; update(); }
+    void showAll();
     void setPlaceholder(const QString& text);
     void setShowLambdaMax(bool on);
     // A series of spectra: drawn oldest first in the given colours (red → blue), the main spectrum on top.
@@ -71,7 +77,6 @@ private:
     double fromPy(double py) const;
     void zoomX(double centre, double factor);   // factor < 1 zooms in
     void setX(double a, double b);
-    void showAll();
     QVector<QPair<double, double>> m_cut;
     QVector<ir::Spectrum> m_overlay;
     QVector<QColor> m_overlayColours, m_markerColours;

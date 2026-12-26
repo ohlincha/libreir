@@ -1,4 +1,5 @@
 #include "gui/mainwindow.h"
+#include "gui/windowcommands.h"
 #include "gui/checkview.h"
 #include "gui/healthdialog.h"
 #include "gui/instrumentmenu.h"
@@ -131,9 +132,12 @@ static QString jobWords(const QString& job, bool noun) {
     return job;
 }
 static QString human(double s) {
-    if (s < 90) return QStringLiteral("%1 s").arg(int(std::round(s)));
-    return QStringLiteral("%1 min %2 s").arg(int(s) / 60).arg(int(s) % 60);
+    const int t = int(std::round(s));
+    if (t < 90) return QStringLiteral("%1 s").arg(t);
+    if (t < 3600) return QStringLiteral("%1 min %2 s").arg(t / 60).arg(t % 60);
+    return QStringLiteral("%1 h %2 min").arg((t + 30) / 3600).arg((t + 30) / 60 % 60);
 }
+static QString ageWords(int min) { return min < 60 ? QStringLiteral("%1 min").arg(min) : QStringLiteral("%1 h %2 min").arg(min / 60).arg(min % 60); }
 
 // ---------------------------------------------------------------- the window
 
@@ -148,18 +152,19 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     QString e;
     m_serverInfo = m_api.listen(serverName, &e) ? "Agent API: " + serverName : "Agent API off: " + e;
 
+    const auto part = [](QWidget* w, const char* name) { w->setProperty("commandPage", name); return w; };   // for WindowCommands
     auto* root = new QWidget;
     root->setObjectName("root");
     auto* v = new QVBoxLayout(root);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
-    v->addWidget(buildHeader());
+    v->addWidget(part(buildHeader(), "window"));
     auto* body = new QHBoxLayout;
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
-    QWidget* right = buildPanel();
-    body->addWidget(buildLeftPanel());
-    body->addWidget(buildCentre(), 1);
+    QWidget* right = part(buildPanel(), "panel");
+    body->addWidget(part(buildLeftPanel(), "left"));
+    body->addWidget(part(buildCentre(), "spectrum"), 1);
     body->addWidget(right);
     v->addLayout(body, 1);
     // the comms bar: the last exchanges with the instrument, always in view (the whole log: Instrument > Traffic log)
@@ -180,6 +185,7 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     m_main = root;
     m_session.setSimTimeScale(0.05);   // the simulators run 20x faster than the benches (a background in seconds)
     m_login = new LoginPage;
+    part(m_login, "signin");
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_login);
     m_stack->addWidget(m_main);
@@ -254,6 +260,13 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
         wv->addWidget(stay);
         connect(m_warn, &QDialog::finished, this, [this] { m_lastInput = QDateTime::currentDateTime(); });
     }
+    m_commands = new WindowCommands(this);
+    m_api.setWindow([this](const QJsonObject& q, const std::function<void(const QJsonObject&)>& reply) {
+        if (!WindowCommands::isGeneral(q["cmd"].toString())) return false;
+        m_commands->run(q, reply);
+        return true;
+    });
+    m_session.setGuard([this](const QJsonObject& q) { return outsideRefusal(q); });
     resize(1400, 860);
     refresh();
     showSpectra();
@@ -322,10 +335,12 @@ QWidget* MainWindow::buildHeader() {
     m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
     m_instBox->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
-    m_instBox->restore(m_settings->value(QStringLiteral("gui/instrument_menu")).toString());
+    if (!m_instBox->restore(m_settings->value(QStringLiteral("gui/instrument_menu")).toString()))   // first start, or "files"
+        m_instBox->restore(m_settings->value(QStringLiteral("gui/instrument")).toString().section(':', 0, 0));   // of an older version
     row->addWidget(m_instBox);
     m_connectBtn = new QPushButton("Connect");
     m_connectBtn->setObjectName("connectBtn");
+    m_connectBtn->setProperty("command", "window.connect");   // (its caption changes to Disconnect)
     m_connectBtn->setCursor(Qt::PointingHandCursor);
     m_connectBtn->setMinimumWidth(110);
     connect(m_connectBtn, &QPushButton::clicked, this, &MainWindow::connectDialog);
@@ -348,7 +363,7 @@ QWidget* MainWindow::buildHeader() {
     pl->addWidget(m_pillName);
     pl->addWidget(m_pillModel);
     row->addWidget(pill);
-    m_simBanner = new QLabel("SIMULATOR");
+    m_simBanner = new QLabel("PRACTICE RUN");
     m_simBanner->setObjectName("simBanner");
     m_simBanner->setToolTip("Simulated spectra, not measurements.");
     m_simBanner->hide();
@@ -1064,7 +1079,7 @@ QWidget* MainWindow::buildLeftPanel() {
         connect(m_simModel, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
             if (m_session.isActive()) return refresh();
             m_settings->setValue("gui/simulator", m_simModel->currentData().toString());
-            if (!m_instBox->simulator()) return;
+            if (!m_instBox->practice()) return;
             const QScopedValueRollback<bool> switching(m_switching, true);
             if (m_session.isConnected()) run({{"cmd", "disconnect"}});
             connectSimulator();
@@ -1241,10 +1256,18 @@ void MainWindow::buildMenus() {
     help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); })
         ->setObjectName("methodsHelp");
     help->addSeparator();
+    m_practiceAct = help->addAction("&Practice run", this, [this](bool on) { setPractice(on); });
+    m_practiceAct->setCheckable(true);
+    m_practiceAct->setObjectName("practiceRun");
+    m_practiceAct->setToolTip("The simulator instead of the spectrometer");
+    m_userOnly << m_practiceAct;
     help->addAction("Network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
     help->addAction("Selene test…", this, &MainWindow::seleneTestDialog);
     help->addAction("About LibreIR", this, [this] {
-        QMessageBox::about(this, "About LibreIR",
+        QMessageBox box(this);                       // (QMessageBox::about does not wait on macOS)
+        box.setWindowTitle("About LibreIR"), box.setProperty("title", "About LibreIR");
+        box.setIconPixmap(windowIcon().pixmap(64));
+        box.setText(
                            "<b>LibreIR " LIBREIR_VERSION "</b><br>Open software for FTIR spectrometers."
                            "<br><br>Author: <b>C. André Ohlin</b>, Umeå University<br>"
                            "<a href='https://github.com/ohlincha/libreir'>github.com/ohlincha/libreir</a><br><br>"
@@ -1252,6 +1275,7 @@ void MainWindow::buildMenus() {
                            "Tested with: Harry (connection, background, sample, vacuum), " + ir::alfie::kName + " (connection, background, sample, polystyrene check). Sally (link adapter), Selene: simulator only.<br><br>"
                            "Scripts and agents can control this session: <tt>LibreIRCLI --remote state</tt> (see AGENTS.md)."
                            "<br><br>" + m_serverInfo);
+        box.exec();
     });
 }
 
@@ -1267,7 +1291,7 @@ void MainWindow::seleneTestDialog() {
     intro->setWordWrap(true);
     v->addWidget(intro);
     auto* f = new QFormLayout;
-    const bool simNow = m_instBox->simulator() && simulatorHost() == "selene-sim";
+    const bool simNow = m_instBox->practice() && simulatorHost() == "selene-sim";
     auto* host = new QLineEdit(simNow ? QStringLiteral("selene-sim") : m_settings->value("selene/host", "10.10.0.1").toString());
     host->setToolTip("Selene's network address (selene-sim: the simulator)");
     f->addRow("Selene at", host);
@@ -1489,13 +1513,11 @@ void MainWindow::vacuumMenu(QMenu* m) {
 }
 
 QString MainWindow::notConnectedText() const {
-    if (m_instBox->simulator()) return QStringLiteral("Connecting…");
-    return m_instBox->filesOnly() ? QStringLiteral("Open a file, or choose a spectrometer or the simulator at the top left.")
-                                  : QStringLiteral("Not connected. Press Connect.");
+    return m_session.isActive() ? QStringLiteral("Connecting…") : QStringLiteral("Not connected. Press Connect, or open a file.");
 }
 
 QString MainWindow::instrumentName() const {
-    const QString inst = m_settings->value("gui/instrument").toString();
+    const QString inst = m_instBox->key();
     if (inst == ir::alfie::kKey) return ir::alfie::kName;
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
@@ -1530,16 +1552,25 @@ bool MainWindow::instrumentFilesDialog() {
     return true;
 }
 
-// The instrument menu: files only and an instrument just end the connection there is (Connect connects), the simulator
-// starts at once. Refused while a job runs (refresh() disables the menu then).
+// Another instrument just ends the connection there is (Connect connects). Refused while a job runs (refresh() disables the menu then).
 bool MainWindow::onInstrumentChosen(const QString& to) {
     if (m_session.isActive()) return false;
     const QScopedValueRollback<bool> switching(m_switching, true);   // (the disconnect refreshes the window too)
     if (m_session.isConnected()) run({{"cmd", "disconnect"}});
-    if (to == InstrumentMenu::simulatorKey()) connectSimulator();
-    else if (to != InstrumentMenu::filesKey()) m_settings->setValue("gui/instrument", to);
-    refresh();
+    m_settings->setValue("gui/instrument", to);
+    QTimer::singleShot(0, this, &MainWindow::refresh);   // when the menu has changed
     return true;
+}
+
+// Help > Practice run: the simulator instead of the spectrometer, with the same steps. It connects at once.
+void MainWindow::setPractice(bool on) {
+    if (on != m_instBox->practice() && !m_session.isActive()) {
+        const QScopedValueRollback<bool> switching(m_switching, true);
+        if (m_session.isConnected()) run({{"cmd", "disconnect"}});
+        if (on) connectSimulator();
+        else m_instBox->endPractice();
+    }
+    refresh();
 }
 
 // which spectrometer the simulator plays (left panel, Simulator)
@@ -1550,6 +1581,7 @@ QString MainWindow::simulatorHost() const {
 
 void MainWindow::connectSimulator() {
     const QString host = simulatorHost();
+    m_instBox->startPractice(host == "sim" ? QStringLiteral("harry") : host.section('-', 0, 0));
     run({{"cmd", "connect"}, {"host", host}});
 }
 
@@ -1568,7 +1600,7 @@ void MainWindow::connectDialog() {
         }
         return;
     }
-    if (m_instBox->filesOnly() || m_instBox->simulator()) return;
+    if (m_instBox->practice()) return connectSimulator();
     const QString inst = m_instBox->key();
     if (inst == "sally") {   // the board's files from the instrument's original software, then the link
         if (m_session.sallyFiles().isEmpty() && !instrumentFilesDialog()) return;
@@ -1762,7 +1794,7 @@ void MainWindow::advancedDialog() {
     mine->addRow(section("Measurement"));
     mine->addRow("Detector", combo("detector", "DTC", "The detector; MCT detectors need liquid nitrogen"));
     mine->addRow("Delay before measuring", spin("delay_measure", 0, 600, 0, " s", "Wait before the measurement starts"));
-    mine->addRow("Repeat the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
+    mine->addRow("Measure the sample", spin("repeat", 1, 100, 0, " ×", "Measure the sample this many times, each saved as its own file"));
     mine->addRow("Delay between repeats", spin("repeat_delay", 0, 3600, 0, " s", "Wait between repeated measurements"));
     // the spectrum's calculation from the interferogram (on this computer; the last background and sample, and an
     // opened spectrometer file, are computed again when these change)
@@ -1914,7 +1946,30 @@ QJsonObject MainWindow::run(QJsonObject request, bool showError) {
     return r;
 }
 
+// Who was signed in from outside is not at the spectrometer: nothing is started, moved or vented there. Stop and Abort always work.
+QString MainWindow::outsideRefusal(const QJsonObject& r) {
+    const QString cmd = r["cmd"].toString().toLower();
+    if (m_signedIn && !m_signedInFromOutside) return {};
+    static const QStringList moves{"background", "measure", "check_signal", "vacuum", "film_check", "microscope", "direct"};
+    const QString no = m_signedIn ? QStringLiteral("Signed in from outside: only the practice run. Sign in at the window to use a spectrometer.")
+                                  : QStringLiteral("Nobody is signed in. Sign in at the window to use a spectrometer.");
+    if (cmd == "connect") {
+        const QString host = r["host"].toString();
+        // (the exact names: a computer may be called "something-sim". LIBREIR_DEMO_HOST: the pictures, before anybody signs in.)
+        if (QStringList{"sim", "sally-sim", "selene-sim", "alfie-sim"}.contains(host)) return {};
+        return !m_signedIn && !host.isEmpty() && host == qEnvironmentVariable("LIBREIR_DEMO_HOST") ? QString() : no;
+    }
+    if (cmd == "stage") {   // (a real stage may be there with a simulated bench)
+        if (r.contains("disconnect")) return {};
+        const bool real = r.contains("connect") ? r["connect"].toString() != "sim" : m_session.stageIsReal();
+        return real || (m_session.isConnected() && !m_session.simulated()) ? no : QString();
+    }
+    const bool selfTest = cmd == "health" && r["check"].toBool();
+    return (moves.contains(cmd) || selfTest) && m_session.isConnected() && !m_session.simulated() ? no : QString();
+}
+
 void MainWindow::message(const QString& text, bool error) {
+    if (error && !text.isEmpty()) ++m_errorCount;
     m_message->setText(text);
     m_message->setProperty("role", error ? "warn" : "muted");
     repolish(m_message);
@@ -2001,12 +2056,11 @@ void MainWindow::refresh() {
     // instrument and Connect
     const bool simulated = connected && st["simulated"].toBool();
     const bool connecting = busy && job == "connect";
-    {   // the menu shows what is connected (also from the local API); a simulator that has gone is files only again
+    {   // the menu shows what is connected (also from the local API)
         const QString kind = st["instrument"].toString();
-        const QString shown = connected ? (simulated ? InstrumentMenu::simulatorKey()
-                                                     : kind == "sally" || kind == "selene" || kind == ir::alfie::kKey ? kind : QStringLiteral("harry"))
-                              : m_instBox->simulator() && !busy && !m_switching ? InstrumentMenu::filesKey() : m_instBox->key();
-        if (shown != m_instBox->key()) m_instBox->select(shown);
+        const QString shown = kind == "sally" || kind == "selene" || kind == ir::alfie::kKey ? kind : QStringLiteral("harry");
+        if (simulated) m_instBox->startPractice(shown);
+        else if (connected && (m_instBox->practice() || shown != m_instBox->key())) m_instBox->select(shown);
         if (simulated) {
             QSignalBlocker b(m_simModel);
             m_simModel->setCurrentIndex(std::max(0, m_simModel->findData(kind.isEmpty() || kind == "harry" ? QStringLiteral("sim") : kind + "-sim")));
@@ -2019,17 +2073,19 @@ void MainWindow::refresh() {
             if (m_session.isConnected()) run({{"cmd", "disconnect"}});
             else refresh();
         });
-    m_instBox->setEnabled(!busy && !m_disconnectWhenIdle);
+    m_instBox->setEnabled(!busy && !m_disconnectWhenIdle && !m_instBox->practice());
+    m_instBox->setToolTip(m_instBox->practice() ? QStringLiteral("Practice run: this spectrometer is simulated (Help > Practice run ends it)")
+                                                : QStringLiteral("The spectrometer to connect to"));
+    m_practiceAct->setChecked(m_instBox->practice());
+    m_practiceAct->setEnabled(!busy && !m_disconnectWhenIdle);
     if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)
                          : bench["state"].toString() == "IDL"
-                             ? (st["health"].toObject()["level"].toString() == "red" ? QStringLiteral("idle") : QStringLiteral("ready"))
+                             ? (st["health"].toObject()["level"].toString() == "red" ? QStringLiteral("fault") : QStringLiteral("ready"))
                              : bench["state"].toString().toLower();
     m_pillModel->setText(connected && !simulated && !id["serial"].toString().isEmpty() ? "SN " + id["serial"].toString() + " · " + what : what);
     m_pillModel->setVisible(!what.isEmpty());
-    m_connectBtn->setVisible(!m_instBox->filesOnly() && !m_instBox->simulator());   // files and the simulator have nothing to connect
-    m_pillName->parentWidget()->setVisible(!m_instBox->filesOnly() || connecting);
     m_connectBtn->setText(connecting ? QStringLiteral("Connecting…") : connected ? QStringLiteral("Disconnect") : QStringLiteral("Connect"));
     m_connectBtn->setEnabled(!connecting && !m_disconnectWhenIdle);
     m_connectBtn->setToolTip(connected ? QStringLiteral("Disconnect from the spectrometer") : QStringLiteral("Connect to the selected spectrometer"));
@@ -2042,7 +2098,7 @@ void MainWindow::refresh() {
         m_connectBtn->setProperty("connected", connected);
         repolish(m_connectBtn);
     }
-    m_simBanner->setVisible(simulated);
+    m_simBanner->setVisible(m_instBox->practice());
     setWindowTitle(simulated ? QStringLiteral("LibreIR — SIMULATOR") : QStringLiteral("LibreIR"));
     m_dot->setColor(connected ? healthColor(health) : connecting ? th.accent : th.faint);
     // vacuum
@@ -2071,7 +2127,7 @@ void MainWindow::refresh() {
     QString bgText = "none yet";
     if (bg["valid"].toBool()) {
         const double age = bg["age_min"].toDouble();
-        bgText = esc(bg["name"].toString()) + ", " + (age < 1 ? QStringLiteral("just now") : QStringLiteral("%1 min ago").arg(int(age)));
+        bgText = esc(bg["name"].toString()) + ", " + (age < 1 ? QStringLiteral("just now") : ageWords(int(age)) + " ago");
         if (!bg["matches_settings"].toBool()) bgText += QStringLiteral(" <span style='color:%1'>· settings changed</span>").arg(th.accentHover.name());
     }
     if (const QString part = bg["coverage"].toString(); bg["valid"].toBool() && !part.isEmpty())
@@ -2082,13 +2138,13 @@ void MainWindow::refresh() {
     m_bgState->setText(!elsewhere.isEmpty() ? QStringLiteral("<span style='color:%1'>The background was measured on %2: measure a new background.</span>")
                                                   .arg(th.accentHover.name(), esc(elsewhere))
                        : !bg["valid"].toBool() ? QStringLiteral("No background yet: measure the empty beam.")
-                       : bg["matches_settings"].toBool() ? "Current: <b>" + bgText + "</b>"
+                       : bg["matches_settings"].toBool() ? "Background: <b>" + bgText + "</b>"
                        : QStringLiteral("<span style='color:%1'>The settings changed: measure a new background.</span>").arg(th.accentHover.name()));
     // buttons
     const bool bgOk = bg["valid"].toBool() && bg["matches_settings"].toBool();
     m_measure->setEnabled(connected && !busy && bgOk);
     m_measure->setText(busy && job == "measure" ? QStringLiteral("Measuring…") : QStringLiteral("Measure"));
-    m_measure->setToolTip(!connected ? (m_instBox->filesOnly() ? QStringLiteral("Choose a spectrometer or the simulator at the top left") : QStringLiteral("Connect first")) : !bgOk ? QStringLiteral("Measure a background first")
+    m_measure->setToolTip(!connected ? (QStringLiteral("Connect first")) : !bgOk ? QStringLiteral("Measure a background first")
                                                                               : QStringLiteral("Measure the sample"));
     m_newBg->setEnabled(connected && !busy);
     m_stop->setEnabled(busy && (job == "measure" || job == "background" || job == "check_signal" || job == "film_check"));
@@ -2184,8 +2240,7 @@ void MainWindow::refresh() {
     if (!m_low->hasFocus()) m_low->setValue(s["low"].toDouble(400));
     if (!m_high->hasFocus()) m_high->setValue(s["high"].toDouble(4000));
     const double secs = ScanSettings::fromJson(s, ScanSettings()).estimateSeconds();
-    m_estimate->setText(QStringLiteral("Takes about %1").arg(human(secs)) +
-                        (s["repeat"].toInt() > 1 ? QStringLiteral(" (each of %1)").arg(s["repeat"].toInt()) : QString()));
+    m_estimate->setText(QStringLiteral("Measuring time: ") + (s["repeat"].toInt() > 1 ? QStringLiteral("%1 × ").arg(s["repeat"].toInt()) : QStringLiteral("about ")) + human(secs));
     m_ordA->setChecked(st["ordinate"].toString() == "A");
     m_ordT->setChecked(st["ordinate"].toString() == "%T");
     {
@@ -2268,7 +2323,7 @@ void MainWindow::refresh() {
     m_progress->setValue(pr["done"].toInt());
     if (busy && pr["total"].toInt() > 0)
         m_readout->setText(QStringLiteral("scan %1 of %2").arg(pr["done"].toInt()).arg(pr["total"].toInt()) +
-                           (pr["runs"].toInt() > 1 ? QStringLiteral(" · run %1 of %2").arg(pr["run"].toInt()).arg(pr["runs"].toInt())
+                           (pr["runs"].toInt() > 1 ? QStringLiteral(" · repeat %1 of %2").arg(pr["run"].toInt()).arg(pr["runs"].toInt())
                                                    : QString()));
     m_sampleNo->setText("");
     if (!m_sample->hasFocus() && m_sample->text() != st["sample_name"].toString()) m_sample->setText(st["sample_name"].toString());
@@ -2471,6 +2526,7 @@ void MainWindow::signIn(const User& user, bool admin) {
     if (m_signedIn) return;   // (signing out was refused: a measurement or a dialog)
     m_user = user;
     m_signedIn = true;
+    m_signedInFromOutside = m_commands->running() || m_login->fromOutside();
     const QString slug = admin ? QStringLiteral("admin") : user.slug;
     const bool resumed = !m_resumeSlug.isEmpty() && m_resumeSlug == slug;
     if (!resumed && !m_resumeSlug.isEmpty()) {   // another user after an automatic sign-out: nothing of the last one's
@@ -2690,6 +2746,7 @@ bool MainWindow::eventFilter(QObject* o, QEvent* e) {
     case QEvent::KeyPress:
     case QEvent::Wheel:
     case QEvent::MouseMove:
+        if (m_commands && m_commands->isOwn(e)) break;   // nobody is there
         if (m_warn && m_recorder && !m_warn->isVisible()) {   // the warning is answered with its button
             const QDateTime now = QDateTime::currentDateTime();
             if (m_lastInput.msecsTo(now) > 1000) {

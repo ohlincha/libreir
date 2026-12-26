@@ -394,6 +394,7 @@ QJsonObject Session::state() const {
 QJsonObject Session::handle(const QJsonObject& r) {
     const QString cmd = r["cmd"].toString().toLower();
     if (cmd == "help") return ok({{"commands", commandHelp()}});
+    if (const QString why = m_guard ? m_guard(r) : QString(); !why.isEmpty()) return err(why);
     if (cmd == "state" || cmd == "status") return ok({{"state", state()}});
     if (cmd == "connect") return cmdConnect(r);
     if (cmd == "disconnect") {
@@ -1506,6 +1507,11 @@ QJsonObject Session::stageState(bool read) {
     o["travel"] = QJsonObject{{"x", QJsonArray{c.minX, c.maxX}}, {"y", QJsonArray{c.minY, c.maxY}}};
     o["um_per_step"] = c.umPerStep();
     return o;
+}
+
+bool Session::stageIsReal() {
+    QMutexLocker l(&m_stageMutex);
+    return m_stage && !m_stage->simulated();
 }
 
 QJsonObject Session::cmdStage(const QJsonObject& r) {
