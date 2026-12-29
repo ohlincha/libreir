@@ -414,6 +414,8 @@ QJsonObject Session::handle(const QJsonObject& r) {
         QMetaObject::invokeMethod(m_workerObj, [this] {
             QMutexLocker l(&m_mutex);
             m_driver.reset();
+            m_benchLock.reset();
+            m_benchLockKey.clear();
             m_connected = false;
             m_direct = {};
         }, Qt::BlockingQueuedConnection);
@@ -683,6 +685,13 @@ static bool sameLength(Spectrum* a, QByteArray* aFile, double aLow, double aHigh
     return true;
 }
 
+// The bench a host names, for the lock: its address without the kind ("alfie@10.10.0.1" and "10.10.0.1" are one bench)
+static QString benchLockKey(const QString& host) {
+    QString a = host.section('@', -1).trimmed().toLower();
+    a.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]")), QStringLiteral("_"));
+    return a;
+}
+
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
@@ -690,6 +699,23 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     const double scale = r["time_scale"].toDouble(m_simScale);
     const QString files = r.contains("files") ? r["files"].toString() : m_sallyFiles;
     startJob("connect", [this, host, sim, scale, files](QString* e) {
+        // One LibreIR per real bench on this computer: a second program (a window, the command line) is refused while one is
+        // connected, so that two never drive the same bench. A program that ended without disconnecting leaves no lock behind.
+        std::unique_ptr<QLockFile> lock;
+        const QString key = sim ? QString() : benchLockKey(host);
+        if (!key.isEmpty() && key != m_benchLockKey) {
+            lock = std::make_unique<QLockFile>(QDir::tempPath() + "/libreir-bench-" + key + ".lock");
+            lock->setStaleLockTime(0);
+            if (!lock->tryLock(200)) {
+                qint64 pid = 0;
+                QString hostName, app;
+                lock->getLockInfo(&pid, &hostName, &app);
+                *e = QStringLiteral("another LibreIR on this computer is connected to this spectrometer (%1, process %2). Disconnect it first, "
+                                    "or drive that one with --remote").arg(app.isEmpty() ? QStringLiteral("LibreIR") : app).arg(pid);
+                return false;
+            }
+        }
+        QString used = host;
         std::unique_ptr<Bench> drv = makeBench(host, scale, &m_log, files, e);
         if (!drv) return false;
         QDir().mkpath(m_root);
@@ -697,8 +723,28 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         QJsonObject id;
         m_log.note("connecting to " + drv->describe());
         if (!drv->connectBench(&id, e)) {
-            savePages(*drv, e);
-            return false;
+            // A bare address answers as Harry or as Alfie (both sit at 10.10.0.1): the bench's own pages say which.
+            // Harry's check only read opuslinks.htm, so nothing was sent to the bench before Alfie's is tried.
+            const bool bare = !sim && !host.contains('@') && !host.startsWith("sally", Qt::CaseInsensitive);
+            std::unique_ptr<Bench> other;
+            QJsonObject otherId;
+            QString otherError;
+            if (bare && e->contains(QLatin1String("does not answer as the expected spectrometer"))) {
+                other = makeBench(alfie::kKey + "@" + host, scale, &m_log, files, &otherError);
+                if (other) {
+                    other->setMemory(m_root + "/unfinished-runs.txt");
+                    m_log.note("not Harry; connecting to " + other->describe());
+                    if (!other->connectBench(&otherId, &otherError)) other.reset();
+                }
+            }
+            if (!other) {
+                savePages(*drv, e);
+                return false;
+            }
+            drv = std::move(other);
+            id = otherId;
+            e->clear();
+            used = alfie::kKey + "@" + host;
         }
         BenchStatus st;
         drv->status(&st, e);
@@ -718,6 +764,10 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
             m_filePath = fp;
         }
         m_driver = std::move(drv);
+        if (lock || sim) {   // a new bench: the old one's lock goes, this one's is kept until the disconnect
+            m_benchLock = std::move(lock);
+            m_benchLockKey = key;
+        }
         m_simFault = QStringLiteral("none");
         setSimBlocked(false);
         setSimThick(false);
@@ -730,7 +780,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         m_wrongBench = false;
         m_status = st;
         m_statusTime = nowEpoch();
-        m_host = !sim ? host : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
+        m_host = !sim ? used : host.startsWith("sim") ? QStringLiteral("sim") : host.toLower();
         m_connected = true;
         m_vacSeen.clear();
         l.unlock();

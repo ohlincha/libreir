@@ -13,6 +13,7 @@
 #include "core/mclstage.h"
 
 #include <QJsonArray>
+#include <QLockFile>
 #include <QJsonObject>
 #include <QStringList>
 #include <QMutex>
@@ -147,6 +148,8 @@ private:
     QObject* m_workerObj = nullptr;
     QTimer* m_pollTimer = nullptr;
     std::unique_ptr<Bench> m_driver;   // Harry or Sally (or a simulator of either)
+    std::unique_ptr<QLockFile> m_benchLock;   // held while connected to a real bench: one LibreIR per bench on this computer
+    QString m_benchLockKey;
     QString m_sallyFiles;              // the folder with the owner's board files for Sally
     QString m_settingsKind = QStringLiteral("harry");   // the kind of bench m_settings' codes are for
     std::atomic_bool m_busy{false}, m_stop{false}, m_abort{false};

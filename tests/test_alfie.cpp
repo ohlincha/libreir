@@ -792,6 +792,58 @@ private slots:
         QVERIFY(!d.pages().value("opuslinks.htm").isEmpty());
     }
 
+    // a bare address: the bench's own first page says whether Harry or Alfie is there (both sit at 10.10.0.1)
+    void bareAddressFindsTheBench() {
+        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Alfie); s->setTimeScale(0.01); return s; }());
+        QStringList asked;
+        emu.onExchange = [&](const QJsonObject& o) { asked << o["request"].toString(); };
+        QString why;
+        QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setPollInterval(0);
+        const QString at = "127.0.0.1:" + QString::number(emu.port());
+        job(s, {{"cmd", "connect"}, {"host", at}});
+        QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
+        QCOMPARE(s.state()["instrument"].toString(), alfie::kKey);
+        QCOMPARE(s.state()["host"].toString(), alfie::kKey + "@" + at);
+        QVERIFY(asked.size() >= 2);
+        QCOMPARE(asked[0], QString("GET /opuslinks.htm HTTP/1.1"));   // Harry's check read one page, sent nothing
+        QCOMPARE(asked[1], QString("GET /opuslinks.htm HTTP/1.1"));
+        QVERIFY(s.handle({{"cmd", "disconnect"}})["ok"].toBool());
+        // Harry at a bare address stays Harry
+        HttpEmulator harry(std::make_shared<HarrySimulator>(M::Harry));
+        QVERIFY2(harry.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+        job(s, {{"cmd", "connect"}, {"host", "127.0.0.1:" + QString::number(harry.port())}});
+        QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
+        QCOMPARE(s.state()["instrument"].toString(), QString("harry"));
+    }
+
+    // one LibreIR per bench on this computer: a second program is refused until the first disconnects
+    void oneProgramPerBench() {
+        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Alfie); s->setTimeScale(0.01); return s; }());
+        QString why;
+        QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+        QTemporaryDir dir;
+        Session a(dir.path()), b(dir.path());
+        a.setPollInterval(0), b.setPollInterval(0);
+        const QString at = "127.0.0.1:" + QString::number(emu.port());
+        job(a, {{"cmd", "connect"}, {"host", alfie::kKey + "@" + at}});
+        QVERIFY(a.isConnected());
+        int before = 0;
+        emu.onExchange = [&](const QJsonObject&) { ++before; };
+        QVERIFY(b.handle({{"cmd", "connect"}, {"host", at}})["ok"].toBool());   // the same bench, named without its kind
+        QVERIFY(b.waitIdle(30000));
+        QVERIFY(!b.isConnected());
+        QVERIFY2(b.state()["last_error"].toString().contains("another LibreIR on this computer"), qPrintable(b.state()["last_error"].toString()));
+        QCOMPARE(before, 0);   // refused before anything was asked
+        job(a, {{"cmd", "connect"}, {"host", alfie::kKey + "@" + at}});   // the first may connect again
+        QVERIFY(a.isConnected());
+        QVERIFY(a.handle({{"cmd", "disconnect"}})["ok"].toBool());
+        job(b, {{"cmd", "connect"}, {"host", at}});
+        QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
+    }
+
     // what is sent is held against the connected bench's own list, not only LibreIR's
     void againstItsOwnList() {
         auto listed = alfie::values(alfie::simStaticPage("/cfg.htm", "none", {}));
