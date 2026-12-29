@@ -842,6 +842,22 @@ private slots:
         QVERIFY(a.handle({{"cmd", "disconnect"}})["ok"].toBool());
         job(b, {{"cmd", "connect"}, {"host", at}});
         QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
+        QVERIFY(b.handle({{"cmd", "disconnect"}})["ok"].toBool());
+#ifndef Q_OS_WIN
+        // a lock file left empty by a crash (no owner in it) does not block for good
+        const QString left = "/tmp/libreir-bench-127.0.0.1_" + QString::number(emu.port()) + ".lock";
+        {
+            QFile f(left);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.close();
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QDateTime::currentDateTime().addSecs(-120), QFileDevice::FileModificationTime));
+        }
+        job(b, {{"cmd", "connect"}, {"host", at}});
+        QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
+        QVERIFY(b.handle({{"cmd", "disconnect"}})["ok"].toBool());
+        QVERIFY(!QFile::exists(left));
+#endif
     }
 
     // what is sent is held against the connected bench's own list, not only LibreIR's

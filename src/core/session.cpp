@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDate>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -685,11 +686,27 @@ static bool sameLength(Spectrum* a, QByteArray* aFile, double aLow, double aHigh
     return true;
 }
 
-// The bench a host names, for the lock: its address without the kind ("alfie@10.10.0.1" and "10.10.0.1" are one bench)
+// The bench a host names, for the lock: address and port as the transport reads them, without the kind
+// ("alfie@10.10.0.1", "10.10.0.1" and "10.10.0.1:80" are one bench)
 static QString benchLockKey(const QString& host) {
-    QString a = host.section('@', -1).trimmed().toLower();
-    a.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]")), QStringLiteral("_"));
-    return a;
+    const QString a = host.section('@', -1).trimmed().toLower();
+    if (a.startsWith("sally")) return QStringLiteral("sally");
+    const int port = a.count(':') == 1 ? a.section(':', 1).toInt() : 0;
+    QString key = (port > 0 && port < 65536 ? a.section(':', 0, 0) : a) + "_" + QString::number(port > 0 && port < 65536 ? port : 80);
+    key.replace(QRegularExpression(QStringLiteral("[^a-z0-9._-]")), QStringLiteral("_"));
+    return key;
+}
+
+// One folder for the whole computer, whoever runs LibreIR and whatever TMPDIR says
+static QString benchLockFolder() {
+#ifdef Q_OS_WIN
+    const QString base = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"));
+    const QString dir = QDir::fromNativeSeparators(base) + "/LibreIR";
+#else
+    const QString dir = QStringLiteral("/tmp");
+#endif
+    QDir().mkpath(dir);
+    return dir;
 }
 
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
@@ -704,14 +721,26 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
         std::unique_ptr<QLockFile> lock;
         const QString key = sim ? QString() : benchLockKey(host);
         if (!key.isEmpty() && key != m_benchLockKey) {
-            lock = std::make_unique<QLockFile>(QDir::tempPath() + "/libreir-bench-" + key + ".lock");
-            lock->setStaleLockTime(0);
-            if (!lock->tryLock(200)) {
-                qint64 pid = 0;
-                QString hostName, app;
-                lock->getLockInfo(&pid, &hostName, &app);
-                *e = QStringLiteral("another LibreIR on this computer is connected to this spectrometer (%1, process %2). Disconnect it first, "
-                                    "or drive that one with --remote").arg(app.isEmpty() ? QStringLiteral("LibreIR") : app).arg(pid);
+            const QString path = benchLockFolder() + "/libreir-bench-" + key + ".lock";
+            lock = std::make_unique<QLockFile>(path);
+            lock->setStaleLockTime(0);   // a leftover counts as stale only when its process is gone, however long a run lasts
+            bool got = lock->tryLock(200);
+            qint64 pid = 0;
+            QString hostName, app;
+            if (!got && lock->error() == QLockFile::LockFailedError && !lock->getLockInfo(&pid, &hostName, &app)
+                && QFileInfo(path).lastModified().secsTo(QDateTime::currentDateTime()) > 30) {
+                lock->removeStaleLockFile();   // left half-written by a crash: no owner to be found
+                got = lock->tryLock(200);
+            }
+            if (!got) {
+                if (lock->error() == QLockFile::LockFailedError) {
+                    lock->getLockInfo(&pid, &hostName, &app);
+                    *e = QStringLiteral("another LibreIR on this computer is connected to this spectrometer (%1, process %2). Disconnect it "
+                                        "first, or drive that one with --remote").arg(app.isEmpty() ? QStringLiteral("LibreIR") : app).arg(pid);
+                } else {
+                    *e = "the lock file " + QDir::toNativeSeparators(path) + " cannot be written, so it is not known whether another "
+                         "LibreIR is connected to this spectrometer. Check the folder's permissions";
+                }
                 return false;
             }
         }
@@ -729,7 +758,7 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
             std::unique_ptr<Bench> other;
             QJsonObject otherId;
             QString otherError;
-            if (bare && e->contains(QLatin1String("does not answer as the expected spectrometer"))) {
+            if (bare && *e == QLatin1String("this address does not answer as the expected spectrometer")) {   // that one only: an HTTP error is not a wrong bench
                 other = makeBench(alfie::kKey + "@" + host, scale, &m_log, files, &otherError);
                 if (other) {
                     other->setMemory(m_root + "/unfinished-runs.txt");
