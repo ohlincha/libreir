@@ -5,7 +5,7 @@ Newest first. "The simulator" means LibreIR's own simulator of the bench.
 ## 0.11.4 (29 December 2026)
 
 - `LibreIRCLI ... --host 10.10.0.1` finds out by itself whether Harry or Alfie is at the address, as the window does; it assumed Harry. To tell them apart it reads the bench's first page only.
-- Only one LibreIR on a computer can be connected to a bench at a time. A second one (another window, or the command line beside the window) is refused before it sends anything, with what to do: disconnect the first, or drive it with `--remote`. Two programs could both send commands before, and a run could be disturbed.
+- Only one LibreIR on a computer can be connected to a bench at a time. A second one (another window, or the command line beside the window) is refused before it sends anything, with what to do: disconnect the first, or drive it with `--remote`. Two programs could both send commands before, and a run could be disturbed. The lock ends with the program, also after a crash.
 
 ## 0.11.3 (26 December 2026)
 
