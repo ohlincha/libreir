@@ -844,19 +844,17 @@ private slots:
         QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
         QVERIFY(b.handle({{"cmd", "disconnect"}})["ok"].toBool());
 #ifndef Q_OS_WIN
-        // a lock file left empty by a crash (no owner in it) does not block for good
+        // a lock file left behind by a crash (an empty one, or one naming a process that is gone) does not block
         const QString left = "/tmp/libreir-bench-127.0.0.1_" + QString::number(emu.port()) + ".lock";
-        {
+        for (const QByteArray& inside : {QByteArray(), QByteArray("999999999")}) {
             QFile f(left);
-            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(inside);
             f.close();
-            QVERIFY(f.open(QIODevice::ReadWrite));
-            QVERIFY(f.setFileTime(QDateTime::currentDateTime().addSecs(-120), QFileDevice::FileModificationTime));
+            job(b, {{"cmd", "connect"}, {"host", at}});
+            QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
+            QVERIFY(b.handle({{"cmd", "disconnect"}})["ok"].toBool());
         }
-        job(b, {{"cmd", "connect"}, {"host", at}});
-        QVERIFY2(b.isConnected(), qPrintable(b.state()["last_error"].toString()));
-        QVERIFY(b.handle({{"cmd", "disconnect"}})["ok"].toBool());
-        QVERIFY(!QFile::exists(left));
 #endif
     }
 

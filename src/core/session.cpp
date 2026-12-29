@@ -1,4 +1,5 @@
 #include "core/session.h"
+#include "core/benchlock.h"
 #include "core/alfiescan.h"
 #include "core/health.h"
 #include "core/filmcheck.h"
@@ -686,29 +687,6 @@ static bool sameLength(Spectrum* a, QByteArray* aFile, double aLow, double aHigh
     return true;
 }
 
-// The bench a host names, for the lock: address and port as the transport reads them, without the kind
-// ("alfie@10.10.0.1", "10.10.0.1" and "10.10.0.1:80" are one bench)
-static QString benchLockKey(const QString& host) {
-    const QString a = host.section('@', -1).trimmed().toLower();
-    if (a.startsWith("sally")) return QStringLiteral("sally");
-    const int port = a.count(':') == 1 ? a.section(':', 1).toInt() : 0;
-    QString key = (port > 0 && port < 65536 ? a.section(':', 0, 0) : a) + "_" + QString::number(port > 0 && port < 65536 ? port : 80);
-    key.replace(QRegularExpression(QStringLiteral("[^a-z0-9._-]")), QStringLiteral("_"));
-    return key;
-}
-
-// One folder for the whole computer, whoever runs LibreIR and whatever TMPDIR says
-static QString benchLockFolder() {
-#ifdef Q_OS_WIN
-    const QString base = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"));
-    const QString dir = QDir::fromNativeSeparators(base) + "/LibreIR";
-#else
-    const QString dir = QStringLiteral("/tmp");
-#endif
-    QDir().mkpath(dir);
-    return dir;
-}
-
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
@@ -718,29 +696,19 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     startJob("connect", [this, host, sim, scale, files](QString* e) {
         // One LibreIR per real bench on this computer: a second program (a window, the command line) is refused while one is
         // connected, so that two never drive the same bench. A program that ended without disconnecting leaves no lock behind.
-        std::unique_ptr<QLockFile> lock;
+        std::unique_ptr<BenchLock> lock;
         const QString key = sim ? QString() : benchLockKey(host);
         if (!key.isEmpty() && key != m_benchLockKey) {
             const QString path = benchLockFolder() + "/libreir-bench-" + key + ".lock";
-            lock = std::make_unique<QLockFile>(path);
-            lock->setStaleLockTime(0);   // a leftover counts as stale only when its process is gone, however long a run lasts
-            bool got = lock->tryLock(200);
-            qint64 pid = 0;
-            QString hostName, app;
-            if (!got && lock->error() == QLockFile::LockFailedError && !lock->getLockInfo(&pid, &hostName, &app)
-                && QFileInfo(path).lastModified().secsTo(QDateTime::currentDateTime()) > 30) {
-                lock->removeStaleLockFile();   // left half-written by a crash: no owner to be found
-                got = lock->tryLock(200);
-            }
-            if (!got) {
-                if (lock->error() == QLockFile::LockFailedError) {
-                    lock->getLockInfo(&pid, &hostName, &app);
-                    *e = QStringLiteral("another LibreIR on this computer is connected to this spectrometer (%1, process %2). Disconnect it "
-                                        "first, or drive that one with --remote").arg(app.isEmpty() ? QStringLiteral("LibreIR") : app).arg(pid);
-                } else {
-                    *e = "the lock file " + QDir::toNativeSeparators(path) + " cannot be written, so it is not known whether another "
-                         "LibreIR is connected to this spectrometer. Check the folder's permissions";
-                }
+            lock = std::make_unique<BenchLock>();
+            bool busy = false;
+            qint64 owner = 0;
+            QString why;
+            if (!lock->acquire(path, &busy, &owner, &why)) {
+                *e = busy ? QStringLiteral("another LibreIR on this computer is connected to this spectrometer%1. Disconnect it first, or "
+                                           "drive that one with --remote").arg(owner > 0 ? QStringLiteral(" (process %1)").arg(owner) : QString())
+                          : "the lock file " + QDir::toNativeSeparators(path) + " cannot be opened (" + why + "), so it is not known whether "
+                            "another LibreIR is connected to this spectrometer. Check the folder's permissions";
                 return false;
             }
         }
