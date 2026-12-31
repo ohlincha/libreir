@@ -137,14 +137,14 @@ QStringList columns(const QAbstractItemModel* m) {
     for (int i = 0; i < m->columnCount(); ++i) c << caption(m->headerData(i, Qt::Horizontal).toString()).simplified();
     return c;
 }
-const QStringList kGeneral{"commands", "window", "page", "answer", "picture", "practice", "quit"};
+const QStringList kGeneral{"commands", "window", "page", "answer", "picture", "simulator", "quit"};
 const QStringList kHelp{
     "commands [TEXT]: all commands of the window (or those with TEXT in the name), with their values and choices",
-    "window: page shown, message, practice run, open question (state: the spectrometer and the data)",
+    "window: page shown, message, simulator, open question (state: the spectrometer and the data)",
     "page NAME: shows a page",
     "answer CHOICE | FILE | TEXT | close: answers the open question or dialog",
     "picture FILE.png [--replace]: picture of the window or of the dialog that is open",
-    "practice [on|off]: the simulator (Help > Practice run)",
+    "simulator on|off: the instrument menu: Simulator, or the spectrometer chosen last",
     "quit: closes the program"};
 // Names of controls whose own caption says too little (an arrow, a second field, the same button twice)
 const QHash<QString, QString> kNames{
@@ -368,11 +368,11 @@ static QStringList tabs(const QTabBar* t) {
 }
 bool WindowCommands::isGeneral(const QString& c) { return c.contains('.') || kGeneral.contains(c); }
 bool WindowCommands::onlyAtTheWindow(const QWidget* w) const {
-    // (who was signed in from outside may stay so in the practice run)
+    // (who was signed in from outside may stay so in the simulator)
     return w && w->window() == m_w->m_warn
         && !(m_w->m_signedInFromOutside && m_w->m_instBox->practice() && (!m_w->session()->isConnected() || m_w->session()->simulated()));
 }
-// The first administrator password is set by somebody at the window, in the practice run as well (it is the same password).
+// The first administrator password is set by somebody at the window, with the simulator as well (it is the same password).
 QJsonObject WindowCommands::firstPassword(const QObject* o) const {
     auto* w = qobject_cast<const QWidget*>(o);
     const bool opens = o->property("command") == "signin.administrator" && !ir::admin::hasPassword(m_w->session()->dataRoot());
@@ -380,7 +380,7 @@ QJsonObject WindowCommands::firstPassword(const QObject* o) const {
     return no(u("The first administrator password is set at the window."));
 }
 // Something is done with a dialog from outside: whoever signs in with it is not at the window, whoever opened it. The same
-// for staying signed in (possible in a practice run only).
+// for staying signed in (possible with the simulator only).
 void WindowCommands::usedFromOutside(QWidget* w) {
     if (!w) return;
     if (w->window() == m_w->m_warn) m_w->m_signedInFromOutside = true;
@@ -392,7 +392,7 @@ QJsonObject WindowCommands::state() {
     s["page"] = m_w->m_signedIn ? caption(m_w->m_tabs->tabText(m_w->m_tabs->currentIndex())) : u("Sign in");
     s["pages"] = QJsonArray::fromStringList(m_w->m_signedIn ? tabs(m_w->m_tabs) : QStringList{});
     s["instrument"] = m_w->m_instBox->currentText();
-    s["practice_run"] = m_w->m_instBox->practice();
+    s["simulator"] = m_w->m_instBox->practice();
     s["connected"] = m_w->session()->isConnected(), s["busy"] = m_w->session()->isActive();
     s["message"] = m_w->m_message->isHidden() ? QString() : plain(m_w->m_message->text());
     s["real_spectrometer_from_outside"] = m_w->m_signedInFromOutside ? u("no: sign in at the window first") : u("as at the window");
@@ -745,8 +745,13 @@ void WindowCommands::run(const QJsonObject& q, const Reply& reply) {
             for (int i = 0; i < m_w->m_tabs->count(); ++i) if (caption(m_w->m_tabs->tabText(i)) == l[k]) m_w->m_tabs->setCurrentIndex(i);
             return finish(ok(state()));
         }
-    } else if (m_name == "practice") {
-        o = find("help.practice-run");
+    } else if (m_name == "simulator") {   // the instrument menu, as if chosen there
+        if (text != "on" && text != "off") return finish(no(u("On or off?"), {"simulator on", "simulator off"}));
+        InstrumentMenu* menu = m_w->m_instBox;
+        if (menu->practice() == (text == "on")) return finish(ok(state()));
+        if (const QString why = m_w->simulatorRefusal(); !why.isEmpty()) return finish(no(why));
+        o = menu;
+        args = QStringList{text == "on" ? u("Simulator") : menu->itemText(menu->findData(menu->kept()))};
     } else o = find(m_name);
     if (!o && m_name != "page") return finish(no(u("No command ") + (m_name.size() > 60 ? m_name.left(60) + u("…") : m_name) + u("."), names()));
     auto* w = qobject_cast<QWidget*>(o);

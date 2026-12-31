@@ -36,6 +36,8 @@ class PlotWidget;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    bool setPractice(bool on);   // the instrument menu: Simulator or the spectrometer chosen last; false: refused (a job runs)
+    QString simulatorRefusal() const;   // why the instrument cannot change now; empty when it can
     class WindowCommands* commands() const { return m_commands; }
     bool signedIn() const { return m_signedIn; }
     MainWindow(const QString& serverName, const QString& settingsFile = {}, const QString& dataRoot = {},
@@ -109,11 +111,10 @@ private:
     QLabel *m_pillName = nullptr, *m_pillModel = nullptr, *m_vacLabel = nullptr, *m_bgLabel = nullptr, *m_saving = nullptr;
     QPushButton* m_userChip = nullptr;
     InstrumentMenu* m_instBox = nullptr;   // which spectrometer
-    QAction *m_filesAct = nullptr, *m_practiceAct = nullptr;
+    QAction *m_filesAct = nullptr;
     QAction *m_filmAct = nullptr, *m_checkAct = nullptr, *m_vacAct = nullptr;   // hidden on a bench without them
     QWidget* m_vacSection = nullptr;
     QPushButton* m_connectBtn = nullptr;
-    void setPractice(bool on);
     bool m_switching = false;            // the menu's choice is being carried out
     bool m_closing = false;              // Check signal is being stopped before the window closes
     bool m_disconnectWhenIdle = false;   // Disconnect during a measurement

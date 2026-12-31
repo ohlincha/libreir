@@ -5,7 +5,7 @@
 // (window, page, answer, picture, ...) come on top; the session's own commands (state, measure, ...) stay as they are.
 //
 // The rules of the session hold for the window's controls as well. On a real spectrometer nothing is done for someone who was
-// signed in from outside, and the question before the automatic sign-out is only answered at the window (in a practice run
+// signed in from outside, and the question before the automatic sign-out is only answered at the window (with the simulator
 // also from outside; who stays signed in that way counts as signed in from outside). GUI thread only.
 #include <QJsonObject>
 #include <QObject>
@@ -57,7 +57,7 @@ private:
     QPointer<QObject> m_answered;                       // a dialog that is closing
     Reply m_reply;
     QTimer* m_timer;
-    bool onlyAtTheWindow(const QWidget* w) const;       // the question before the automatic sign-out, except in a practice run
+    bool onlyAtTheWindow(const QWidget* w) const;       // the question before the automatic sign-out, except with the simulator
     QJsonObject firstPassword(const QObject* o) const;  // {}, or why not: it is set at the window only
     void usedFromOutside(QWidget* w);
     const QEvent* m_own = nullptr;

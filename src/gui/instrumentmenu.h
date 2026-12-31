@@ -1,8 +1,8 @@
 #pragma once
-// The instrument menu at the top left of the window: which spectrometer this computer works with, nothing else. Files open always
-// (File > Open), the simulator is Help > Practice run. The last choice is selected again at the next start.
-// Choosing never connects by itself: the program shows its Connect button for that.
-// In a practice run the menu shows the spectrometer that is simulated and cannot be changed (the panel at the left does that).
+// The instrument menu at the top left of the window: which spectrometer this computer works with, and the simulator as the last
+// entry (the panel at the left chooses the spectrometer it simulates). Files open always (File > Open).
+// The last spectrometer chosen is selected again at the next start; the simulator never (only ever chosen by hand).
+// Choosing a spectrometer never connects by itself: the program shows its Connect button for that.
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QKeyEvent>
@@ -25,39 +25,37 @@ public:
         key_ = base_ = itemData(0).toString();
         QObject::connect(this, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, [this](int) {
             const QString to = currentData().toString(), from = key_;
-            if (practice_ || (to != from && chosen && !chosen(to, from))) return put(from);   // refused: back to what it was
+            if (to == from) return;
+            if (chosen && !chosen(to, from)) return put(from);   // refused: back to what it was
             put(to);
             keep(to);
         });
     }
 
     QString key() const { return key_; }
-    bool practice() const { return practice_; }
+    static QString simulatorKey() { return QStringLiteral("simulator"); }
+    bool practice() const { return key_ == simulatorKey(); }   // the simulator is selected
+    QString kept() const { return base_; }                       // the spectrometer chosen last
 
     // the user chose: (new, old); false refuses, and the menu goes back to the old one
     std::function<bool(const QString &to, const QString &from)> chosen;
-    // called with the choice to select again at the next start (never by a practice run)
+    // called with the choice to select again at the next start (never the simulator)
     std::function<void(const QString &key)> remember;
     // At the start: the choice kept last time. False: not one of the instruments (older versions also kept "files" and "simulator").
     bool restore(const QString &key) {
-        if (findData(key) < 0) return false;
+        if (key == simulatorKey() || findData(key) < 0) return false;
         base_ = key;
         put(key);
         return true;
     }
-    // a practice run begins, or goes on with another simulated spectrometer
-    void startPractice(const QString &key) {
-        practice_ = true;
-        put(key);
-    }
+    // the simulator runs (also when connected from elsewhere): shown, not kept
+    void startPractice() { put(simulatorKey()); }
     void endPractice() {   // back to the instrument chosen before
-        practice_ = false;
         put(base_);
     }
     // connected from elsewhere: shown and kept, no call to chosen
     void select(const QString &key) {
         if (findData(key) < 0) return;
-        practice_ = false;
         put(key);
         keep(key);
     }
@@ -85,7 +83,7 @@ protected:
 
 private:
     void keep(const QString &key) {
-        if (key == base_) return;
+        if (key == base_ || key == simulatorKey()) return;
         base_ = key;
         if (remember) remember(key);
     }
@@ -96,5 +94,4 @@ private:
         setCurrentIndex(i);
     }
     QString key_, base_;   // base_: the last choice kept
-    bool practice_ = false;
 };

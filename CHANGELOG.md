@@ -2,6 +2,11 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## Unreleased
+
+- The instrument menu has **Simulator** again, as its last entry; Help > Practice run is gone. The panel at the left chooses the spectrometer it simulates. Every start is on the spectrometer chosen last, also when the simulator was used last. Files open always.
+- Command line: `simulator on` and `simulator off` replace `practice`; `window` says `simulator`. Refused while a job runs: stop it first.
+
 ## 0.11.4 (29 December 2026)
 
 - `LibreIRCLI ... --host 10.10.0.1` finds out by itself whether Harry or Alfie is at the address, as the window does; it assumed Harry. To tell them apart it reads the bench's first page only.

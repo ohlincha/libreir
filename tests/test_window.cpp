@@ -1,6 +1,7 @@
 // The window with the instrument menu: files only at the start, a spectrometer is connected only with Connect, the
 // simulator (each spectrometer it plays) measures, and the choice is locked while it does.
 #include "gui/instrumentmenu.h"
+#include <QLabel>
 #include "gui/mainwindow.h"
 
 #include <QLineEdit>
@@ -38,8 +39,8 @@ class TestWindow : public QObject {
     static InstrumentMenu* menu(MainWindow& w) { return static_cast<InstrumentMenu*>(w.findChild<QComboBox*>("instrumentMenu")); }
     static QPushButton* connectButton(MainWindow& w) { return w.findChild<QPushButton*>("connectBtn"); }
 
-    static QAction* practiceAction(MainWindow& w) { return w.findChild<QAction*>("practiceRun"); }
-    static void practice(MainWindow& w) { practiceAction(w)->trigger(); }   // on, or off
+    // the instrument menu: Simulator, or back to the spectrometer chosen last
+    static void practice(MainWindow& w) { menu(w)->choose(menu(w)->practice() ? menu(w)->kept() : InstrumentMenu::simulatorKey()); }
 
     QStringList m_failed;
     // A dialog nobody answers would block the test for ever: after 40 s it is named and the test ends.
@@ -81,7 +82,8 @@ private slots:
         std::unique_ptr<MainWindow> w(window());
         QStringList keys;
         for (int i = 0; i < menu(*w)->count(); ++i) keys << menu(*w)->itemData(i).toString();
-        QCOMPARE(keys, (QStringList{"harry", "sally", "selene", "alfie"}));
+        QCOMPARE(keys, (QStringList{"harry", "sally", "selene", "alfie", "simulator"}));
+        QCOMPARE(menu(*w)->itemText(4), QString("Simulator"));
         QVERIFY(!menu(*w)->practice());
         QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->session()->isConnected() && !w->session()->isActive());
@@ -97,24 +99,46 @@ private slots:
     }
     void theSimulatorMeasures() {
         std::unique_ptr<MainWindow> w(window());
+        menu(*w)->choose("selene");
         practice(*w);
         QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
-        QTRY_VERIFY(practiceAction(*w)->isEnabled());
-        QVERIFY(!menu(*w)->isEnabled());
+        QTRY_VERIFY(menu(*w)->isEnabled());
         QVERIFY(menu(*w)->practice());
+        QCOMPARE(menu(*w)->currentText(), QString("Simulator"));
+        QVERIFY(w->findChild<QLabel*>("simBanner")->isVisible());
         QVERIFY(connectButton(*w)->isVisible());   // the same steps as with a spectrometer
-        QVERIFY(menu(*w)->practice());
         w->session()->handle({{"cmd", "background"}});
         QVERIFY(w->session()->isActive());
-        practice(*w);   // refused while it measures
+        QVERIFY(!w->setPractice(false));   // refused while it measures
         QVERIFY(menu(*w)->practice());
+        QVERIFY(!w->simulatorRefusal().isEmpty());
         w->session()->waitIdle(60000);
         QTRY_VERIFY(w->session()->state()["background"].toObject()["valid"].toBool());
-        QTRY_VERIFY(practiceAction(*w)->isEnabled());
-        QVERIFY(!menu(*w)->isEnabled());
+        QTRY_VERIFY(menu(*w)->isEnabled());
         practice(*w);
         QVERIFY(!w->session()->isConnected());
         QVERIFY(!menu(*w)->practice() && menu(*w)->isEnabled());
+        QCOMPARE(menu(*w)->key(), QString("selene"));   // back to the spectrometer chosen last
+        QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
+    }
+    void theSimulatorIsNotKept() {   // the next start is on the spectrometer chosen last, nothing connected
+        QTemporaryDir d;
+        const QString f = d.filePath("s.ini");
+        const QString server = "libreir-test-kept-" + QString::number(QCoreApplication::applicationPid());
+        {
+            MainWindow w(server, f, d.path());
+            w.session()->setSimTimeScale(0.01);
+            w.signInBySlug("admin");
+            menu(w)->choose("sally");
+            practice(w);
+            QTRY_VERIFY_WITH_TIMEOUT(w.session()->isConnected() && !w.session()->isActive(), 30000);
+            QVERIFY(menu(w)->practice());
+            QVERIFY(w.close());
+        }
+        QVERIFY(QSettings(f, QSettings::IniFormat).value("gui/instrument_menu").toString() != "simulator");
+        MainWindow w(server, f, d.path());
+        QCOMPARE(menu(w)->key(), QString("sally"));
+        QVERIFY(!menu(w)->practice() && !w.session()->isConnected() && !w.session()->isActive());
     }
     void disconnectDuringAMeasurement() {
         std::unique_ptr<MainWindow> w(window());
@@ -327,7 +351,7 @@ private slots:
                 for (const QString& u : gui([&] { return w->commands()->uncovered(); })) if (const QString c = u.section(" (", 0, 0); !known.contains(c)) known << c, bad << u + "   [" + where + ']';
                 for (const QString& n : gui([&] { return w->commands()->names(); })) seen << n;
             };
-            check(ask("practice", {"on"})["ok"].toBool(), "practice on");
+            check(ask("simulator", {"on"})["ok"].toBool(), "simulator on");
             for (const char* k : {"sim", "sally-sim", "selene-sim", "alfie-sim"}) {
                 settle();
                 core({{"cmd", "disconnect"}});
@@ -340,7 +364,7 @@ private slots:
                 }
                 // every button and menu entry there is with this spectrometer, and what it opens
                 for (const QString& n : gui([&] { return w->commands()->names(); })) {
-                    if (!n.contains('.') || n.contains("quit") || n.contains("sign-out") || n.contains("practice-run") || n.contains("connect")) continue;
+                    if (!n.contains('.') || n.contains("quit") || n.contains("sign-out") || n.contains("connect")) continue;
                     if (n == "window.instrument") continue;
                     const QJsonObject d = ask("commands", {n})["commands"].toArray().first().toObject();
                     if (d["kind"].toString() != "press" || !d["available"].toBool()) continue;
@@ -368,9 +392,11 @@ private slots:
     void aMeasurementFromOutside() {
         std::unique_ptr<MainWindow> w(window());
         outside(*w, [&] {
-            check(ask("practice", {"on"})["ok"].toBool(), "practice on");
+            check(ask("simulator", {"on"})["ok"].toBool(), "simulator on");
             settle();
-            check(ask("window")["practice_run"].toBool(), "practice run shown");
+            check(ask("window")["simulator"].toBool(), "simulator shown");
+            check(ask("window")["instrument"].toString() == "Simulator", "the menu says Simulator");
+            check(!ask("simulator", {"maybe"})["ok"].toBool(), "simulator maybe");
             QJsonObject o = ask("panel.scans");
             check(o["kind"].toString() == "number", "scans", o);
             o = ask("panel.scans", {"100000"});
@@ -414,7 +440,7 @@ private slots:
     void staySignedInIsForHands() {   // its window is hidden until the time has come, and somebody signed in by hand stays by hand
         std::unique_ptr<MainWindow> w(window());
         outside(*w, [&] {
-            check(ask("practice", {"on"})["ok"].toBool(), "practice on");
+            check(ask("simulator", {"on"})["ok"].toBool(), "simulator on");
             settle();
             for (const QJsonValue& v : ask("commands", {"stay"})["commands"].toArray()) check(!ask(v.toObject()["command"].toString())["ok"].toBool(), "not while it is hidden", v.toObject());
             check(ask("window")["real_spectrometer_from_outside"].toString() == "as at the window", "who signed in by hand keeps the rights", ask("window"));
@@ -448,7 +474,7 @@ private slots:
             nothingAtTheSpectrometer("signed in from outside");
             // the practice run: everything
             check(core({{"cmd", "disconnect"}})["ok"].toBool(), "disconnect");
-            check(ask("practice", {"on"})["ok"].toBool(), "practice");
+            check(ask("simulator", {"on"})["ok"].toBool(), "practice");
             settle();
             check(core({{"cmd", "background"}})["ok"].toBool(), "background in the practice run");
             settle();
@@ -510,9 +536,9 @@ private slots:
                 }
             });
             for (int i = 0; i < 4; ++i) {
-                ask("practice", {"on"});
+                ask("simulator", {"on"});
                 settle();
-                ask("practice", {"off"});
+                ask("simulator", {"off"});
                 settle();
             }
             end = true;
@@ -520,18 +546,19 @@ private slots:
             check(!through, QStringLiteral("two callers: %1 commands got to the spectrometer").arg(through));
             // a long job of the practice run: the change to the spectrometer waits for its end, nobody else gets in
             settle();
-            ask("practice", {"on"});
+            ask("simulator", {"on"});
             settle();
             core({{"cmd", "background"}, {"scans", 1}});
             settle();
             check(core({{"cmd", "set"}, {"repeat", 50}, {"repeat_delay", 1}})["ok"].toBool(), "50 repeats");
             core({{"cmd", "measure"}});
-            ask("practice", {"off"});
-            check(gui([&] { return w->session()->simulated(); }), "the practice run stays while its repeats are measured");
+            const QJsonObject busyOff = ask("simulator", {"off"});
+            check(!busyOff["ok"].toBool() && busyOff["error"].toString().contains("stop it first"), "simulator off refused while it measures", busyOff);
+            check(gui([&] { return w->session()->simulated(); }), "the simulator stays while its repeats are measured");
             check(!core({{"cmd", "connect"}, {"host", real.host}})["ok"].toBool(), "connect during the repeats");
             core({{"cmd", "stop"}});
             settle();
-            ask("practice", {"off"});
+            ask("simulator", {"off"});
             check(!gui([&] { return w->session()->isConnected() || w->session()->isActive(); }), "practice off: nothing goes on");
             check(refused(core({{"cmd", "connect"}, {"host", real.host}})), "connect after the practice run");
             // signed out and in again from outside: no more rights
@@ -557,7 +584,7 @@ private slots:
             check(!core({{"cmd", "admin"}, {"password", "secret"}})["ok"].toBool() && none(), "the plain command");
             for (bool practice : {false, true}) {
                 const QString in = practice ? "practice run: " : "";
-                if (practice) check(gui([&] { TestWindow::practice(w); return menu(w)->practice(); }), "practice on");
+                if (practice) check(gui([&] { TestWindow::practice(w); return menu(w)->practice(); }), "simulator on");
                 settle();
                 ask("window");
                 for (const QStringList& a : QList<QStringList>{QStringList{}, {"--answer", "OK"}, {"--answer", "close"}}) {
@@ -654,7 +681,7 @@ private slots:
             gui([&] { w->signOut("signed out"); w->signInBySlug("admin"); });
             core({{"cmd", "disconnect"}});
             // practice run: who signed in by hand is kept signed in by hand only
-            check(ask("practice", {"on"})["ok"].toBool(), "practice");
+            check(ask("simulator", {"on"})["ok"].toBool(), "practice");
             settle();
             qputenv("LIBREIR_AUTO_SIGNOUT_S", "30");
             wait();

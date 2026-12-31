@@ -35,4 +35,4 @@ Files: the user list is `<data>/users.json`, the usage log `<data>/logs/usage.cs
 The same rules hold. Nothing is measured while nobody is signed in, and venting the bench needs the administrator's password
 (`--admin-password` on the command line).
 
-Someone signed in from outside, with `LibreIRCLI --remote`, can use the practice run only. To use a spectrometer, sign in at the window.
+Someone signed in from outside, with `LibreIRCLI --remote`, can use the simulator only. To use a spectrometer, sign in at the window.

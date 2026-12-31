@@ -331,8 +331,10 @@ QWidget* MainWindow::buildHeader() {
     row->addWidget(brand);
     // connect bar: the spectrometer, Connect/Disconnect, the connection state
     m_instBox = new InstrumentMenu({{"harry", "Harry"}, {"sally", "Sally"}, {"selene", "Selene"},
-                                    {ir::alfie::kKey, ir::alfie::kName}});
-    m_instBox->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
+                                    {ir::alfie::kKey, ir::alfie::kName}, {InstrumentMenu::simulatorKey(), "Simulator"}});
+    m_instBox->chosen = [this](const QString& to, const QString&) {
+        return to == InstrumentMenu::simulatorKey() ? setPractice(true) : onInstrumentChosen(to);
+    };
     m_session.setSallyFiles(m_settings->value("sally/files").toString());
     m_instBox->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
     if (!m_instBox->restore(m_settings->value(QStringLiteral("gui/instrument_menu")).toString()))   // first start, or "files"
@@ -363,7 +365,7 @@ QWidget* MainWindow::buildHeader() {
     pl->addWidget(m_pillName);
     pl->addWidget(m_pillModel);
     row->addWidget(pill);
-    m_simBanner = new QLabel("PRACTICE RUN");
+    m_simBanner = new QLabel("SIMULATOR");
     m_simBanner->setObjectName("simBanner");
     m_simBanner->setToolTip("Simulated spectra, not measurements.");
     m_simBanner->hide();
@@ -1256,11 +1258,6 @@ void MainWindow::buildMenus() {
     help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); })
         ->setObjectName("methodsHelp");
     help->addSeparator();
-    m_practiceAct = help->addAction("&Practice run", this, [this](bool on) { setPractice(on); });
-    m_practiceAct->setCheckable(true);
-    m_practiceAct->setObjectName("practiceRun");
-    m_practiceAct->setToolTip("The simulator instead of the spectrometer");
-    m_userOnly << m_practiceAct;
     help->addAction("Network set-up", this, &MainWindow::showNetworkHelp)->setObjectName("networkHelp");
     help->addAction("Selene test…", this, &MainWindow::seleneTestDialog);
     help->addAction("About LibreIR", this, [this] {
@@ -1523,7 +1520,7 @@ QString MainWindow::notConnectedText() const {
 }
 
 QString MainWindow::instrumentName() const {
-    const QString inst = m_instBox->key();
+    const QString inst = m_instBox->practice() ? m_simModel->currentData().toString() : m_instBox->key();   // (simulator: the one it plays)
     if (inst == ir::alfie::kKey) return ir::alfie::kName;
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
@@ -1560,7 +1557,7 @@ bool MainWindow::instrumentFilesDialog() {
 
 // Another instrument just ends the connection there is (Connect connects). Refused while a job runs (refresh() disables the menu then).
 bool MainWindow::onInstrumentChosen(const QString& to) {
-    if (m_session.isActive()) return false;
+    if (!simulatorRefusal().isEmpty()) return false;
     const QScopedValueRollback<bool> switching(m_switching, true);   // (the disconnect refreshes the window too)
     if (m_session.isConnected()) run({{"cmd", "disconnect"}});
     m_settings->setValue("gui/instrument", to);
@@ -1568,15 +1565,26 @@ bool MainWindow::onInstrumentChosen(const QString& to) {
     return true;
 }
 
-// Help > Practice run: the simulator instead of the spectrometer, with the same steps. It connects at once.
-void MainWindow::setPractice(bool on) {
-    if (on != m_instBox->practice() && !m_session.isActive()) {
+QString MainWindow::simulatorRefusal() const {
+    if (m_session.isActive() || m_disconnectWhenIdle) return QStringLiteral("A job is running: stop it first.");
+    return {};
+}
+
+// The instrument menu's Simulator: the simulator instead of the spectrometer, with the same steps. It connects at once.
+// Off: back to the spectrometer chosen last, not connected.
+bool MainWindow::setPractice(bool on) {
+    if (on != m_instBox->practice()) {
+        if (!simulatorRefusal().isEmpty()) {
+            refresh();
+            return false;
+        }
         const QScopedValueRollback<bool> switching(m_switching, true);
         if (m_session.isConnected()) run({{"cmd", "disconnect"}});
         if (on) connectSimulator();
         else m_instBox->endPractice();
     }
     refresh();
+    return true;
 }
 
 // which spectrometer the simulator plays (left panel, Simulator)
@@ -1587,7 +1595,7 @@ QString MainWindow::simulatorHost() const {
 
 void MainWindow::connectSimulator() {
     const QString host = simulatorHost();
-    m_instBox->startPractice(host == "sim" ? QStringLiteral("harry") : host.section('-', 0, 0));
+    m_instBox->startPractice();
     run({{"cmd", "connect"}, {"host", host}});
 }
 
@@ -1957,7 +1965,7 @@ QString MainWindow::outsideRefusal(const QJsonObject& r) {
     const QString cmd = r["cmd"].toString().toLower();
     if (m_signedIn && !m_signedInFromOutside) return {};
     static const QStringList moves{"background", "measure", "check_signal", "vacuum", "film_check", "microscope", "direct"};
-    const QString no = m_signedIn ? QStringLiteral("Signed in from outside: only the practice run. Sign in at the window to use a spectrometer.")
+    const QString no = m_signedIn ? QStringLiteral("Signed in from outside: only the simulator. Sign in at the window to use a spectrometer.")
                                   : QStringLiteral("Nobody is signed in. Sign in at the window to use a spectrometer.");
     if (cmd == "connect") {
         const QString host = r["host"].toString();
@@ -2065,7 +2073,7 @@ void MainWindow::refresh() {
     {   // the menu shows what is connected (also from the local API)
         const QString kind = st["instrument"].toString();
         const QString shown = kind == "sally" || kind == "selene" || kind == ir::alfie::kKey ? kind : QStringLiteral("harry");
-        if (simulated) m_instBox->startPractice(shown);
+        if (simulated) m_instBox->startPractice();
         else if (connected && (m_instBox->practice() || shown != m_instBox->key())) m_instBox->select(shown);
         if (simulated) {
             QSignalBlocker b(m_simModel);
@@ -2079,11 +2087,9 @@ void MainWindow::refresh() {
             if (m_session.isConnected()) run({{"cmd", "disconnect"}});
             else refresh();
         });
-    m_instBox->setEnabled(!busy && !m_disconnectWhenIdle && !m_instBox->practice());
-    m_instBox->setToolTip(m_instBox->practice() ? QStringLiteral("Practice run: this spectrometer is simulated (Help > Practice run ends it)")
-                                                : QStringLiteral("The spectrometer to connect to"));
-    m_practiceAct->setChecked(m_instBox->practice());
-    m_practiceAct->setEnabled(!busy && !m_disconnectWhenIdle);
+    m_instBox->setEnabled(!busy && !m_disconnectWhenIdle);
+    m_instBox->setToolTip(m_instBox->practice() ? QStringLiteral("Simulator: simulated spectra (the panel at the left chooses the spectrometer)")
+                                                : QStringLiteral("The spectrometer to connect to, or the simulator"));
     if (m_filesAct) m_filesAct->setVisible(!m_session.restricted());
     const QString what = !connected ? QString()
                          : busy ? jobWords(job, false)
