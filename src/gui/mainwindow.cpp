@@ -302,8 +302,19 @@ void MainWindow::askStoppedBackground() {
     box->open();
 }
 
+// A running job (not Check signal, which is stopped and nothing lost) is stopped by quitting: asked first.
+QString MainWindow::quitQuestion() const {
+    const QJsonObject st = m_session.state();
+    const QString job = st["job"].toString();
+    if (!m_session.isActive() || job == "check_signal") return {};
+    const bool sim = st["simulated"].toBool() || m_instBox->practice();
+    return QStringLiteral("%1 in progress%2. Stop it and quit?").arg(jobWords(job, true), sim ? QStringLiteral(" (simulator)") : QString());
+}
+
 void MainWindow::closeEvent(QCloseEvent* e) {
     if (m_closing) return e->ignore();   // a second click while the bench stops
+    if (const QString q = quitQuestion(); !q.isEmpty() && QMessageBox::question(this, "Quit", q) != QMessageBox::Yes)
+        return e->ignore();
     if (m_session.state()["job"].toString() == "check_signal") {
         m_closing = true;
         m_session.handle({{"cmd", "disconnect"}});   // stops it first
@@ -425,6 +436,7 @@ QWidget* MainWindow::buildCentre() {
     cv->setSpacing(6);
     auto* head = new QHBoxLayout;
     m_title = label("No measurement yet", "title");
+    m_title->setObjectName("plotTitle");
     m_readout = new QLabel;
     m_readout->setProperty("role", "mono");
     m_readout->setMinimumWidth(40);   // a long readout is cut, never widens the window past the screen
@@ -1288,8 +1300,7 @@ void MainWindow::seleneTestDialog() {
     intro->setWordWrap(true);
     v->addWidget(intro);
     auto* f = new QFormLayout;
-    const bool simNow = m_instBox->practice() && simulatorHost() == "selene-sim";
-    auto* host = new QLineEdit(simNow ? QStringLiteral("selene-sim") : m_settings->value("selene/host", "10.10.0.1").toString());
+    auto* host = new QLineEdit(seleneTestHost());
     host->setToolTip("Selene's network address (selene-sim: the simulator)");
     f->addRow("Selene at", host);
     auto* port = new QComboBox;
@@ -1520,7 +1531,8 @@ QString MainWindow::notConnectedText() const {
 }
 
 QString MainWindow::instrumentName() const {
-    const QString inst = m_instBox->practice() ? m_simModel->currentData().toString() : m_instBox->key();   // (simulator: the one it plays)
+    QString inst = m_instBox->practice() ? m_simModel->currentData().toString() : m_instBox->key();   // (simulator: the one it plays)
+    if (inst.endsWith("-sim")) inst.chop(4);   // (alfie-sim: Alfie)
     if (inst == ir::alfie::kKey) return ir::alfie::kName;
     return inst.startsWith("sally") ? QStringLiteral("Sally") : inst.startsWith("selene") ? QStringLiteral("Selene") : QStringLiteral("Harry");
 }
@@ -1585,6 +1597,12 @@ bool MainWindow::setPractice(bool on) {
     }
     refresh();
     return true;
+}
+
+// With the simulator (chosen, or connected from elsewhere) the test never reaches for a real bench.
+QString MainWindow::seleneTestHost() const {
+    if (m_instBox->practice() || m_session.simulated()) return QStringLiteral("selene-sim");
+    return m_settings->value("selene/host", "10.10.0.1").toString();
 }
 
 // which spectrometer the simulator plays (left panel, Simulator)
@@ -2479,7 +2497,8 @@ void MainWindow::showSpectra() {
         m_readout->clear();
         return;
     }
-    m_title->setText(s.title);
+    // a simulated spectrum says so wherever it is shown, also after the simulator was left
+    m_title->setText(s.meta["measured_on"].toString().startsWith("the simulator") ? s.title + QStringLiteral(" (simulated)") : s.title);
     // with processing on, the y axis and the Processing chip say what is shown; the readout keeps to the baseline
     // (no room for the scans and resolution next to a long chip at 1536x864, 125 %)
     QStringList ro;

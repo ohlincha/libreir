@@ -693,6 +693,13 @@ QJsonObject Session::cmdConnect(const QJsonObject& r) {
     const bool sim = host.startsWith("sim") || host.endsWith("-sim", Qt::CaseInsensitive);
     const double scale = r["time_scale"].toDouble(m_simScale);
     const QString files = r.contains("files") ? r["files"].toString() : m_sallyFiles;
+    {   // a stage of the other kind never stays: no real stage under the simulator, no simulated one with a real bench
+        QMutexLocker sl(&m_stageMutex);
+        if (m_stage && m_stage->simulated() != sim) {
+            m_log.note(m_stage->simulated() ? "the simulator's stage disconnected (a real bench)" : "stage disconnected (the simulator)");
+            m_stage.reset();
+        }
+    }
     startJob("connect", [this, host, sim, scale, files](QString* e) {
         // One LibreIR per real bench on this computer: a second program (a window, the command line) is refused while one is
         // connected, so that two never drive the same bench. A program that ended without disconnecting leaves no lock behind.
@@ -1578,6 +1585,15 @@ QJsonObject Session::cmdStage(const QJsonObject& r) {
         cfg.port = port;
         const bool sim = port == "sim";
         if (port.isEmpty()) return err("connect=PORT (one of " + mcl::Stage::ports().join(", ") + ") or connect=sim");
+        bool benchSim = sim, bench = false;
+        {
+            QMutexLocker ml(&m_mutex);
+            bench = m_connected && m_driver;
+            if (bench) benchSim = m_driver->isSimulated();
+        }
+        if (bench && benchSim != sim)   // real and simulated never mix
+            return err(sim ? "a real spectrometer is connected: its own stage only (connect=PORT)"
+                           : "the simulator is connected: its own stage only (connect=sim)");
         auto st = std::make_unique<mcl::Stage>(sim ? mcl::simulatorPort(m_simScale) : mcl::serialPort(port), cfg);
         st->setTraffic([this, sim](const QString& kind, const QByteArray& b, const QString& note) {
             if (kind == "note") m_log.note(note);

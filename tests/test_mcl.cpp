@@ -2,6 +2,9 @@
 // the allowlist, moves on the simulator, the ini file, and the session's stage command.
 #include "core/mclstage.h"
 #include "core/session.h"
+#include "core/emulator.h"
+#include "core/harry.h"
+#include <QHostAddress>
 
 #include <QJsonArray>
 #include <QTemporaryDir>
@@ -141,6 +144,31 @@ private slots:
         QVERIFY(s.state()["stage"].toObject()["connected"].toBool());
         QVERIFY(s.handle({{"cmd", "stage"}, {"disconnect", true}})["ok"].toBool());
         QVERIFY(!s.state().contains("stage"));
+    }
+    // Real and simulated never mix: a stage of the other kind goes when a bench connects, and is refused beside one.
+    void stageNeverMixes() {
+        QTemporaryDir d;
+        Session s(d.path());
+        s.setSimTimeScale(0.05);
+        s.setPollInterval(0);
+        QVERIFY(s.handle({{"cmd", "stage"}, {"connect", "sim"}})["ok"].toBool());
+        auto sim = std::make_shared<HarrySimulator>(BenchModel::Harry);   // over HTTP, as a real Harry
+        auto emu = std::make_unique<HttpEmulator>(sim);
+        QString e;
+        QVERIFY(emu->listen(QHostAddress::LocalHost, 0, &e));
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "127.0.0.1:" + QString::number(emu->port())}})["ok"].toBool());
+        QVERIFY(!s.state()["stage"].toObject()["connected"].toBool());   // the simulator's stage went at once
+        QVERIFY(s.waitIdle(60000));
+        QVERIFY2(s.isConnected() && !s.simulated(), qPrintable(s.state()["last_error"].toString()));
+        QVERIFY(!s.handle({{"cmd", "stage"}, {"connect", "sim"}})["ok"].toBool());   // beside a real bench
+        QVERIFY(s.handle({{"cmd", "disconnect"}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "connect"}, {"host", "selene-sim"}})["ok"].toBool());
+        QVERIFY(s.waitIdle(60000) && s.simulated());
+        const QJsonObject r = s.handle({{"cmd", "stage"}, {"connect", "nosuchport0"}});   // a real port beside the simulator
+        QVERIFY(!r["ok"].toBool());
+        QVERIFY2(r["error"].toString().contains("simulator"), qPrintable(r["error"].toString()));
+        QVERIFY(s.handle({{"cmd", "stage"}, {"connect", "sim"}})["ok"].toBool());
+        s.handle({{"cmd", "disconnect"}});
     }
 };
 

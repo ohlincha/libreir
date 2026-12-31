@@ -733,7 +733,12 @@ void WindowCommands::run(const QJsonObject& q, const Reply& reply) {
         m_timer->start();
         return;
     }
-    if (m_name == "quit") { finish(ok()); QTimer::singleShot(100, m_w, &QWidget::close); return; }
+    if (m_name == "quit") {   // a job runs: its question is at the window only (nothing stopped from outside unasked)
+        if (const QString q = m_w->quitQuestion(); !q.isEmpty()) return finish(no(q.section('.', 0, 0) + u(": stop it first.")));
+        finish(ok());
+        QTimer::singleShot(100, m_w, &QWidget::close);
+        return;
+    }
     QObject* o = nullptr;
     std::function<void()> later;
     if (m_name == "page") {
@@ -762,6 +767,14 @@ void WindowCommands::run(const QJsonObject& q, const Reply& reply) {
     }
     const QJsonObject e = use(o, args, &later);
     if (!e.isEmpty()) return finish(e);
+    if (m_name == "simulator" && later)   // refused when it runs (a job started meanwhile): said so, never "ok"
+        later = [this, inner = std::move(later), on = text == "on"] {
+            inner();
+            if (m_w->m_instBox->practice() == on) return;
+            const QString why = m_w->simulatorRefusal();
+            m_messages << (why.isEmpty() ? u("Refused: the instrument did not change.") : why);
+            m_messageBad = true;
+        };
     m_w->session()->log()->note(u("From outside: ") + m_name + (text.isEmpty() || (w && qobject_cast<QLineEdit*>(w) && static_cast<QLineEdit*>(w)->echoMode() != QLineEdit::Normal) ? QString() : ' ' + text.left(80)));
     begin(std::move(later));
 }

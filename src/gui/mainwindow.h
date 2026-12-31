@@ -38,6 +38,8 @@ class MainWindow : public QMainWindow {
 public:
     bool setPractice(bool on);   // the instrument menu: Simulator or the spectrometer chosen last; false: refused (a job runs)
     QString simulatorRefusal() const;   // why the instrument cannot change now; empty when it can
+    QString quitQuestion() const;       // what quitting now would stop, as a question; empty: nothing
+    QString seleneTestHost() const;     // Help > Selene test: the bench it tries first (the simulator's with the simulator)
     class WindowCommands* commands() const { return m_commands; }
     bool signedIn() const { return m_signedIn; }
     MainWindow(const QString& serverName, const QString& settingsFile = {}, const QString& dataRoot = {},

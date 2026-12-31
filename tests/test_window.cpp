@@ -12,6 +12,8 @@
 #include <QProcess>
 #include <QMenuBar>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
 #include <QThread>
 #include <QtTest>
 #include <atomic>
@@ -109,9 +111,17 @@ private slots:
         QVERIFY(connectButton(*w)->isVisible());   // the same steps as with a spectrometer
         w->session()->handle({{"cmd", "background"}});
         QVERIFY(w->session()->isActive());
-        QVERIFY(!w->setPractice(false));   // refused while it measures
+        QTRY_VERIFY(!menu(*w)->isEnabled());
+        const QString keptBefore = QSettings(m_dir.filePath(QStringLiteral("s%1.ini").arg(m_n)), QSettings::IniFormat).value("gui/instrument_menu").toString();
+        menu(*w)->choose(menu(*w)->kept());   // the menu itself, as the user and "simulator off" do: refused while it measures
+        QVERIFY(menu(*w)->practice());
+        QCOMPARE(menu(*w)->currentText(), QString("Simulator"));
+        QVERIFY(w->session()->isConnected() && w->session()->isActive());
+        QCOMPARE(QSettings(m_dir.filePath(QStringLiteral("s%1.ini").arg(m_n)), QSettings::IniFormat).value("gui/instrument_menu").toString(), keptBefore);
+        QVERIFY(!w->setPractice(false));
         QVERIFY(menu(*w)->practice());
         QVERIFY(!w->simulatorRefusal().isEmpty());
+        QVERIFY(w->quitQuestion().contains("(simulator)"));   // quitting asks
         w->session()->waitIdle(60000);
         QTRY_VERIFY(w->session()->state()["background"].toObject()["valid"].toBool());
         QTRY_VERIFY(menu(*w)->isEnabled());
@@ -120,6 +130,46 @@ private slots:
         QVERIFY(!menu(*w)->practice() && menu(*w)->isEnabled());
         QCOMPARE(menu(*w)->key(), QString("selene"));   // back to the spectrometer chosen last
         QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
+        QVERIFY(w->quitQuestion().isEmpty());
+    }
+    void simulatedResultKeepsItsName() {   // a simulated spectrum shown after the simulator was left still says so
+        std::unique_ptr<MainWindow> w(window());
+        practice(*w);
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        QVERIFY(w->seleneTestHost() == "selene-sim");   // Help > Selene test: never a real bench from the simulator
+        w->session()->handle({{"cmd", "set"}, {"scans", 4}});
+        w->session()->handle({{"cmd", "background"}});
+        QVERIFY(w->session()->waitIdle(60000));
+        w->session()->handle({{"cmd", "measure"}, {"name", "film"}});
+        QVERIFY(w->session()->waitIdle(60000));
+        auto* title = w->findChild<QLabel*>("plotTitle");
+        QTRY_VERIFY(title->text().endsWith("(simulated)"));
+        practice(*w);   // back to the spectrometer chosen last
+        QTRY_VERIFY(!w->session()->isConnected());
+        QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
+        QVERIFY2(title->text().endsWith("(simulated)"), qPrintable(title->text()));
+        QVERIFY(w->seleneTestHost() != "selene-sim");
+    }
+    void simulatorOffRefusedWhenAJobStarts() {   // checked when it runs: a job started after the command came is a refusal
+        std::unique_ptr<MainWindow> w(window());
+        practice(*w);
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        w->session()->setSimTimeScale(0.2);
+        QJsonObject reply;
+        bool there = false;
+        w->commands()->run({{"cmd", "simulator"}, {"args", QJsonArray{"off"}}}, [&](const QJsonObject& o) { reply = o, there = true; });
+        if (!there) w->session()->handle({{"cmd", "background"}});   // between the check and the menu's activation
+        QTRY_VERIFY_WITH_TIMEOUT(there, 30000);
+        QVERIFY2(!reply["ok"].toBool(), qPrintable(QJsonDocument(reply).toJson(QJsonDocument::Compact)));
+        QVERIFY(menu(*w)->practice());
+        QJsonObject quit;
+        there = false;
+        w->commands()->run({{"cmd", "quit"}}, [&](const QJsonObject& o) { quit = o, there = true; });   // not from outside while it runs
+        QTRY_VERIFY(there);
+        QVERIFY(!quit["ok"].toBool() && quit["error"].toString().contains("stop it first"));
+        QVERIFY(w->isVisible());
+        w->session()->handle({{"cmd", "stop"}, {"ask", false}});
+        QVERIFY(w->session()->waitIdle(30000));
     }
     void theSimulatorIsNotKept() {   // the next start is on the spectrometer chosen last, nothing connected
         QTemporaryDir d;
@@ -181,7 +231,12 @@ private slots:
         const QString used = w->session()->background().title;
         w->findChild<QPushButton*>("newBg")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["progress"].toObject()["done"].toInt() >= 1, 30000);
+        QString asked;
+        QTimer::singleShot(200, qApp, [&asked] {   // quitting during a measurement asks first
+            if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) asked = q->text(), q->button(QMessageBox::Yes)->click();
+        });
         QVERIFY(w->close());
+        QVERIFY2(asked.startsWith("Background in progress (simulator)"), qPrintable(asked));
         w->session()->handle({{"cmd", "stop"}});
         QVERIFY(w->session()->waitIdle(30000));
         QCOMPARE(w->session()->background().title, used);
