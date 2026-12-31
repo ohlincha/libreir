@@ -2,6 +2,10 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## Unreleased
+
+- At the start LibreIR asks which spectrometer is at the network address (it reads the bench's first page, nothing else) and selects Harry or Alfie in the instrument menu if one answers; it does not connect. Nothing answers: the spectrometer chosen last, as before. A bench another LibreIR on this computer is connected to is not asked. Sally is not asked. `state` says what was found (`startup_probe`).
+
 ## 0.11.5 (31 December 2026)
 
 - The instrument menu has **Simulator** again, as its last entry; Help > Practice run is gone. The panel at the left chooses the spectrometer it simulates. Every start is on the spectrometer chosen last, also when the simulator was used last. Files open always.

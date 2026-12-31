@@ -272,6 +272,20 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
     showSpectra();
     updateForUser();
     m_login->reload(m_session.dataRoot(), instrumentName());
+    // Which bench is at Harry's address (Harry and Alfie share it): one read of its first page, nothing else sent, nothing
+    // connected; skipped while another LibreIR holds that bench. Found: the menu selects it, unless it was used meanwhile.
+    // Nothing found: the spectrometer chosen last stays. (LIBREIR_STARTUP_PROBE: another address, or "off".)
+    connect(&m_session, &ir::Session::probed, this, [this](const QString& bench) {
+        if (bench.isEmpty() || m_session.isConnected() || m_session.isActive() || m_instBox->practice()) return;
+        if (!m_instBox->found(bench)) return;
+        m_settings->setValue("gui/instrument", bench);
+        if (!m_signedIn) m_login->setInstrument(instrumentName());
+        refresh();
+    });
+    // (not for --demo, which plays the simulator; asked once the window's start is done)
+    const QString probeAt = qEnvironmentVariable("LIBREIR_STARTUP_PROBE", m_settings->value("gui/host", "10.10.0.1").toString());
+    if (probeAt.compare("off", Qt::CaseInsensitive) != 0)
+        QTimer::singleShot(0, this, [this, probeAt] { if (!m_demoPending) m_session.startProbe(probeAt); });
 }
 
 MainWindow::~MainWindow() {
@@ -1497,6 +1511,8 @@ off and on.</li>
 sudo nmcli connection up harry</pre></li>
 </ul>
 <p>Check with <tt>ping 10.10.0.1</tt> (bench switched on), then pick the instrument and press <b>Connect</b>.
+At the start LibreIR selects Harry or Alfie by itself if one answers at the address (it reads the bench's first page only);
+otherwise the instrument chosen last.
 A bench set to another address: the administrator enters it under <i>Instrument address</i> in the admin window;
 give the computer an address in the same network.</p>
 )";

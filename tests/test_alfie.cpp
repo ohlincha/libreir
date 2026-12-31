@@ -15,6 +15,7 @@
 #include <QDirIterator>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QTcpServer>
 #include <QThread>
 #include <QtTest>
 #include <random>
@@ -817,6 +818,84 @@ private slots:
         job(s, {{"cmd", "connect"}, {"host", "127.0.0.1:" + QString::number(harry.port())}});
         QVERIFY2(s.isConnected(), qPrintable(s.state()["last_error"].toString()));
         QCOMPARE(s.state()["instrument"].toString(), QString("harry"));
+    }
+
+    // the window's start: one read of the first page at the address says which bench is there; nothing else is sent
+    void startupProbe() {
+        for (const M model : {M::Harry, M::Alfie}) {
+            HttpEmulator emu([model] { auto s = std::make_shared<HarrySimulator>(model); s->setTimeScale(0.01); return s; }());
+            QStringList asked;
+            emu.onExchange = [&](const QJsonObject& o) { asked << o["request"].toString(); };
+            QString why;
+            QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+            QTemporaryDir dir;
+            Session s(dir.path());
+            s.setPollInterval(0);
+            QCOMPARE(s.state()["startup_probe"].toObject()["result"].toString(), QString("not asked"));
+            QSignalSpy spy(&s, &Session::probed);
+            QVERIFY(s.startProbe("127.0.0.1:" + QString::number(emu.port())));
+            QCOMPARE(s.state()["startup_probe"].toObject()["result"].toString(), QString("asking"));
+            QVERIFY(spy.wait(10000));
+            const QString want = model == M::Alfie ? alfie::kKey : QStringLiteral("harry");
+            QCOMPARE(spy.first().first().toString(), want);
+            const QJsonObject p = s.state()["startup_probe"].toObject();
+            QCOMPARE(p["result"].toString(), QString("found"));
+            QCOMPARE(p["bench"].toString(), want);
+            QVERIFY(!p["model"].toString().isEmpty());
+            QCOMPARE(asked, QStringList{"GET /opuslinks.htm HTTP/1.1"});
+            QVERIFY(!s.isConnected() && !s.isActive());
+        }
+        // nothing at the address: nothing found, said so
+        quint16 closed = 0;
+        {
+            QTcpServer t;
+            QVERIFY(t.listen(QHostAddress::LocalHost, 0));
+            closed = t.serverPort();
+        }
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QSignalSpy spy(&s, &Session::probed);
+        QVERIFY(s.startProbe("127.0.0.1:" + QString::number(closed)));
+        QVERIFY(spy.wait(10000));
+        QCOMPARE(spy.first().first().toString(), QString());
+        QCOMPARE(s.state()["startup_probe"].toObject()["result"].toString(), QString("nothing"));
+        // the simulator and Sally are never asked
+        QVERIFY(!s.startProbe("sim") && !s.startProbe("sally") && !s.startProbe(alfie::kKey + "-sim"));
+        QCOMPARE(s.state()["startup_probe"].toObject()["result"].toString(), QString("skipped"));
+    }
+
+    // another LibreIR connected to the bench: the start-up probe sends nothing to it
+    void startupProbeLeavesALockedBenchAlone() {
+        HttpEmulator emu([] { auto s = std::make_shared<HarrySimulator>(M::Harry); s->setTimeScale(0.01); return s; }());
+        QStringList asked;
+        emu.onExchange = [&](const QJsonObject& o) { asked << o["request"].toString(); };
+        QString why;
+        QVERIFY2(emu.listen(QHostAddress::LocalHost, 0, &why), qPrintable(why));
+        QTemporaryDir dir;
+        Session a(dir.path()), b(dir.path());
+        a.setPollInterval(0), b.setPollInterval(0);
+        const QString at = "127.0.0.1:" + QString::number(emu.port());
+        job(a, {{"cmd", "connect"}, {"host", at}});
+        QVERIFY(a.isConnected());
+        const int before = asked.size();
+        QSignalSpy spy(&b, &Session::probed);
+        QVERIFY(b.startProbe(at));
+        QVERIFY(spy.wait(10000));
+        QCOMPARE(spy.first().first().toString(), QString());
+        const QJsonObject p = b.state()["startup_probe"].toObject();
+        QCOMPARE(p["result"].toString(), QString("skipped"));
+        QVERIFY2(p["why"].toString().contains("another LibreIR"), qPrintable(p["why"].toString()));
+        QCOMPARE(asked.size(), before);
+        // the first one is not disturbed: still connected, the bench still its own
+        QVERIFY(a.isConnected());
+        QVERIFY(a.handle({{"cmd", "disconnect"}})["ok"].toBool());
+        // once it has let go, the bench is asked (and the lock tried is not kept: a connect still works)
+        QSignalSpy again(&b, &Session::probed);
+        QVERIFY(b.startProbe(at));
+        QVERIFY(again.wait(10000));
+        QCOMPARE(again.first().first().toString(), QString("harry"));
+        job(a, {{"cmd", "connect"}, {"host", at}});
+        QVERIFY(a.isConnected());
     }
 
     // one LibreIR per bench on this computer: a second program is refused until the first disconnects

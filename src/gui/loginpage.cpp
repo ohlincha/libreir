@@ -139,28 +139,34 @@ void LoginPage::reload(const QString& dataRoot, const QString& instrument) {
     m_store = UserStore(dataRoot);
     QString e;
     if (!m_store.load(&e)) QMessageBox::warning(this, "Users", e);
+    showLast(instrument);
     const QVector<UsageRow> rows = usage::read(dataRoot);
-    const Theme& th = Theme::current();
-    QString lastSlug;
-    if (rows.isEmpty()) {
-        m_last->setText(instrument.toHtmlEscaped());
-        m_notes->setText("Notes from the last user: none");
-    } else {
-        const UsageRow& r = rows.last();
-        lastSlug = r.slug;
-        m_last->setText(QStringLiteral("%1 · last used by <b style='color:%2'>%3</b>, %4")
-                            .arg(instrument.toHtmlEscaped(), th.text.name(), r.user.toHtmlEscaped(), when(r.start, r.end)));
-        QStringList q;
-        for (const QString& p : r.problems) q << "“" + p.toHtmlEscaped() + "”";
-        m_notes->setText(q.isEmpty() ? QStringLiteral("Notes from the last user: none")
-                                     : QStringLiteral("Notes from the last user: <span style='color:%1'>%2</span>")
-                                           .arg(th.accentHover.name(), q.join(" · ")));
-    }
+    const QString lastSlug = rows.isEmpty() ? QString() : rows.last().slug;
     m_search->clear();
     filter();
     for (int i = 0; i < m_list->count(); ++i)
         if (m_list->item(i)->data(Qt::UserRole).toString() == lastSlug) m_list->setCurrentRow(i);
     m_search->setFocus();
+}
+
+void LoginPage::setInstrument(const QString& instrument) { showLast(instrument); }
+
+void LoginPage::showLast(const QString& instrument) {
+    const QVector<UsageRow> rows = usage::read(m_root);
+    const Theme& th = Theme::current();
+    if (rows.isEmpty()) {
+        m_last->setText(instrument.toHtmlEscaped());
+        m_notes->setText("Notes from the last user: none");
+        return;
+    }
+    const UsageRow& r = rows.last();
+    m_last->setText(QStringLiteral("%1 · last used by <b style='color:%2'>%3</b>, %4")
+                        .arg(instrument.toHtmlEscaped(), th.text.name(), r.user.toHtmlEscaped(), when(r.start, r.end)));
+    QStringList q;
+    for (const QString& p : r.problems) q << "“" + p.toHtmlEscaped() + "”";
+    m_notes->setText(q.isEmpty() ? QStringLiteral("Notes from the last user: none")
+                                 : QStringLiteral("Notes from the last user: <span style='color:%1'>%2</span>")
+                                       .arg(th.accentHover.name(), q.join(" · ")));
 }
 
 void LoginPage::filter() {

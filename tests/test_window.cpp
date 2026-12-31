@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
+#include <QTcpServer>
 #include <QThread>
 #include <QtTest>
 #include <atomic>
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <thread>
 
+#include "core/alfie.h"
 #include "core/emulator.h"
 #include "core/users.h"
 
@@ -64,6 +66,85 @@ private slots:
             std::_Exit(1);
         });
         m_watchdog.start(250);
+        qputenv("LIBREIR_STARTUP_PROBE", "off");   // no window of these tests asks the network, except the start-up tests below
+    }
+    // A window started with the start-up probe pointed at `at`, the menu kept last as `kept` (and older "gui/instrument" `older`).
+    // The probe's answer is handled on this thread: before the first events are processed, nothing of it can have arrived.
+    static std::unique_ptr<MainWindow> startedWith(const QTemporaryDir& d, const QString& at, const QString& kept, const QString& older = {}) {
+        const QString f = d.filePath("s.ini");
+        {
+            QSettings s(f, QSettings::IniFormat);
+            s.setValue("gui/instrument_menu", kept);
+            if (!older.isEmpty()) s.setValue("gui/instrument", older);
+        }
+        qputenv("LIBREIR_STARTUP_PROBE", at.toUtf8());
+        auto w = std::make_unique<MainWindow>("libreir-test-probe-" + QString::number(QCoreApplication::applicationPid()), f, d.path());
+        qputenv("LIBREIR_STARTUP_PROBE", "off");
+        return w;
+    }
+    static QString probeResult(MainWindow& w) { return w.session()->state()["startup_probe"].toObject()["result"].toString(); }
+    struct BenchAt {   // an emulated bench at an address of this computer, served by this thread
+        ir::HttpEmulator emu;
+        QStringList asked;
+        explicit BenchAt(ir::BenchModel m) : emu([m] { auto s = std::make_shared<ir::HarrySimulator>(m); s->setTimeScale(0.01); return s; }()) {
+            emu.onExchange = [this](const QJsonObject& o) { asked << o["request"].toString(); };
+            QString e;
+            emu.listen(QHostAddress::LocalHost, 0, &e);
+        }
+        QString at() const { return "127.0.0.1:" + QString::number(emu.port()); }
+    };
+    void startFindsHarryOrAlfie() {   // selected, kept for the next start, not connected; one page read, nothing else
+        for (const ir::BenchModel m : {ir::BenchModel::Harry, ir::BenchModel::Alfie}) {
+            BenchAt bench(m);
+            QTemporaryDir d;
+            const QString want = m == ir::BenchModel::Alfie ? ir::alfie::kKey : QStringLiteral("harry");
+            auto w = startedWith(d, bench.at(), "sally");
+            QCOMPARE(menu(*w)->key(), QString("sally"));   // (nothing handled yet)
+            QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("found"), 10000);
+            QCOMPARE(menu(*w)->key(), want);
+            QVERIFY(!menu(*w)->practice() && !w->session()->isConnected() && !w->session()->isActive());
+            QCOMPARE(w->session()->state()["startup_probe"].toObject()["bench"].toString(), want);
+            QCOMPARE(bench.asked, QStringList{"GET /opuslinks.htm HTTP/1.1"});
+            QCOMPARE(QSettings(d.filePath("s.ini"), QSettings::IniFormat).value("gui/instrument_menu").toString(), want);
+        }
+        // Harry's pages are Selene's too: Selene chosen last stays
+        BenchAt harry(ir::BenchModel::Harry);
+        QTemporaryDir d;
+        auto w = startedWith(d, harry.at(), "selene");
+        QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("found"), 10000);
+        QCOMPARE(menu(*w)->key(), QString("selene"));
+    }
+    void startFindsNothing() {   // the spectrometer chosen last; the simulator never
+        quint16 closed = 0;
+        {
+            QTcpServer t;
+            QVERIFY(t.listen(QHostAddress::LocalHost, 0));
+            closed = t.serverPort();
+        }
+        const QString nobody = "127.0.0.1:" + QString::number(closed);
+        {
+            QTemporaryDir d;
+            auto w = startedWith(d, nobody, "sally");
+            QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("nothing"), 10000);
+            QCOMPARE(menu(*w)->key(), QString("sally"));
+            QVERIFY(!w->session()->isConnected());
+        }
+        QTemporaryDir d;
+        auto w = startedWith(d, nobody, "simulator", "selene");   // the simulator saved last (an older version): not restored
+        QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("nothing"), 10000);
+        QCOMPARE(menu(*w)->key(), QString("selene"));
+        QVERIFY(!menu(*w)->practice() && !w->session()->isConnected() && !w->session()->isActive());
+    }
+    void lateAnswerAfterAChoice() {   // the menu used before the answer came: the answer changes nothing
+        BenchAt alfie(ir::BenchModel::Alfie);
+        QTemporaryDir d;
+        auto w = startedWith(d, alfie.at(), "harry");
+        menu(*w)->choose("sally");   // before any event is processed: the answer cannot have been handled yet
+        QCOMPARE(menu(*w)->key(), QString("sally"));
+        QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("found"), 10000);
+        QCoreApplication::processEvents();
+        QCOMPARE(menu(*w)->key(), QString("sally"));
+        QCOMPARE(QSettings(d.filePath("s.ini"), QSettings::IniFormat).value("gui/instrument_menu").toString(), QString("sally"));
     }
     void settingsOfOlderVersions() {   // "files" and "simulator" are no choices any more: the last spectrometer, nothing connected
         for (const char* old : {"files", "simulator", ""})

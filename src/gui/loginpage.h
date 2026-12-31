@@ -15,6 +15,7 @@ class LoginPage : public QWidget {
 public:
     explicit LoginPage(QWidget* parent = nullptr);
     void reload(const QString& dataRoot, const QString& instrument);   // the list, the last user and their notes
+    void setInstrument(const QString& instrument);   // only the instrument's name in the line above the list (nothing typed is lost)
     bool eventFilter(QObject* o, QEvent* e) override;
 
     bool fromOutside() const { return m_fromOutside; }   // the dialog of this sign-in was used by a command from outside
@@ -25,6 +26,7 @@ signals:
 private:
     bool m_fromOutside = false;
     void filter();
+    void showLast(const QString& instrument);   // the line with the instrument, the last user and their notes
     void start();
     void newUser();
     void adminLogin();

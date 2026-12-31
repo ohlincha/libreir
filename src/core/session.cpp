@@ -228,7 +228,8 @@ Spectrum Session::sampleChannel() const {
 
 QJsonObject Session::commandHelp() {
     return {
-        {"state", "everything: connection, bench status (vacuum, pressures), settings, background, last result"},
+        {"state", "everything: connection, bench status (vacuum, pressures), settings, background, last result; "
+                   "startup_probe: the bench found at the window's start (result found|nothing|skipped|asking|not asked, bench, model)"},
         {"connect", "host=10.10.0.1 | sim [time_scale=]  (a job)"},
         {"disconnect", ""},
         {"set", "zero_filling=1|2|4|8 apodization=bh3|bh4|happ-genzel|triangular|boxcar (LibreIR's own calculation, "
@@ -341,6 +342,7 @@ QJsonObject Session::state() const {
     QJsonObject st = m_status.toJson();
     if (m_statusTime > 0) st["age_s"] = std::round((nowEpoch() - m_statusTime) * 10) / 10;
     o["status"] = st;
+    o["startup_probe"] = m_startupProbe;   // the bench found at the window's start (result: asking, found, nothing, skipped, not asked)
     QJsonObject bg{{"valid", !m_background.isEmpty()}};
     if (m_background.isEmpty() && !m_bgFrom.isEmpty()) bg["other_bench"] = m_bgFrom;   // it was measured there
     if (!m_background.isEmpty()) {
@@ -556,6 +558,98 @@ void Session::startJob(const QString& job, std::function<bool(QString*)> work) {
             emit idle();
         });
     });
+}
+
+// The bench at an address, from its first page alone: Harry's check first (the model and serial number in the title), then
+// Alfie's (its heading and links), as the connect to a bare address does. "": neither.
+static QString benchOnPage(const QByteArray& page, QString* model, QString* serial) {
+    const QString name = harry::instrumentName(page);
+    if (!name.isEmpty()) {
+        *model = name.section(" SN_", 0, 0);
+        *serial = name.section(" SN_", 1);
+        return QStringLiteral("harry");
+    }
+    if (alfie::identity(page, model, serial)) return alfie::kKey;
+    return {};
+}
+
+bool Session::startProbe(const QString& host, int timeoutMs) {
+    const QString addr = host.section('@', -1).trimmed();
+    QString skip;
+    if (addr.isEmpty() || addr.startsWith("sim", Qt::CaseInsensitive) || addr.endsWith("-sim", Qt::CaseInsensitive) ||
+        addr.startsWith("sally", Qt::CaseInsensitive))
+        skip = QStringLiteral("not a network address");   // (the simulator and Sally are never asked)
+    else if (m_busy || isConnected())
+        skip = QStringLiteral("already connected");
+    {
+        QMutexLocker l(&m_mutex);
+        m_startupProbe = skip.isEmpty() ? QJsonObject{{"result", "asking"}, {"host", addr}}
+                                        : QJsonObject{{"result", "skipped"}, {"host", addr}, {"why", skip}};
+    }
+    emit stateChanged();
+    if (!skip.isEmpty()) {
+        emit probed(QString());
+        return false;
+    }
+    QMetaObject::invokeMethod(m_workerObj, [this, addr, timeoutMs] {
+        QJsonObject r{{"host", addr}};
+        QString found;
+        // One LibreIR per bench (cmdConnect): while another one on this computer holds the bench, nothing is sent to it.
+        // The lock is only tried here (and let go at once), never kept.
+        const QString key = benchLockKey(addr);
+        QString held;
+        {
+            QMutexLocker l(&m_mutex);
+            held = m_benchLockKey;
+        }
+        QString skip;
+        if (isConnected() || m_busy) {   // (a connect asked for meanwhile goes first)
+            skip = QStringLiteral("a connection was asked for");
+        } else if (key != held) {
+            BenchLock lock;
+            bool busy = false;
+            qint64 owner = 0;
+            QString why;
+            if (!lock.acquire(benchLockFolder() + "/libreir-bench-" + key + ".lock", &busy, &owner, &why))
+                skip = busy ? QStringLiteral("another LibreIR on this computer is connected to this spectrometer")
+                            : "the lock file cannot be opened (" + why + ")";
+        }
+        if (!skip.isEmpty()) {
+            r["result"] = QStringLiteral("skipped");
+            r["why"] = skip;
+            m_log.note("start: no spectrometer asked (" + skip + ")");
+        } else {
+            const int port = addr.count(':') == 1 ? addr.section(':', 1).toInt() : 0;
+            const bool given = port > 0 && port < 65536;
+            TcpHttpTransport io(given ? addr.section(':', 0, 0) : addr, given ? quint16(port) : quint16(80));
+            io.setLog(&m_log);
+            m_log.note("start: which spectrometer is at " + io.describe() + " (its first page only)");
+            QByteArray page;
+            QString type, e, model, serial;
+            if (!io.get(QStringLiteral("/opuslinks.htm"), &page, &type, timeoutMs, &e)) {
+                r["result"] = QStringLiteral("nothing");
+                r["why"] = e;
+            } else if ((found = benchOnPage(page, &model, &serial)).isEmpty()) {
+                r["result"] = QStringLiteral("nothing");
+                r["why"] = QStringLiteral("this address does not answer as a known spectrometer");
+            } else {
+                r["result"] = QStringLiteral("found");
+                r["bench"] = found;
+                r["model"] = model;
+                r["serial"] = serial;
+            }
+            m_log.note("start: " + (found.isEmpty() ? "no spectrometer found (" + r["why"].toString() + ")" : "found " + found + " (" + model + ")"));
+        }
+        QMetaObject::invokeMethod(this, [this, r, found] {
+            {
+                QMutexLocker l(&m_mutex);
+                m_startupProbe = r;
+            }
+            emit probed(found);
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 bool Session::waitIdle(int timeoutMs) {

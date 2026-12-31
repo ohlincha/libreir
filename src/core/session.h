@@ -101,8 +101,15 @@ public:
     void setSallyFiles(const QString& dir) { m_sallyFiles = dir; }
     QString sallyFiles() const { return m_sallyFiles; }
     void setSampleName(const QString& n) { m_sampleName = n; }
+    // At the start of the window: which bench answers at host (Harry's address), from ONE read of its first page, as the
+    // connect's own check does; nothing else is sent, and nothing is connected. Asynchronous (on the worker thread, before
+    // any connect asked for later); the answer comes with probed() and in state()["startup_probe"]. Skipped while another
+    // LibreIR on this computer holds the bench's lock, and while this one is connected or busy. False: not asked.
+    bool startProbe(const QString& host, int timeoutMs = 1500);
 
 signals:
+    // the start-up probe's answer: "harry" or "alfie" (alfie::kKey); "" when nothing answered as either, or it was skipped
+    void probed(const QString& bench);
     void stateChanged();
     void spectrumChanged();
     void jobFinished(const QString& job, bool ok, const QString& error);
@@ -217,6 +224,7 @@ private:
     QString m_userSlug, m_vacSeen;
     bool m_admin = false, m_requireUser = false;
     bool m_keepRaw = true;   // the raw scans of every run in the day's folder (Alfie); under m_mutex
+    QJsonObject m_startupProbe{{"result", "not asked"}};   // what startProbe() found; under m_mutex
     QJsonObject m_method;   // the method loaded last: name, path, settings
     double m_simScale = 1;
     std::atomic_bool m_simFilmByHand{false};   // "sim sample=" used: the film no longer follows background/sample
