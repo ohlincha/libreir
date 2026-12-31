@@ -2,10 +2,11 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
-## Unreleased
+## 0.11.5 (31 December 2026)
 
 - The instrument menu has **Simulator** again, as its last entry; Help > Practice run is gone. The panel at the left chooses the spectrometer it simulates. Every start is on the spectrometer chosen last, also when the simulator was used last. Files open always.
 - Command line: `simulator on` and `simulator off` replace `practice`; `window` says `simulator`. Refused while a job runs: stop it first.
+- Quit asks while a job runs. A simulated spectrum keeps "(simulated)" in its title after the simulator is left.
 
 ## 0.11.4 (29 December 2026)
 
