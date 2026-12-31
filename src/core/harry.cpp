@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QTimeZone>
 #include <QUrlQuery>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <cstring>
@@ -35,6 +36,8 @@ void HttpTransport::note(const QString& text) {
 }
 
 bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* contentType, int timeoutMs, QString* error) {
+    QElapsedTimer t;   // timeoutMs: the whole exchange, the connection and the sending included
+    t.start();
     QTcpSocket s;
     s.connectToHost(m_host, m_port);
     if (!s.waitForConnected(std::min(timeoutMs, 5000)))
@@ -44,13 +47,11 @@ bool TcpHttpTransport::get(const QString& pq, QByteArray* body, QString* content
                            "Host: " + m_host.toLatin1() + "\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n";
     if (m_log) m_log->data("out", pq.toLatin1());
     s.write(req);
-    s.waitForBytesWritten(2000);
+    s.waitForBytesWritten(int(std::clamp<qint64>(timeoutMs - t.elapsed(), 1, 2000)));
     QByteArray all;
-    QElapsedTimer t;
-    t.start();
     qint64 need = -1, headerEnd = -1;
     while (t.elapsed() < timeoutMs) {
-        if (s.bytesAvailable() == 0 && !s.waitForReadyRead(200)) {
+        if (s.bytesAvailable() == 0 && !s.waitForReadyRead(int(std::clamp<qint64>(timeoutMs - t.elapsed(), 1, 200)))) {
             if (s.state() != QAbstractSocket::ConnectedState) break;
             continue;
         }

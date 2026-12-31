@@ -574,11 +574,11 @@ static QString benchOnPage(const QByteArray& page, QString* model, QString* seri
 }
 
 bool Session::startProbe(const QString& host, int timeoutMs) {
-    const QString addr = host.section('@', -1).trimmed();
+    // Only what the connect itself would reach over the network: never the simulator, never Sally (cmdConnect, makeBench)
+    const QString h = host.trimmed(), addr = h.section('@', -1).trimmed();
     QString skip;
-    if (addr.isEmpty() || addr.startsWith("sim", Qt::CaseInsensitive) || addr.endsWith("-sim", Qt::CaseInsensitive) ||
-        addr.startsWith("sally", Qt::CaseInsensitive))
-        skip = QStringLiteral("not a network address");   // (the simulator and Sally are never asked)
+    if (addr.isEmpty() || isSimulatedHost(h) || h.startsWith("sally", Qt::CaseInsensitive))
+        skip = QStringLiteral("not a network address");
     else if (m_busy || isConnected())
         skip = QStringLiteral("already connected");
     {
@@ -591,11 +591,14 @@ bool Session::startProbe(const QString& host, int timeoutMs) {
         emit probed(QString());
         return false;
     }
-    QMetaObject::invokeMethod(m_workerObj, [this, addr, timeoutMs] {
+    // One deadline for all of it, from now: waiting for the worker, the lock, the connection, the answer.
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    QMetaObject::invokeMethod(m_workerObj, [this, addr, timeoutMs, clock] {
         QJsonObject r{{"host", addr}};
         QString found;
         // One LibreIR per bench (cmdConnect): while another one on this computer holds the bench, nothing is sent to it.
-        // The lock is only tried here (and let go at once), never kept.
+        // The lock is held for the whole request (another LibreIR cannot connect meanwhile) and let go before the answer is told.
         const QString key = benchLockKey(addr);
         QString held;
         {
@@ -603,14 +606,20 @@ bool Session::startProbe(const QString& host, int timeoutMs) {
             held = m_benchLockKey;
         }
         QString skip;
-        if (isConnected() || m_busy) {   // (a connect asked for meanwhile goes first)
+        std::unique_ptr<BenchLock> lock;
+        const qint64 left = timeoutMs - clock->elapsed();
+        if (m_stop) {
+            skip = QStringLiteral("the program is closing");
+        } else if (isConnected() || m_busy) {   // (a connect asked for meanwhile goes first)
             skip = QStringLiteral("a connection was asked for");
+        } else if (left <= 0) {
+            skip = QStringLiteral("too late (the start is over)");
         } else if (key != held) {
-            BenchLock lock;
+            lock = std::make_unique<BenchLock>();
             bool busy = false;
             qint64 owner = 0;
             QString why;
-            if (!lock.acquire(benchLockFolder() + "/libreir-bench-" + key + ".lock", &busy, &owner, &why))
+            if (!lock->acquire(benchLockFolder() + "/libreir-bench-" + key + ".lock", &busy, &owner, &why))
                 skip = busy ? QStringLiteral("another LibreIR on this computer is connected to this spectrometer")
                             : "the lock file cannot be opened (" + why + ")";
         }
@@ -626,7 +635,12 @@ bool Session::startProbe(const QString& host, int timeoutMs) {
             m_log.note("start: which spectrometer is at " + io.describe() + " (its first page only)");
             QByteArray page;
             QString type, e, model, serial;
-            if (!io.get(QStringLiteral("/opuslinks.htm"), &page, &type, timeoutMs, &e)) {
+            const qint64 budget = std::max<qint64>(1, timeoutMs - clock->elapsed());
+            const bool got = io.get(QStringLiteral("/opuslinks.htm"), &page, &type, int(budget), &e);
+            if (got && clock->elapsed() > timeoutMs) {   // an answer after the deadline is not taken
+                r["result"] = QStringLiteral("nothing");
+                r["why"] = QStringLiteral("no answer in time");
+            } else if (!got) {
                 r["result"] = QStringLiteral("nothing");
                 r["why"] = e;
             } else if ((found = benchOnPage(page, &model, &serial)).isEmpty()) {
@@ -640,6 +654,8 @@ bool Session::startProbe(const QString& host, int timeoutMs) {
             }
             m_log.note("start: " + (found.isEmpty() ? "no spectrometer found (" + r["why"].toString() + ")" : "found " + found + " (" + model + ")"));
         }
+        lock.reset();   // let go before the answer is told
+        // (queued to the session: dropped by Qt if the session is gone; ~Session joins this thread before anything is destroyed)
         QMetaObject::invokeMethod(this, [this, r, found] {
             {
                 QMutexLocker l(&m_mutex);
@@ -784,7 +800,7 @@ static bool sameLength(Spectrum* a, QByteArray* aFile, double aLow, double aHigh
 QJsonObject Session::cmdConnect(const QJsonObject& r) {
     if (m_busy) return err("busy with " + m_job);
     const QString host = r["host"].toString(r["port"].toString("10.10.0.1"));
-    const bool sim = host.startsWith("sim") || host.endsWith("-sim", Qt::CaseInsensitive);
+    const bool sim = isSimulatedHost(host);
     const double scale = r["time_scale"].toDouble(m_simScale);
     const QString files = r.contains("files") ? r["files"].toString() : m_sallyFiles;
     {   // a stage of the other kind never stays: no real stage under the simulator, no simulated one with a real bench

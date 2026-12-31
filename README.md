@@ -17,7 +17,7 @@ every measurement in files that other programs can read.
 
 To try the program without a spectrometer, start *LibreIR (simulator, no instrument)*, or choose *Simulator* in the instrument menu at the top left.
 
-At the start the instrument menu selects Harry or Alfie if one answers at the network address (LibreIR reads the bench's first page, nothing else, and does not connect); otherwise the instrument chosen last.
+At the start the instrument menu selects Harry or Alfie if one answers at the network address (LibreIR reads the bench's first page, nothing else, and does not connect); otherwise the instrument chosen last. Selene chosen last stays selected when Harry's pages answer (Selene's are the same).
 
 ## Instruments
 

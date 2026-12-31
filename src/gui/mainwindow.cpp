@@ -282,10 +282,12 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
         if (!m_signedIn) m_login->setInstrument(instrumentName());
         refresh();
     });
-    // (not for --demo, which plays the simulator; asked once the window's start is done)
+    // (asked once the window's start is done; never for --demo or the simulator, nor once the menu was used: nothing is sent then)
     const QString probeAt = qEnvironmentVariable("LIBREIR_STARTUP_PROBE", m_settings->value("gui/host", "10.10.0.1").toString());
     if (probeAt.compare("off", Qt::CaseInsensitive) != 0)
-        QTimer::singleShot(0, this, [this, probeAt] { if (!m_demoPending) m_session.startProbe(probeAt); });
+        QTimer::singleShot(0, this, [this, probeAt] {
+            if (!m_demoPending && !m_instBox->practice() && !m_instBox->touched()) m_session.startProbe(probeAt);
+        });
 }
 
 MainWindow::~MainWindow() {
@@ -1512,7 +1514,7 @@ sudo nmcli connection up harry</pre></li>
 </ul>
 <p>Check with <tt>ping 10.10.0.1</tt> (bench switched on), then pick the instrument and press <b>Connect</b>.
 At the start LibreIR selects Harry or Alfie by itself if one answers at the address (it reads the bench's first page only);
-otherwise the instrument chosen last.
+otherwise the instrument chosen last. Selene's pages look like Harry's: Selene chosen last stays selected.
 A bench set to another address: the administrator enters it under <i>Instrument address</i> in the admin window;
 give the computer an address in the same network.</p>
 )";

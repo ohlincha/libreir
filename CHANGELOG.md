@@ -4,7 +4,7 @@ Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
 ## Unreleased
 
-- At the start LibreIR asks which spectrometer is at the network address (it reads the bench's first page, nothing else) and selects Harry or Alfie in the instrument menu if one answers; it does not connect. Nothing answers: the spectrometer chosen last, as before. A bench another LibreIR on this computer is connected to is not asked. Sally is not asked. `state` says what was found (`startup_probe`).
+- At the start LibreIR asks which spectrometer is at the network address (it reads the bench's first page, nothing else) and selects Harry or Alfie in the instrument menu if one answers; it does not connect. Nothing answers: the spectrometer chosen last, as before. Selene chosen last stays selected when Harry's pages answer (they are the same). A bench another LibreIR on this computer is connected to is not asked; the simulator and Sally are not asked. The answer must come within 1.5 s. `state` says what was found (`startup_probe`).
 
 ## 0.11.5 (31 December 2026)
 

@@ -94,6 +94,25 @@ private:   // helpers (moc: no struct in a slots section)
         }
         QString at() const { return "127.0.0.1:" + QString::number(emu.port()); }
     };
+    struct HeldBench {   // takes the request and answers (Harry's first page, in short) only when told; served by this thread
+        QTcpServer server;
+        QTcpSocket* sock = nullptr;
+        QByteArray got;
+        HeldBench() {
+            server.listen(QHostAddress::LocalHost, 0);
+            QObject::connect(&server, &QTcpServer::newConnection, [this] {
+                sock = server.nextPendingConnection();
+                QObject::connect(sock, &QTcpSocket::readyRead, [this] { got += sock->readAll(); });
+            });
+        }
+        QString at() const { return "127.0.0.1:" + QString::number(server.serverPort()); }
+        bool asked() const { return got.contains("\r\n\r\n"); }
+        void answer() {
+            sock->write(ir::HttpEmulator::response(200, "text/html", "<html><title>TEST BENCH SN_0001</title></html>"));
+            sock->flush();
+            sock->disconnectFromHost();
+        }
+    };
 private slots:
     void startFindsHarryOrAlfie() {   // selected, kept for the next start, not connected; one page read, nothing else
         for (const ir::BenchModel m : {ir::BenchModel::Harry, ir::BenchModel::Alfie}) {
@@ -137,16 +156,51 @@ private slots:
         QCOMPARE(menu(*w)->key(), QString("selene"));
         QVERIFY(!menu(*w)->practice() && !w->session()->isConnected() && !w->session()->isActive());
     }
-    void lateAnswerAfterAChoice() {   // the menu used before the answer came: the answer changes nothing
-        BenchAt alfie(ir::BenchModel::Alfie);
+    void choiceBeforeTheProbe() {   // the menu used, or the simulator chosen, before the start was done: nothing is asked
+        for (const char* pick : {"sally", "simulator"}) {
+            BenchAt alfie(ir::BenchModel::Alfie);
+            QTemporaryDir d;
+            auto w = startedWith(d, alfie.at(), "harry");
+            menu(*w)->choose(pick);   // before any event is processed: the probe has not been started yet
+            QTest::qWait(0);
+            QCoreApplication::processEvents();
+            QCOMPARE(probeResult(*w), QString("not asked"));
+            QCOMPARE(menu(*w)->key(), QString(pick));
+            QVERIFY(alfie.asked.isEmpty());
+            QCOMPARE(QSettings(d.filePath("s.ini"), QSettings::IniFormat).value("gui/instrument_menu").toString(),
+                     QString(pick) == "sally" ? QString("sally") : QString("harry"));
+        }
+    }
+    void choiceWhileAsking() {   // the menu used after the bench got the request, the answer after: it changes nothing
+        HeldBench bench;
         QTemporaryDir d;
-        auto w = startedWith(d, alfie.at(), "harry");
-        menu(*w)->choose("sally");   // before any event is processed: the answer cannot have been handled yet
-        QCOMPARE(menu(*w)->key(), QString("sally"));
+        auto w = startedWith(d, bench.at(), "alfie");
+        QTRY_VERIFY_WITH_TIMEOUT(bench.asked(), 10000);
+        menu(*w)->choose("sally");
+        bench.answer();
         QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("found"), 10000);
         QCoreApplication::processEvents();
         QCOMPARE(menu(*w)->key(), QString("sally"));
         QCOMPARE(QSettings(d.filePath("s.ini"), QSettings::IniFormat).value("gui/instrument_menu").toString(), QString("sally"));
+    }
+    void answerAfterTheDeadline() {   // the bench answers after the probe gave up: nothing found, the choice kept last stays
+        HeldBench bench;
+        QTemporaryDir d;
+        auto w = startedWith(d, bench.at(), "sally");
+        QTRY_VERIFY_WITH_TIMEOUT(bench.asked(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(probeResult(*w), QString("nothing"), 10000);
+        bench.answer();
+        QCoreApplication::processEvents();
+        QCOMPARE(probeResult(*w), QString("nothing"));
+        QCOMPARE(menu(*w)->key(), QString("sally"));
+    }
+    void closedWhileAsking() {   // the window closed while the bench is asked: it closes (the request ends at its deadline)
+        HeldBench bench;
+        QTemporaryDir d;
+        auto w = startedWith(d, bench.at(), "sally");
+        QTRY_VERIFY_WITH_TIMEOUT(bench.asked(), 10000);
+        w.reset();
+        QCoreApplication::processEvents();
     }
     void settingsOfOlderVersions() {   // "files" and "simulator" are no choices any more: the last spectrometer, nothing connected
         for (const char* old : {"files", "simulator", ""})

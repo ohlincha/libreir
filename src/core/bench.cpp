@@ -6,7 +6,7 @@
 namespace ir {
 
 HarryBench::HarryBench(const QString& host, double simTimeScale, TrafficLog* log, BenchModel model) : m_model(model) {
-    if (host == "sim" || host.startsWith("sim") || host.endsWith("-sim", Qt::CaseInsensitive)) {
+    if (isSimulatedHost(host)) {
         m_sim = std::make_shared<HarrySimulator>(model);
         m_sim->setTimeScale(simTimeScale);
         m_io = std::make_unique<SimHttpTransport>(m_sim);
@@ -19,6 +19,8 @@ HarryBench::HarryBench(const QString& host, double simTimeScale, TrafficLog* log
     m_io->setLog(log);
     m_driver = std::make_unique<HarryDriver>(m_io.get(), model);
 }
+
+bool isSimulatedHost(const QString& host) { return host.startsWith("sim") || host.endsWith("-sim", Qt::CaseInsensitive); }
 
 std::unique_ptr<Bench> makeBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& sallyFiles,
                                  QString* error) {

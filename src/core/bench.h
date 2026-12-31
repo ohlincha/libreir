@@ -135,6 +135,9 @@ private:
     std::unique_ptr<HarryDriver> m_driver;
 };
 
+// The connect to host runs a simulator (no network): "sim...", "...-sim" (the connect's and the start-up probe's one test)
+bool isSimulatedHost(const QString& host);
+
 // A bench from a connect request's host: "sim" (simulated Harry), "sally-sim" (simulated Sally), "selene-sim"
 // (simulated Selene), "selene@<address>" (Selene), "alfie-sim", "alfie@<address>" likewise, else Harry's address
 std::unique_ptr<Bench> makeBench(const QString& host, double simTimeScale, TrafficLog* log, const QString& sallyFiles,

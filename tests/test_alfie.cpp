@@ -3,6 +3,7 @@
 // LIBREIR_ALFIE_PAGES=<folder with the bench's saved pages>: also those (they name the instrument: never in the repo).
 // LIBREIR_ALFIE_SCANS=<folder with scan files W*.0 of one run and its settings file>: also those.
 #include "core/bench.h"
+#include "core/benchlock.h"
 #include "core/emulator.h"
 #include "core/filmcheck.h"
 #include "core/harry.h"
@@ -27,6 +28,37 @@ static QJsonObject partOf(const QJsonObject& health, const QString& id) {
     for (const QJsonValue& p : health["parts"].toArray())
         if (p.toObject()["id"].toString() == id) return p.toObject();
     return {};
+}
+
+// A bench that takes the request and answers only when told (served by the test's thread)
+struct HeldBench {
+    QTcpServer server;
+    QTcpSocket* sock = nullptr;
+    QByteArray got;
+    int connections = 0;
+    HeldBench() {
+        server.listen(QHostAddress::LocalHost, 0);
+        QObject::connect(&server, &QTcpServer::newConnection, [this] {
+            sock = server.nextPendingConnection();
+            ++connections;
+            QObject::connect(sock, &QTcpSocket::readyRead, [this] { got += sock->readAll(); });
+        });
+    }
+    QString at() const { return "127.0.0.1:" + QString::number(server.serverPort()); }
+    void answer() {   // Harry's first page, in short
+        sock->write(HttpEmulator::response(200, "text/html", "<html><title>TEST BENCH SN_0001</title></html>"));
+        sock->flush();
+        sock->disconnectFromHost();
+    }
+};
+
+// the bench's lock as another program would try it: true when nobody holds it
+static bool lockFree(const QString& at) {
+    BenchLock l;
+    bool busy = false;
+    qint64 owner = 0;
+    QString why;
+    return l.acquire(benchLockFolder() + "/libreir-bench-" + benchLockKey(at) + ".lock", &busy, &owner, &why);
 }
 
 // a transport over the simulator that records, and can change the answers
@@ -886,8 +918,9 @@ private slots:
         QCOMPARE(p["result"].toString(), QString("skipped"));
         QVERIFY2(p["why"].toString().contains("another LibreIR"), qPrintable(p["why"].toString()));
         QCOMPARE(asked.size(), before);
-        // the first one is not disturbed: still connected, the bench still its own
+        // the first one is not disturbed: still connected, the bench still its own (its lock still held: nobody else gets it)
         QVERIFY(a.isConnected());
+        QVERIFY(!lockFree(at));
         QVERIFY(a.handle({{"cmd", "disconnect"}})["ok"].toBool());
         // once it has let go, the bench is asked (and the lock tried is not kept: a connect still works)
         QSignalSpy again(&b, &Session::probed);
@@ -896,6 +929,68 @@ private slots:
         QCOMPARE(again.first().first().toString(), QString("harry"));
         job(a, {{"cmd", "connect"}, {"host", at}});
         QVERIFY(a.isConnected());
+    }
+
+    // the lock is held for the whole request: another LibreIR cannot connect to the bench while it is being asked
+    void startupProbeHoldsTheLock() {
+        HeldBench bench;
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QSignalSpy spy(&s, &Session::probed);
+        QVERIFY(lockFree(bench.at()));
+        QVERIFY(s.startProbe(bench.at(), 60000));
+        QTRY_VERIFY_WITH_TIMEOUT(bench.got.contains("\r\n\r\n"), 10000);   // the request is in, the answer not yet
+        QVERIFY(bench.got.startsWith("GET /opuslinks.htm "));
+        QVERIFY(!lockFree(bench.at()));
+        bench.answer();
+        QVERIFY(spy.wait(10000));
+        QCOMPARE(spy.first().first().toString(), QString("harry"));
+        QCOMPARE(s.state()["startup_probe"].toObject()["model"].toString(), QString("TEST BENCH"));
+        QVERIFY(lockFree(bench.at()));   // let go once answered
+        QCOMPARE(bench.connections, 1);
+        // a host the connect takes for a network address is asked: one with a kind before it, too
+        QVERIFY(!isSimulatedHost("SIMLAB.example.org") && isSimulatedHost("sim") && isSimulatedHost("alfie-sim"));
+        HeldBench selene;
+        QSignalSpy spy2(&s, &Session::probed);
+        QVERIFY(s.startProbe("selene@" + selene.at(), 60000));
+        QTRY_VERIFY_WITH_TIMEOUT(selene.got.contains("\r\n\r\n"), 10000);
+        selene.answer();
+        QVERIFY(spy2.wait(10000));
+        QCOMPARE(spy2.first().first().toString(), QString("harry"));
+    }
+
+    // one deadline for the whole probe: no answer in time is nothing found; a deadline already over sends nothing
+    void startupProbeDeadline() {
+        HeldBench bench;
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QSignalSpy spy(&s, &Session::probed);
+        QVERIFY(s.startProbe(bench.at(), 300));
+        QVERIFY(spy.wait(10000));   // the bench took the request and never answered
+        QCOMPARE(spy.first().first().toString(), QString());
+        QCOMPARE(s.state()["startup_probe"].toObject()["result"].toString(), QString("nothing"));
+        QVERIFY(lockFree(bench.at()));
+        HeldBench late;
+        QSignalSpy spy2(&s, &Session::probed);
+        QVERIFY(s.startProbe(late.at(), 0));
+        QVERIFY(spy2.wait(10000));
+        const QJsonObject p = s.state()["startup_probe"].toObject();
+        QCOMPARE(p["result"].toString(), QString("skipped"));
+        QVERIFY2(p["why"].toString().contains("too late"), qPrintable(p["why"].toString()));
+        QCoreApplication::processEvents();
+        QCOMPARE(late.connections, 0);
+    }
+
+    // the program closed while the bench is being asked: it ends (no crash, nothing told afterwards), the lock let go
+    void startupProbeAtClose() {
+        HeldBench bench;
+        QTemporaryDir dir;
+        auto s = std::make_unique<Session>(dir.path());
+        QVERIFY(s->startProbe(bench.at(), 1000));
+        QTRY_VERIFY_WITH_TIMEOUT(bench.got.contains("\r\n\r\n"), 10000);
+        s.reset();   // joins the worker: the request ends at its deadline
+        QCoreApplication::processEvents();
+        QVERIFY(lockFree(bench.at()));
     }
 
     // one LibreIR per bench on this computer: a second program is refused until the first disconnects
