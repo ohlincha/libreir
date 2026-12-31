@@ -68,6 +68,7 @@ private slots:
         m_watchdog.start(250);
         qputenv("LIBREIR_STARTUP_PROBE", "off");   // no window of these tests asks the network, except the start-up tests below
     }
+private:   // helpers (moc: no struct in a slots section)
     // A window started with the start-up probe pointed at `at`, the menu kept last as `kept` (and older "gui/instrument" `older`).
     // The probe's answer is handled on this thread: before the first events are processed, nothing of it can have arrived.
     static std::unique_ptr<MainWindow> startedWith(const QTemporaryDir& d, const QString& at, const QString& kept, const QString& older = {}) {
@@ -93,6 +94,7 @@ private slots:
         }
         QString at() const { return "127.0.0.1:" + QString::number(emu.port()); }
     };
+private slots:
     void startFindsHarryOrAlfie() {   // selected, kept for the next start, not connected; one page read, nothing else
         for (const ir::BenchModel m : {ir::BenchModel::Harry, ir::BenchModel::Alfie}) {
             BenchAt bench(m);
