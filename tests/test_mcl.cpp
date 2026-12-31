@@ -158,6 +158,8 @@ private slots:
         QVERIFY(emu->listen(QHostAddress::LocalHost, 0, &e));
         QVERIFY(s.handle({{"cmd", "connect"}, {"host", "127.0.0.1:" + QString::number(emu->port())}})["ok"].toBool());
         QVERIFY(!s.state()["stage"].toObject()["connected"].toBool());   // the simulator's stage went at once
+        QVERIFY(s.isActive());
+        QVERIFY(!s.handle({{"cmd", "stage"}, {"connect", "sim"}})["ok"].toBool());   // nor while the bench is being connected
         QVERIFY(s.waitIdle(60000));
         QVERIFY2(s.isConnected() && !s.simulated(), qPrintable(s.state()["last_error"].toString()));
         QVERIFY(!s.handle({{"cmd", "stage"}, {"connect", "sim"}})["ok"].toBool());   // beside a real bench

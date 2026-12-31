@@ -306,15 +306,17 @@ void MainWindow::askStoppedBackground() {
 QString MainWindow::quitQuestion() const {
     const QJsonObject st = m_session.state();
     const QString job = st["job"].toString();
-    if (!m_session.isActive() || job == "check_signal") return {};
+    if (job.isEmpty() || job == "check_signal") return {};   // (from the same snapshot)
     const bool sim = st["simulated"].toBool() || m_instBox->practice();
     return QStringLiteral("%1 in progress%2. Stop it and quit?").arg(jobWords(job, true), sim ? QStringLiteral(" (simulator)") : QString());
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    if (m_closing) return e->ignore();   // a second click while the bench stops
-    if (const QString q = quitQuestion(); !q.isEmpty() && QMessageBox::question(this, "Quit", q) != QMessageBox::Yes)
-        return e->ignore();
+    if (m_closing) return e->ignore();   // a second click while the bench stops or the question is open
+    if (const QString q = quitQuestion(); !q.isEmpty()) {
+        const QScopedValueRollback<bool> asking(m_closing, true);
+        if (QMessageBox::question(this, "Quit", q) != QMessageBox::Yes) return e->ignore();
+    }
     if (m_session.state()["job"].toString() == "check_signal") {
         m_closing = true;
         m_session.handle({{"cmd", "disconnect"}});   // stops it first

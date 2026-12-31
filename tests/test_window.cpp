@@ -132,6 +132,16 @@ private slots:
         QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
         QVERIFY(w->quitQuestion().isEmpty());
     }
+    void leavingADisconnectedSimulator() {   // nothing of the simulator stays when it was disconnected first
+        std::unique_ptr<MainWindow> w(window());
+        practice(*w);
+        QTRY_VERIFY_WITH_TIMEOUT(w->session()->isConnected() && !w->session()->isActive(), 30000);
+        QVERIFY(w->session()->handle({{"cmd", "disconnect"}})["ok"].toBool());
+        QTRY_VERIFY(!w->session()->isConnected() && !w->session()->isActive());
+        menu(*w)->choose("sally");
+        QCOMPARE(menu(*w)->key(), QString("sally"));
+        QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
+    }
     void simulatedResultKeepsItsName() {   // a simulated spectrum shown after the simulator was left still says so
         std::unique_ptr<MainWindow> w(window());
         practice(*w);

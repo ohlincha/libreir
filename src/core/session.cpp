@@ -1588,6 +1588,8 @@ QJsonObject Session::cmdStage(const QJsonObject& r) {
         bool benchSim = sim, bench = false;
         {
             QMutexLocker ml(&m_mutex);
+            if (m_busy && m_job == "connect")   // the bench being connected is not known yet: its kind would not be checked
+                return err("a spectrometer is being connected: connect the stage when it is");
             bench = m_connected && m_driver;
             if (bench) benchSim = m_driver->isSimulated();
         }

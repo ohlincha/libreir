@@ -736,7 +736,9 @@ void WindowCommands::run(const QJsonObject& q, const Reply& reply) {
     if (m_name == "quit") {   // a job runs: its question is at the window only (nothing stopped from outside unasked)
         if (const QString q = m_w->quitQuestion(); !q.isEmpty()) return finish(no(q.section('.', 0, 0) + u(": stop it first.")));
         finish(ok());
-        QTimer::singleShot(100, m_w, &QWidget::close);
+        QTimer::singleShot(100, m_w, [w = m_w] {
+            if (w->quitQuestion().isEmpty()) w->close();   // (a job started meanwhile: not closed, never a question unasked)
+        });
         return;
     }
     QObject* o = nullptr;
