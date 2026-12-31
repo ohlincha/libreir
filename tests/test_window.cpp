@@ -376,6 +376,7 @@ private slots:
         for (QAbstractButton* b : q->buttons()) if (b->text() == "Use") { b->click(); break; }
         QTRY_VERIFY(!w->session()->background().isEmpty());
         const QString used = w->session()->background().title;
+        w->session()->setSimTimeScale(1.0);   // this one must not finish before the stop below, also on a slow machine
         w->findChild<QPushButton*>("newBg")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["progress"].toObject()["done"].toInt() >= 1, 30000);
         QString asked;
