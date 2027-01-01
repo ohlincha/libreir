@@ -32,6 +32,7 @@ struct Spectrum {
 
 // sample / background on the same axis: A = -log10(S/B) (block 0x100f), or %T = 100 S/B.
 QVector<QPair<double, double>> cutBands(const Spectrum& s);   // where a too thick sample cut its bands (cm-1, low to high)
+QString phaseHint(const Spectrum& result);   // a hint to try Mertz when a magnitude-corrected band is near 0 %T (empty: none)
 QString measurementNotes(const QJsonObject& meta);   // stopped early, background, too thick, the bench's note: "" when as asked
 bool ratio(const Spectrum& sample, const Spectrum& background, const QString& ordinate, Spectrum* out, QString* error);
 

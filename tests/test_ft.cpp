@@ -266,9 +266,22 @@ private slots:
                 if (d < 120) inMag += mag.y[i], inMz += mz.y[i], ++nIn;
                 else if (d > 350 && d < 900) out = std::max(out, std::abs(mag.y[i] - mz.y[i]));
             }
-            QVERIFY(mag.meta["phase_hint"].isString());
-            QVERIFY(!mz.meta.contains("phase_hint"));
-            QVERIFY(measurementNotes(mag.meta).contains("Mertz"));
+            QVERIFY(phaseHint(mag).contains("Mertz"));
+            QVERIFY(phaseHint(mz).isEmpty());
+            Spectrum a = mag;   // the same in absorbance
+            a.ordinate = kAbs;
+            for (double& y : a.y) y = y > 0 ? -std::log10(y / 100) : NAN;
+            QVERIFY(phaseHint(a).contains("Mertz"));
+        }
+        {   // a Mertz sample over a magnitude background: refused (measure a new background)
+            FtParams p;
+            p.sweeps = 1, p.low = 600, p.high = 3400;
+            Spectrum b, s, r;
+            QString e;
+            QVERIFY(singleChannel(noisy(without, 0, 1), p, &b, &e));
+            p.mertzDoubleSided = true;
+            QVERIFY(singleChannel(noisy(withBand, 3.0, 2), p, &s, &e));
+            QVERIFY(!ratio(s, b, kPercentT, &r, &e) && e.contains("new background"));
         }
         inMag /= nIn, inMz /= nIn;
         QVERIFY2(inMag > 0.5 && inMag > 4 * std::abs(inMz), qPrintable(QString("floor: magnitude %1 %T, Mertz %2 %T").arg(inMag).arg(inMz)));

@@ -100,12 +100,25 @@ QString measurementNotes(const QJsonObject& meta) {
     if (meta["background_coverage"].isString()) n << "Background: " + meta["background_coverage"].toString() + ".";
     if (meta["too_thick"].isString()) n << meta["too_thick"].toString();
     if (const QString own = meta["note"].toString(); !own.isEmpty()) n << own;
-    if (meta["phase_hint"].isString()) n << meta["phase_hint"].toString();
     return n.join(" ");
+}
+
+QString phaseHint(const Spectrum& r) {
+    // the magnitude of a double-sided sweep never goes below zero: near 0 %T its noise sits on a small positive floor
+    if (!r.meta["phase_correction"].toString().startsWith("power spectrum") || r.meta["sweep"].toString() == "single-sided") return {};
+    if (r.ordinate != kPercentT && r.ordinate != kAbs) return {};
+    double lo = INFINITY;
+    for (double y : r.y)
+        if (std::isfinite(y)) lo = std::min(lo, r.ordinate == kPercentT ? y / 100 : std::pow(10.0, -y));
+    return lo < 0.02 ? QStringLiteral("Bands near 0 %T: try Mertz phase correction (Advanced settings, Calculation).") : QString();
 }
 
 bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectrum* out, QString* error) {
     if (s.size() != b.size() || s.isEmpty()) return fail(error, "sample and background have different axes (settings changed?)");
+    for (const char* k : {"apodization", "phase_option"})   // LibreIR's own calculation, when both say
+        if (s.meta.contains(k) && b.meta.contains(k) && s.meta[k] != b.meta[k])
+            return fail(error, QStringLiteral("sample and background were calculated differently (%1: %2 and %3): measure a new background")
+                                   .arg(QString(k).replace('_', ' '), s.meta[k].toString(), b.meta[k].toString()));
     for (int i = 0; i < s.size(); ++i)
         if (std::abs(s.x[i] - b.x[i]) > 1e-6) return fail(error, "sample and background wavenumbers differ");
     const int ls = s.meta["half_length"].toInt(), lb = b.meta["half_length"].toInt();   // (0: a bench that has only one length)
@@ -126,13 +139,6 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
         r.meta["note"] = own.isEmpty() ? mixed : own + "; " + mixed;
     }
     if (b.meta["coverage"].isString()) r.meta["background_coverage"] = b.meta["coverage"];
-    // the magnitude of a double-sided sweep never goes below zero: near 0 %T its noise sits on a small positive floor
-    r.meta.remove("phase_hint");
-    if (s.meta["phase_correction"].toString().startsWith("power spectrum") && s.meta["sweep"].toString() != "single-sided") {
-        double lo = INFINITY;
-        for (double q : through) if (std::isfinite(q)) lo = std::min(lo, q);
-        if (lo < 0.02) r.meta["phase_hint"] = QStringLiteral("Bands near 0 %T: try Mertz phase correction (Advanced settings, Calculation).");
-    }
     markCut(b, through, &r);
     *out = r;
     return true;

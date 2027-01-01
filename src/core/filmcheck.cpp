@@ -97,7 +97,7 @@ Report check(const Spectrum& fine, const Spectrum& plain) {
             double sum = 0;
             for (int i = 0; i < t.size(); ++i) sum += std::pow(y[i] - c[0] - c[1] * t[i] - c[2] * t[i] * t[i], 2);
             r.noise = std::sqrt(sum / (t.size() - 3));
-            if (c[0] > 1) level = c[0];
+            if (c[0] > 0.01) level = c[0];
         }
     }
     const double noiseA = std::isfinite(r.noise) ? r.noise / level / M_LN10 : 0;
