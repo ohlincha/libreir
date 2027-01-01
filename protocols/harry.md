@@ -136,7 +136,7 @@ The vendor software's single channel to 5.6e-5 RMS of its maximum, 4e-4 at worst
 
 - AQM=DD: a forward and a backward sweep, concatenated (14 730 points each at 4 cm-1, 28 950 at 2 cm-1).
 - Each sweep: Blackman-Harris 3-term over the whole sweep, zero-filled to the next power of two (16 384 / 32 768),
-  rotated so the largest point (ZPD) is first, FFT, magnitude; the sweeps averaged.
+  rotated so the largest point (ZPD) is first, FFT, magnitude (single-sided sweeps in LibreIR: Mertz phase correction); the sweeps averaged.
 - Sample spacing half a laser fringe: point k is at k × 2 × LWN / N cm-1 (LWN = 15 799.797586 cm-1, block 0x20).
 - Units: the interferogram times its CSF (0.2 at 10 scans, 0.1 at 20), the sum of the sweeps × 0.0625.
 - Range: the vendor software's 400–4000 cm-1 gives the grid points from floor(400/d) to floor(4000/d) − 1 (399.24–3996.24 at 4 cm-1).

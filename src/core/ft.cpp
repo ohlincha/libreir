@@ -69,6 +69,9 @@ QVector<double> apodization(int n, const QString& c) {
     return w;
 }
 
+// a single-sided sweep needs at least this many points before its zero path difference for Mertz's phase; fewer: the magnitude
+static constexpr int kMertzMinShortSide = 16;
+
 static int nextPow2(int n) {
     int p = 1;
     while (p < n) p <<= 1;
@@ -124,12 +127,16 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         if (error) *error = "unknown apodization " + p.apodization;
         return false;
     }
+    int mertzSweeps = 0;
     for (int s = 0; s < sweeps; ++s) {
         const float* h = ifg.constData() + s * len;
         const int z = peakOf(h, nominalOf(s));
         double mean = 0;
         for (int i = 0; i < len; ++i) mean += h[i];
         mean /= len;
+        // a single-sided sweep: the points on both sides of the zero path difference (the short side) give the phase
+        const int shortSide = std::min(z, len - 1 - z), dir = z <= len - 1 - z ? 1 : -1;   // dir: towards the long side
+        const bool mertz = oneSided && shortSide >= kMertzMinShortSide;
         if (oneSided) {   // each sweep's own zero path difference (a backward sweep has it at the other end)
             const int hs = std::max(1, std::max(z, len - 1 - z));
             for (int i = 0; i < len; ++i) win[i] = windowAt(p.apodization, std::clamp(0.5 + (i - z) / (2.0 * hs), 0.0, 1.0));
@@ -137,11 +144,33 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         // the whole sweep, apodized, zero-filled, ZPD rotated to 0
         QVector<cplx> a(N, cplx(0));
         // (+=: with fewer transform points than the sweep (ZFF=1) the sweep wraps around; otherwise each point once)
-        for (int i = 0; i < len; ++i) a[((i - z) % N + N) % N] += (h[i] - mean) * win[i];
+        for (int i = 0; i < len; ++i) {
+            double w = win[i];
+            if (mertz) {   // Mertz's ramp over the short double-sided part: each path difference counted once in all
+                const double u = dir * (i - z);
+                w *= u >= shortSide ? 1.0 : std::max(0.0, (u + shortSide) / (2.0 * shortSide));
+            }
+            a[((i - z) % N + N) % N] += (h[i] - mean) * w;
+        }
         fft(a);
-        // The magnitude (power-spectrum phase correction): it matches the vendor software's single channel as closely as Mertz
-        // does on the recorded files, and it cannot flip sign on a 180-degree phase jump (as Mertz did on one file).
-        for (int k = 0; k <= N / 2; ++k) sum[k] += std::abs(a[k]);
+        if (mertz) {
+            // Mertz phase correction (L. Mertz, Infrared Phys. 7, 17 (1967)): the phase from the short double-sided part
+            // around the zero path difference (at most phasePoints, triangular window), interpolated onto the fine grid by
+            // zero filling; the spectrum is the real part of the transform turned back by that phase
+            const int m = std::min(shortSide, std::max(kMertzMinShortSide, p.phasePoints / 2));
+            QVector<cplx> b(N, cplx(0));
+            for (int r = -m; r <= m; ++r) b[(r % N + N) % N] += (h[z + r] - mean) * (1.0 - std::abs(r) / (m + 1.0));
+            fft(b);
+            for (int k = 0; k <= N / 2; ++k) {
+                const double ph = std::arg(b[k]);
+                sum[k] += a[k].real() * std::cos(ph) + a[k].imag() * std::sin(ph);
+            }
+            ++mertzSweeps;
+        } else {
+            // The magnitude (power-spectrum phase correction): for double-sided sweeps it matches the vendor software's
+            // single channel as closely as Mertz does on the recorded files, and it cannot flip sign on a 180-degree phase jump.
+            for (int k = 0; k <= N / 2; ++k) sum[k] += std::abs(a[k]);
+        }
     }
     // (a single-sided sweep holds half of the symmetric interferogram: its magnitude is about half)
     const double scale = 0.0625 * p.csf * 2.0 / sweeps * (oneSided ? 2.0 : 1.0);   // The vendor software's single-channel units (empirical, see the header)
@@ -156,7 +185,8 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     s.meta["fft_points"] = N;
     s.meta["apodization"] = FtOptions::apodizationName(p.apodization);
     s.meta["zero_filling"] = p.zeroFill;
-    s.meta["phase_correction"] = "power spectrum (magnitude)";
+    s.meta["phase_correction"] = mertzSweeps == sweeps ? "Mertz" : mertzSweeps ? "Mertz and power spectrum (magnitude)"
+                                                                          : "power spectrum (magnitude)";
     if (oneSided) s.meta["sweep"] = "single-sided";
     *out = s;
     return true;

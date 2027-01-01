@@ -10,8 +10,11 @@
 //     sent to the bench): zero filling 1, 2, 4, 8 (1: half of 2's points; a sweep longer than the transform is
 //     wrapped around, which samples the same spectrum more coarsely), apodization Blackman-Harris 3-term (bh3),
 //     4-term (bh4), Happ-Genzel, triangular, boxcar (none), each over the whole sweep.
-//   - Phase: the magnitude spectrum (as the vendor software's power-spectrum mode). Mertz matched equally on 6 files but
-//     flipped sign on a 180-degree phase jump in one; the magnitude cannot.
+//   - Phase, double-sided sweeps: the magnitude spectrum (as the vendor software's power-spectrum mode). Mertz matched
+//     equally on 6 files but flipped sign on a 180-degree phase jump in one; the magnitude cannot.
+//   - Phase, single-sided sweeps: Mertz (the phase from the short double-sided part, at most phasePoints, and the ramp
+//     over it); the magnitude of a single-sided sweep makes lines 1.5-1.7 times too wide. Fewer than 16 points before
+//     the zero path difference: the magnitude.
 //   - The sweeps averaged; sample spacing half a laser fringe, so point k is at k * 2 * LWN / N cm-1.
 //   - The interferogram times its CSF, and the sum of the sweeps times 0.0625 (empirical): the vendor software's single-channel units.
 #include "core/spectrum.h"

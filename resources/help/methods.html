@@ -14,8 +14,12 @@ bands.</li>
 <li><b>Zero filling</b> to a power of two (factor 2, 4 or 8; default 2) interpolates the spectrum; it adds points,
 not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than that is wrapped around, which
 samples the same spectrum more coarsely.</li>
-<li>The zero path difference is moved to the first point and the sweep Fourier-transformed. The <b>magnitude</b> of
-the transform is used (no phase correction), then the sweeps are averaged. The point spacing follows from the laser
+<li>The zero path difference is moved to the first point and the sweep Fourier-transformed. For a double-sided
+sweep the <b>magnitude</b> of the transform is used (no phase correction). A single-sided sweep (the zero path
+difference near one end) is phase-corrected by Mertz’s method [10]: the phase comes from the short part measured on
+both sides of the zero path difference (at most the phase resolution’s points, triangular window), the points there
+are weighted by a ramp so each path difference counts once, and the real part of the phase-corrected transform is
+used. Then the sweeps are averaged. The point spacing follows from the laser
 wavenumber (@ALFIE@ has a diode laser, whose wavenumber drifts: the bench measures it with every scan, and the mean over the scans is
 used).</li>
 <li>@ALFIE@ gives every sweep as samples at equal times. LibreIR takes the signal at each laser fringe and midway
@@ -114,4 +118,6 @@ form. <i>Appl. Spectrosc.</i> 42 (1988) 151–162.
 <li>D. Gupta, L. Wang, L. M. Hanssen, J. J. Hsia, R. V. Datla, <i>Polystyrene films for calibrating the wavelength
 scale of infrared spectrophotometers — SRM 1921</i>. NIST Special Publication 260-122, 1995.
 <a href="https://doi.org/10.6028/NIST.SP.260-122">doi:10.6028/NIST.SP.260-122</a></li>
+<li>L. Mertz, Auxiliary computation for Fourier spectrometry. <i>Infrared Phys.</i> 7 (1967) 17–23.
+<a href="https://doi.org/10.1016/0020-0891(67)90026-7">doi:10.1016/0020-0891(67)90026-7</a></li>
 </ol>

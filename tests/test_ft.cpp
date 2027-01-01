@@ -55,6 +55,7 @@ private slots:
             FtParams p;
             p.sweeps = 1;
             p.apodization = a;
+            p.zeroFill = 8;   // (finely sampled: a boxcar line is about one point wide at ZFF 2, too coarse to measure its width)
             Spectrum s1, s2;
             QString e;
             QVERIFY(singleChannel(one, p, &s1, &e));
@@ -70,10 +71,85 @@ private slots:
             for (double y : s2.y) h2 = std::max(h2, y);
             // the same line: position and height as from the double-sided sweep of the same path difference
             QVERIFY2(std::abs(x1 - 1601.3) < 0.3, qPrintable(a + QString(" %1").arg(x1)));
-            // (the magnitude of a single-sided sweep: lines about 1.7 times wider, until a phase correction is added)
-            QVERIFY2(w1 / w2 < 2.3, qPrintable(a + QString(" %1 %2").arg(w1).arg(w2)));
-            QVERIFY2(std::abs(h1 / h2 - 1) < 0.15, qPrintable(a + QString(" %1 %2").arg(h1).arg(h2)));
+            // Mertz: the same width as the double-sided sweep (the magnitude made it 1.5-1.7 times wider)
+            QCOMPARE(s1.meta["phase_correction"].toString(), QString("Mertz"));
+            QVERIFY2(std::abs(w1 / w2 - 1) < 0.02, qPrintable(a + QString(" %1 %2").arg(w1).arg(w2)));
+            QVERIFY2(std::abs(h1 / h2 - 1) < 0.02, qPrintable(a + QString(" %1 %2").arg(h1).arg(h2)));
         }
+    }
+
+    void singleSidedBackwardAndShort() {
+        // a backward sweep (the zero path difference near the end) gives the same line as the forward one
+        QVector<float> fwd = line(4000, 1601.3, 150), bwd(fwd.size());
+        for (int i = 0; i < fwd.size(); ++i) bwd[i] = fwd[fwd.size() - 1 - i];
+        FtParams p;
+        p.sweeps = 1;
+        Spectrum sf, sb;
+        QString e;
+        QVERIFY(singleChannel(fwd, p, &sf, &e));
+        QVERIFY(singleChannel(bwd, p, &sb, &e));
+        QCOMPARE(sb.meta["phase_correction"].toString(), QString("Mertz"));
+        QCOMPARE(sf.size(), sb.size());
+        double top = 0;
+        for (double y : sf.y) top = std::max(top, y);
+        for (int i = 0; i < sf.size(); ++i) QVERIFY2(std::abs(sf.y[i] - sb.y[i]) < 1e-6 * top, qPrintable(QString::number(i)));
+        // forward and backward in one acquisition (two sweeps): the same again
+        QVector<float> both = fwd + bwd;
+        p.sweeps = 2;
+        Spectrum s2;
+        QVERIFY(singleChannel(both, p, &s2, &e));
+        for (int i = 0; i < sf.size(); ++i) QVERIFY(std::abs(sf.y[i] - s2.y[i]) < 1e-6 * top);
+        // too few points before the zero path difference for a phase: the magnitude, said so
+        p.sweeps = 1;
+        Spectrum ss;
+        QVERIFY(singleChannel(line(4000, 1601.3, 5), p, &ss, &e));
+        QCOMPARE(ss.meta["phase_correction"].toString(), QString("power spectrum (magnitude)"));
+        // a double-sided sweep keeps the magnitude
+        Spectrum sd;
+        QVERIFY(singleChannel(line(4000, 1601.3), p, &sd, &e));
+        QCOMPARE(sd.meta["phase_correction"].toString(), QString("power spectrum (magnitude)"));
+    }
+
+    void singleSidedNarrowBandDepth() {
+        // a narrow absorption band (HWHM 2 cm-1) on a flat continuum, 4 cm-1 resolution, 32 cm-1 phase resolution, with a
+        // linear phase error (ZPD between two samples): the single-sided band depth as the double-sided one (the magnitude
+        // gave 0.259 where 0.341 is right)
+        const double lwn = 15799.797586, dx = 1 / (2 * lwn);
+        const int after = int(std::lround(0.9 / (4 * dx))), before = int(std::lround(0.9 / (32 * dx)));   // 1/(res) path
+        auto ifgOf = [&](int from, int to) {
+            QVector<float> v;
+            for (int i = from; i <= to; ++i) {
+                const double x = (i + 0.3) * dx;   // (ZPD 0.3 of a point before sample 0)
+                double y = 0;
+                for (double nu = 1000; nu <= 3000; nu += 1) {   // continuum 1000-3000 minus a Lorentzian at 2000.5
+                    const double t = 1 - 0.5 / (1 + std::pow((nu - 2000.5) / 2, 2));
+                    y += t * std::cos(2 * M_PI * nu * x);
+                }
+                v << float(y);
+            }
+            return v;
+        };
+        FtParams p;
+        p.sweeps = 1;
+        p.apodization = "boxcar";
+        p.phasePoints = 2 * before;
+        p.low = 1500;
+        p.high = 2500;
+        Spectrum s1, s2;
+        QString e;
+        QVERIFY(singleChannel(ifgOf(-before, after), p, &s1, &e));
+        QVERIFY(singleChannel(ifgOf(-after, after), p, &s2, &e));
+        auto depth = [](const Spectrum& s) {
+            double lo = 1e300, cont = 0;
+            int n = 0;
+            for (int i = 0; i < s.size(); ++i) {
+                if (std::abs(s.x[i] - 2000.5) < 10) lo = std::min(lo, s.y[i]);
+                if (std::abs(s.x[i] - 1750) < 100) cont += s.y[i], ++n;
+            }
+            return 1 - lo / (cont / n);
+        };
+        const double d1 = depth(s1), d2 = depth(s2);
+        QVERIFY2(std::abs(d1 - d2) < 0.01, qPrintable(QString("%1 %2").arg(d1).arg(d2)));
     }
 
     void zeroFillingAndApodization() {
