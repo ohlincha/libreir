@@ -376,7 +376,8 @@ private slots:
         for (QAbstractButton* b : q->buttons()) if (b->text() == "Use") { b->click(); break; }
         QTRY_VERIFY(!w->session()->background().isEmpty());
         const QString used = w->session()->background().title;
-        w->session()->setSimTimeScale(1.0);   // this one must not finish before the stop below, also on a slow machine
+        // this one must not finish before the stop below, also on a slow machine (the simulator's pace is set at connect)
+        QVERIFY(w->session()->handle({{"cmd", "set"}, {"scans", 1000}})["ok"].toBool());
         w->findChild<QPushButton*>("newBg")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->session()->state()["progress"].toObject()["done"].toInt() >= 1, 30000);
         QString asked;
@@ -388,6 +389,7 @@ private slots:
         w->session()->handle({{"cmd", "stop"}});
         QVERIFY(w->session()->waitIdle(30000));
         QCOMPARE(w->session()->background().title, used);
+        QVERIFY(w->session()->state()["background"].toObject()["stopped"].toObject()["name"].toString() != used);
     }
     void closedDuringCheckSignal() {   // stopped, disconnected, closed; a click on the running check does nothing
         std::unique_ptr<MainWindow> w(window());
