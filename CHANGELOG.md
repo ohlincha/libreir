@@ -2,6 +2,10 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.7 (1 January 2027)
+
+- Single-sided sweeps (the zero path difference near one end of the sweep) are now phase-corrected by Mertz's method: the phase comes from the short part measured on both sides of the zero path difference, at the phase resolution. Before, the magnitude of the transform was used, which made bands 1.5 to 1.7 times too wide and narrow bands too shallow. Double-sided sweeps are calculated as before. Spectra saved earlier are not changed: open the file with the interferogram again, or transform it again, to get the corrected spectrum. The single channel's `phase_correction` says `Mertz`.
+
 ## 0.11.6 (31 December 2026)
 
 - At the start LibreIR asks which spectrometer is at the network address (it reads the bench's first page, nothing else) and selects Harry or Alfie in the instrument menu if one answers; it does not connect. Nothing answers: the spectrometer chosen last, as before. Selene chosen last stays selected when Harry's pages answer (they are the same). A bench another LibreIR on this computer is connected to is not asked; the simulator and Sally are not asked. The answer must come within 1.5 s. `state` says what was found (`startup_probe`).
