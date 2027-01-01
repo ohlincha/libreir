@@ -216,7 +216,7 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
     s.meta["fft_points"] = N;
     s.meta["apodization"] = FtOptions::apodizationName(p.apodization);
     s.meta["zero_filling"] = p.zeroFill;
-    s.meta["phase_option"] = p.mertzDoubleSided ? "mertz" : "magnitude";   // the user's choice (sample and background must agree)
+    if (!oneSided) s.meta["phase_option"] = p.mertzDoubleSided ? "mertz" : "magnitude";   // the user's choice (sample and background must agree)
     s.meta["phase_correction"] = mertzSweeps == sweeps ? "Mertz" : mertzSweeps ? "Mertz and power spectrum (magnitude)"
                                                                           : "power spectrum (magnitude)";
     if (oneSided) s.meta["sweep"] = "single-sided";

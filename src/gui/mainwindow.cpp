@@ -2543,7 +2543,7 @@ void MainWindow::showSpectra() {
     else if (s.meta.contains("baseline")) ro << "baseline corrected";
     if (!raw && s.ordinate == kPercentT && (pr.normalise != "none" || pr.derivative > 0)) ro << "normalise, derivative: A only";
     QString note = measurementNotes(s.meta);   // what is not as asked for
-    if (const QString hint = phaseHint(s); !hint.isEmpty()) note = note.isEmpty() ? hint : note + " " + hint;
+    if (const QString hint = phaseHint(raw ? s : m_session.shownRaw()); !hint.isEmpty())   // (from A or %T, not processed) note = note.isEmpty() ? hint : note + " " + hint;
     m_noteLine->setText(note);
     m_noteLine->setVisible(!note.isEmpty());
     m_plot->setCut(cutBands(s));
