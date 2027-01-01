@@ -100,6 +100,7 @@ QString measurementNotes(const QJsonObject& meta) {
     if (meta["background_coverage"].isString()) n << "Background: " + meta["background_coverage"].toString() + ".";
     if (meta["too_thick"].isString()) n << meta["too_thick"].toString();
     if (const QString own = meta["note"].toString(); !own.isEmpty()) n << own;
+    if (meta["phase_hint"].isString()) n << meta["phase_hint"].toString();
     return n.join(" ");
 }
 
@@ -125,13 +126,20 @@ bool ratio(const Spectrum& s, const Spectrum& b, const QString& ordinate, Spectr
         r.meta["note"] = own.isEmpty() ? mixed : own + "; " + mixed;
     }
     if (b.meta["coverage"].isString()) r.meta["background_coverage"] = b.meta["coverage"];
+    // the magnitude of a double-sided sweep never goes below zero: near 0 %T its noise sits on a small positive floor
+    r.meta.remove("phase_hint");
+    if (s.meta["phase_correction"].toString().startsWith("power spectrum") && s.meta["sweep"].toString() != "single-sided") {
+        double lo = INFINITY;
+        for (double q : through) if (std::isfinite(q)) lo = std::min(lo, q);
+        if (lo < 0.02) r.meta["phase_hint"] = QStringLiteral("Bands near 0 %T: try Mertz phase correction (Advanced settings, Calculation).");
+    }
     markCut(b, through, &r);
     *out = r;
     return true;
 }
 
 // what LibreIR's files say of how a measurement went, read back with them
-static const QStringList kKept{"coverage", "stopped", "background_coverage", "too_thick", "cut_bands", "note"};
+static const QStringList kKept{"coverage", "stopped", "background_coverage", "too_thick", "cut_bands", "note", "phase_correction"};
 
 static QString yName(const QString& o) {
     if (o == kAbs) return "absorbance";
@@ -273,6 +281,7 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
             if (ft) {
                 p.zeroFill = ft->zeroFill;
                 p.apodization = ft->apodization;
+                p.mertzDoubleSided = ft->phase == QLatin1String("mertz");
             }
             const double lwn = f.param("LWN").toDouble();
             if (lwn > 0) p.laserWavenumber = lwn;
@@ -458,6 +467,7 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
             const QString note = how.arg(std::isfinite(mx) ? QStringLiteral("the largest value is %1").arg(mx, 0, 'g', 4)
                                                            : QStringLiteral("no values"));
             s.meta["note"] = s.meta["note"].toString().isEmpty() ? note : s.meta["note"].toString() + "; " + note;
+            s.meta["scale_guessed"] = note;   // (Compare marks it)
         }
         if (fraction) for (double& y : s.y) y *= 100;   // shown as %
     } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;

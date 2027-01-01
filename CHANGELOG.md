@@ -2,6 +2,13 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.9 (2 January 2027)
+
+- Norton-Beer weak, medium and strong apodization (Norton & Beer 1976, with their 1977 errata; coefficients as tabulated by Naylor & Tahic 2007). The default stays Blackman-Harris 3-term.
+- Phase correction of double-sided sweeps: Mertz's method can be chosen (Advanced settings, Calculation; `set phase=mertz`). The default stays the magnitude. The magnitude never goes below zero, so bands near 0 %T sit on a small positive floor; a measurement with such a band says so under the spectrum and suggests Mertz. The phase correction used is saved in the CSV and JCAMP-DX files.
+- Film check: the noise is turned into absorbance at the measured transmittance, not at 100 %. This only changes which weak bands are placed, and only on dark films.
+- Compare: a spectrum whose transmittance scale was guessed from its values (a JCAMP-DX file from another program) is marked with a † on its chip; the tooltip says what was assumed.
+
 ## 0.11.8 (2 January 2027)
 
 - JCAMP-DX export writes transmittance as a fraction (1 = 100 %), as the standard means; the window still shows %T. Files LibreIR wrote before (0.11.7 and earlier, in percent) open as before, also when every value is below 2 %T: their `##ORIGIN` line says which version wrote them. Files from other programs are read as before (a largest value up to 2 is taken as a fraction), and the spectrum's note says which was assumed.

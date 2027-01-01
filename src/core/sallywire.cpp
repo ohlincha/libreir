@@ -902,6 +902,7 @@ bool SallyWireBench::transform(const QVector<double>& forward, const QVector<dou
     p.sweeps = backward.isEmpty() ? 1 : 2;
     p.zeroFill = ft.zeroFill;
     p.apodization = ft.apodization;
+    p.mertzDoubleSided = ft.phase == QLatin1String("mertz");
     p.low = s.low;
     p.high = s.high;
     p.zpd = zpd;

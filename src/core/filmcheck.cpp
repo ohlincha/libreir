@@ -83,7 +83,8 @@ static QString num(double v, int dec, bool sign = false) {
 
 Report check(const Spectrum& fine, const Spectrum& plain) {
     Report r;
-    // noise, %T
+    // noise, %T; as absorbance at the measured transmittance there (sigma_A = sigma_T / (T ln 10))
+    double level = 100;
     {
         QVector<double> t, y;
         for (int i = 0; i < plain.size(); ++i)
@@ -96,9 +97,11 @@ Report check(const Spectrum& fine, const Spectrum& plain) {
             double sum = 0;
             for (int i = 0; i < t.size(); ++i) sum += std::pow(y[i] - c[0] - c[1] * t[i] - c[2] * t[i] * t[i], 2);
             r.noise = std::sqrt(sum / (t.size() - 3));
+            if (c[0] > 1) level = c[0];
         }
     }
-    const double noiseA = std::isfinite(r.noise) ? r.noise / 100 / M_LN10 : 0;
+    const double noiseA = std::isfinite(r.noise) ? r.noise / level / M_LN10 : 0;
+    if (std::isfinite(r.noise)) r.noiseA = noiseA;
     // the film is there: its strongest bands in reach stand out
     const double strong = std::min(extreme(fine, 3020, 3032, true) - extreme(fine, 3180, 3300, false),
                                    extreme(fine, 1597, 1606, true) - extreme(fine, 1625, 1650, false));

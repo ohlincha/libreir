@@ -1868,6 +1868,14 @@ void MainWindow::advancedDialog() {
                      "shapes, a little broader");
     w["apodization"] = apod;
     calc->addRow("Apodization", apod);
+    auto* phase = new QComboBox;
+    phase->addItem("Magnitude (default)", "magnitude");
+    phase->addItem("Mertz", "mertz");
+    phase->setCurrentIndex(std::max(0, phase->findData(calcNow["phase"].toString("magnitude"))));
+    phase->setToolTip("Phase correction of double-sided sweeps: the magnitude cannot flip a band; Mertz keeps bands near 0 %T "
+                      "at zero instead of on a small positive floor. Single-sided sweeps always use Mertz.");
+    w["phase"] = phase;
+    calc->addRow("Phase correction", phase);
     if (admin) {
         auto* optics = form();
         optics->addRow("Source", combo("source", "SRC", "The IR source"));
@@ -1945,7 +1953,7 @@ void MainWindow::advancedDialog() {
         for (QLabel* l : rangeSecs) l->setVisible(!unused.contains("wanted_high"));
         if (st["instrument"].toString() == "sally") {   // Sally's spectra come from its own calculation
             calcSec->hide();
-            for (QWidget* x : {w["zero_filling"], w["apodization"]}) {
+            for (QWidget* x : {w["zero_filling"], w["apodization"], w["phase"]}) {
                 x->hide();
                 for (QLabel* l : d.findChildren<QLabel*>())
                     if (l->buddy() == x) l->hide();
@@ -1970,11 +1978,12 @@ void MainWindow::advancedDialog() {
         }
         zff->setCurrentIndex(zff->findData("2"));
         apod->setCurrentIndex(apod->findData("bh3"));
+        phase->setCurrentIndex(phase->findData("magnitude"));
     });
     v->addWidget(bb);
     if (d.exec() != QDialog::Accepted) return;
     QJsonObject r{{"cmd", "set"}};
-    static const QSet<QString> text = {"velocity", "low_pass", "acquisition", "apodization"};
+    static const QSet<QString> text = {"velocity", "low_pass", "acquisition", "apodization", "phase"};
     for (auto it = w.begin(); it != w.end(); ++it) {
         if (auto* c = qobject_cast<QComboBox*>(it.value())) {
             const QString code = c->currentData().toString();
@@ -2398,11 +2407,15 @@ void MainWindow::rebuildCompareChips() {
     const QJsonArray list = m_session.state()["compare"].toObject()["spectra"].toArray();
     for (int i = 0; i < list.size(); ++i) {
         const QString part = list[i].toObject()["coverage"].toString();   // measured with fewer scans than asked for
-        auto* b = new QPushButton(QStringLiteral("●  %1%2   ✕").arg(list[i].toObject()["title"].toString(), part.isEmpty() ? QString() : " (" + part + ")"));
+        const QString guessed = list[i].toObject()["scale_guessed"].toString();   // a JCAMP-DX %T scale read from its values
+        auto* b = new QPushButton(QStringLiteral("●  %1%2%3   ✕").arg(list[i].toObject()["title"].toString(), guessed.isEmpty() ? QString() : "†",
+                                                                      part.isEmpty() ? QString() : " (" + part + ")"));
         b->setProperty("chip", true);
         b->setProperty("small", true);
         b->setCursor(Qt::PointingHandCursor);
-        b->setToolTip("Remove from the comparison; the file is kept");
+        b->setToolTip(guessed.isEmpty() ? QStringLiteral("Remove from the comparison; the file is kept")
+                                        : QStringLiteral("† The file does not say whether its transmittance is a fraction or percent: %1. "
+                                                         "Click to remove from the comparison; the file is kept.").arg(guessed));
         b->setStyleSheet(QStringLiteral("QPushButton { color: %1; }").arg(th.series(i).name()));
         connect(b, &QPushButton::clicked, this, [this, i] { run({{"cmd", "compare"}, {"remove", i}}); });
         m_cmpChips->addWidget(b);

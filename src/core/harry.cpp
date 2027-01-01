@@ -988,6 +988,7 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
     p.high = s.high;
     p.zeroFill = ft.zeroFill;
     p.apodization = ft.apodization;
+    p.mertzDoubleSided = ft.phase == QLatin1String("mertz");
     return singleChannel(ifg, p, sc, error);
 }
 

@@ -86,6 +86,8 @@ private slots:
         QVERIFY2(parseJcamp(other, &f, &e), qPrintable(e));
         QVERIFY(std::abs(f.y[0] - 90) < 1e-9);
         QVERIFY(f.meta["note"].toString().contains("fraction"));
+        QVERIFY(f.meta["scale_guessed"].toString().contains("fraction"));   // Compare marks it with a dagger
+        QVERIFY(!r.meta.contains("scale_guessed"));
         other.replace("0.9\n", "90\n").replace("0.8\n", "80\n").replace("0.7\n", "70\n");
         QVERIFY2(parseJcamp(other, &f, &e), qPrintable(e));
         QVERIFY(std::abs(f.y[0] - 90) < 1e-9 && f.meta["note"].toString().contains("percent"));

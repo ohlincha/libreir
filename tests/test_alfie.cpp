@@ -1385,7 +1385,7 @@ private slots:
 
     // the calculation on made spectra
     void filmVerdicts() {
-        auto make = [](double step, double width, double scale, double offset, double noise, bool film) {
+        auto make = [](double step, double width, double scale, double offset, double noise, bool film, double grey = 1) {
             Spectrum s;
             s.ordinate = kAbs;
             std::mt19937 rng(7);
@@ -1398,7 +1398,7 @@ private slots:
                     a += g * (film ? alfie::builtInFilm(w + d, 1) : 0);
                     sum += g;
                 }
-                const double t = std::pow(10.0, -a / sum) + noise / 100 * n(rng);
+                const double t = grey * (std::pow(10.0, -a / sum) + noise / 100 * n(rng));
                 s.x << x;
                 s.y << -std::log10(t);
             }
@@ -1424,6 +1424,15 @@ private slots:
         QCOMPARE(r.level, QString("red"));
         QVERIFY(!r.film && r.verdict.contains("No polystyrene"));
         QVERIFY(!film::check(Spectrum(), Spectrum()).film);
+        // a grey film (20 % of the light everywhere): the same noise in absorbance, so the same bands placed; the %T noise
+        // is a fifth, and is turned into absorbance at the measured 20 %, not at 100 %
+        auto placed = [](const film::Report& x) { int k = 0; for (const auto& b : x.bands) k += std::isfinite(b.found); return k; };
+        for (double noise : {0.05, 0.2, 0.5}) {
+            const film::Report clear = run(2, 0, 0, noise), grey = film::check(make(0.354, 2, 0, 0, noise, true, 0.2), make(1.418, 2, 0, 0, noise, true, 0.2));
+            QVERIFY2(std::abs(grey.noise - 0.2 * clear.noise) < 0.02 * clear.noise + 1e-3, qPrintable(QString("%1 %2").arg(grey.noise).arg(clear.noise)));
+            QVERIFY2(std::abs(grey.noiseA - clear.noiseA) < 0.1 * clear.noiseA, qPrintable(QString("%1 %2").arg(grey.noiseA).arg(clear.noiseA)));
+            QVERIFY2(placed(grey) == placed(clear), qPrintable(QString("noise %1: %2 placed, clear %3").arg(noise).arg(placed(grey)).arg(placed(clear))));
+        }
         const QByteArray csv = film::toCsv(run(2, 0, 0, 0.01).toJson());
         QVERIFY(csv.contains("reference_cm-1,"));
         QVERIFY(!csv.contains("nan"));

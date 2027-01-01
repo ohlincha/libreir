@@ -139,6 +139,7 @@ private slots:
         for (const QString& k : Session::adminSettings()) userWant.remove(k);
         userWant["zero_filling"] = 2;   // and the calculation
         userWant["apodization"] = "bh3";
+        userWant["phase"] = "magnitude";
         QCOMPARE(m.settings, userWant);
         // back to the defaults, then load it
         s.handle({{"cmd", "set"}, {"resolution", 4}, {"scans", 10}, {"aperture_mm", 8}, {"low", 400}, {"high", 4000},
@@ -177,7 +178,8 @@ private slots:
         QTemporaryDir dir;
         Session s(dir.path());
         s.setUser("Anna Berg", "anna-berg", false);
-        QJsonObject r = s.handle({{"cmd", "set"}, {"zero_filling", 4}, {"apodization", "happ-genzel"}});
+        QVERIFY(!s.handle({{"cmd", "set"}, {"phase", "power"}})["ok"].toBool());
+        QJsonObject r = s.handle({{"cmd", "set"}, {"zero_filling", 4}, {"apodization", "happ-genzel"}, {"phase", "mertz"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QVERIFY(s.handle({{"cmd", "method_save"}, {"name", "Fine"}})["ok"].toBool());
         Method m;
@@ -185,13 +187,17 @@ private slots:
         QVERIFY(readMethod(dir.path() + "/anna-berg/methods/fine.json", &m, &e));
         QCOMPARE(m.settings["zero_filling"].toInt(), 4);
         QCOMPARE(m.settings["apodization"].toString(), QString("happ-genzel"));
+        QCOMPARE(m.settings["phase"].toString(), QString("mertz"));
         QVERIFY(s.state()["method"].toObject()["matches_settings"].toBool());
+        s.handle({{"cmd", "set"}, {"phase", "magnitude"}});
+        QVERIFY(!s.state()["method"].toObject()["matches_settings"].toBool());
         s.handle({{"cmd", "set"}, {"zero_filling", 2}, {"apodization", "bh3"}});
         QVERIFY(!s.state()["method"].toObject()["matches_settings"].toBool());
         r = s.handle({{"cmd", "method_load"}, {"name", "Fine"}});
         QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
         QCOMPARE(s.state()["calculation"].toObject()["zero_filling"].toInt(), 4);
         QCOMPARE(s.state()["calculation"].toObject()["apodization"].toString(), QString("happ-genzel"));
+        QCOMPARE(s.state()["calculation"].toObject()["phase"].toString(), QString("mertz"));
         QVERIFY(s.state()["method"].toObject()["matches_settings"].toBool());
         // a lab method
         s.setUser("Admin", "admin", true);

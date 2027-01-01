@@ -9,7 +9,7 @@
 //     These two are the defaults; the operator may choose others (FtOptions, LibreIR's own calculation: nothing is
 //     sent to the bench): zero filling 1, 2, 4, 8 (1: half of 2's points; a sweep longer than the transform is
 //     wrapped around, which samples the same spectrum more coarsely), apodization Blackman-Harris 3-term (bh3),
-//     4-term (bh4), Happ-Genzel, triangular, boxcar (none), each over the whole sweep.
+//     4-term (bh4), Happ-Genzel, triangular, Norton-Beer weak, medium, strong (nb-weak ...), boxcar (none), each over the whole sweep.
 //   - Phase, double-sided sweeps: the magnitude spectrum (as the vendor software's power-spectrum mode). Mertz matched
 //     equally on 6 files but flipped sign on a 180-degree phase jump in one; the magnitude cannot.
 //   - Phase, single-sided sweeps: Mertz (the phase from the short double-sided part, and the ramp
@@ -33,9 +33,13 @@ QVector<double> blackmanHarris3(int n);
 
 struct FtOptions {
     int zeroFill = 2;                               // 1, 2, 4, 8
-    QString apodization = QStringLiteral("bh3");   // bh3, bh4, happ-genzel, triangular, boxcar
-    bool isDefault() const { return zeroFill == 2 && apodization == "bh3"; }
-    bool operator==(const FtOptions& o) const { return zeroFill == o.zeroFill && apodization == o.apodization; }
+    QString apodization = QStringLiteral("bh3");   // bh3, bh4, happ-genzel, triangular, nb-weak, nb-medium, nb-strong, boxcar
+    // the phase correction of double-sided sweeps: "magnitude" (power spectrum, the default) or "mertz" (Mertz's method:
+    // the real part turned back by the phase of the centre, so the noise at 0 %T averages to zero instead of a positive floor);
+    // single-sided sweeps always use Mertz's method (the magnitude when too short a side was measured)
+    QString phase = QStringLiteral("magnitude");
+    bool isDefault() const { return zeroFill == 2 && apodization == "bh3" && phase == "magnitude"; }
+    bool operator==(const FtOptions& o) const { return zeroFill == o.zeroFill && apodization == o.apodization && phase == o.phase; }
     bool operator!=(const FtOptions& o) const { return !(*this == o); }
     static const QStringList& apodizations();
     static QString apodizationName(const QString& code);   // "Blackman-Harris 3-term" ...
@@ -56,6 +60,7 @@ struct FtParams {
     // points of it, and the sidedness follows from it, so noise cannot change the transform. -1: the largest point.
     int zpd = -1;
     int zpdSearch = 64;
+    bool mertzDoubleSided = false;           // Mertz's phase correction for double-sided sweeps too (FtOptions::phase "mertz")
 };
 
 // The single channel (ordinate "SC") from an interferogram, over [low, high] cm-1, highest wavenumber first (as

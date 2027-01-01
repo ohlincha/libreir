@@ -39,6 +39,7 @@ struct Report {
     double largest = NAN;        // the largest shift, cm-1, with its sign
     double a2850 = NAN, a1583 = NAN;   // the resolution test's two absorbance differences
     double noise = NAN;          // RMS, %T
+    double noiseA = NAN;         // the same as absorbance, at the measured transmittance (used to place weak bands)
     QString level;               // green, yellow, red
     QString verdict;             // one line
     QStringList advice;

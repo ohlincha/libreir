@@ -1,6 +1,8 @@
 // The FT against synthetic data, and (when the private files are on this machine) against the vendor software's own results.
 #include "core/ft.h"
 #include "core/specfile.h"
+#include "core/spectrum.h"
+#include <random>
 
 #include <QDir>
 #include <QtTest>
@@ -198,12 +200,79 @@ private slots:
         QVERIFY2(std::abs(w4 / invL - 2.27) < 0.15, qPrintable(QString::number(w4 / invL)));
         QVERIFY2(w4b > w4, qPrintable(QString("%1 %2").arg(w4b).arg(w4)));
         for (double x : {xb, x4b, xh, xt}) QVERIFY(std::abs(x - 1601.3) < 0.3);
+        // Norton-Beer weak, medium, strong: FWHM 1.2, 1.4, 1.6 times that of boxcar (Naylor & Tahic 2007, Table 1)
+        const QStringList nb{"nb-weak", "nb-medium", "nb-strong"};
+        for (int k = 0; k < 3; ++k) {
+            p.apodization = nb[k];
+            Spectrum s;
+            QVERIFY(singleChannel(ifg, p, &s, &e));
+            double xn, wn;
+            peak(s, &xn, &wn);
+            QVERIFY2(std::abs(wn / wb - (1.2 + 0.2 * k)) < 0.06, qPrintable(nb[k] + QString(": %1").arg(wn / wb)));
+            QVERIFY(std::abs(xn - 1601.3) < 0.3);
+            QCOMPARE(s.meta["apodization"].toString(), FtOptions::apodizationName(nb[k]));
+        }
         QCOMPARE(box.meta["apodization"].toString(), QString("boxcar (none)"));
         p.apodization = "cosine";
         QVERIFY(!singleChannel(ifg, p, &box, &e));
         p.apodization = "bh3";
         p.zeroFill = 3;
         QVERIFY(!singleChannel(ifg, p, &box, &e));
+    }
+
+    // a double-sided sweep with a band at 0 %T and noise: the magnitude leaves the band on a positive floor, Mertz (the
+    // user's choice) keeps it at zero; both agree elsewhere; the result names the phase correction and hints at Mertz
+    void doubleSidedMertzChoice() {
+        const int len = 4096, z = 2050;
+        const double lwn = 15799.797586, dx = 1 / (2 * lwn), phi = 0.5;   // a constant phase error, radians
+        auto clean = [&](bool band) {
+            QVector<double> acc(len, 0.0);
+            for (double nu = 600; nu <= 3400; nu += 2) {
+                const double t = band ? 1 - std::exp(-std::pow((nu - 2000) / 200, 8)) : 1;
+                const double amp = std::exp(-std::pow((nu - 2000) / 900, 2)) * t;
+                for (int i = 0; i < len; ++i) acc[i] += amp * std::cos(2 * M_PI * nu * (i - z) * dx + phi);
+            }
+            return acc;
+        };
+        const QVector<double> withBand = clean(true), without = clean(false);
+        auto noisy = [&](const QVector<double>& acc, double sigma, unsigned seed) {
+            std::mt19937 g(seed);
+            std::normal_distribution<double> n(0, 1);
+            QVector<float> ifg(len);
+            for (int i = 0; i < len; ++i) ifg[i] = float(acc[i] + sigma * n(g));
+            return ifg;
+        };
+        auto percentT = [&](const QVector<float>& smp, bool mertz, Spectrum* res) {
+            FtParams p;
+            p.sweeps = 1;
+            p.mertzDoubleSided = mertz;
+            p.low = 600, p.high = 3400;
+            Spectrum b, s;
+            QString e;
+            if (!singleChannel(noisy(without, 0, 1), p, &b, &e) || !singleChannel(smp, p, &s, &e)) return false;
+            return ratio(s, b, kPercentT, res, &e);
+        };
+        double inMag = 0, inMz = 0, out = 0;
+        int nIn = 0;
+        for (unsigned seed = 2; seed < 10; ++seed) {
+            const QVector<float> smp = noisy(withBand, 3.0, seed);
+            Spectrum mag, mz;
+            QVERIFY(percentT(smp, false, &mag));
+            QVERIFY(percentT(smp, true, &mz));
+            QCOMPARE(mag.meta["phase_correction"].toString(), QString("power spectrum (magnitude)"));
+            QCOMPARE(mz.meta["phase_correction"].toString(), QString("Mertz"));
+            for (int i = 0; i < mag.size(); ++i) {
+                const double d = std::abs(mag.x[i] - 2000);
+                if (d < 120) inMag += mag.y[i], inMz += mz.y[i], ++nIn;
+                else if (d > 350 && d < 900) out = std::max(out, std::abs(mag.y[i] - mz.y[i]));
+            }
+            QVERIFY(mag.meta["phase_hint"].isString());
+            QVERIFY(!mz.meta.contains("phase_hint"));
+            QVERIFY(measurementNotes(mag.meta).contains("Mertz"));
+        }
+        inMag /= nIn, inMz /= nIn;
+        QVERIFY2(inMag > 0.5 && inMag > 4 * std::abs(inMz), qPrintable(QString("floor: magnitude %1 %T, Mertz %2 %T").arg(inMag).arg(inMz)));
+        QVERIFY2(out < 1.0, qPrintable(QString("outside the band they differ by %1 %T").arg(out)));
     }
 
     void specFileWriteRead() {

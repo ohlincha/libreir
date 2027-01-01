@@ -9,13 +9,17 @@ software does [1]:</p>
 <li>Each sweep (forward and backward) is <b>apodized</b> over its whole length (a single-sided sweep: over a window
 centred on its zero path difference). Blackman–Harris 3-term by default,
 w(x) = 0.42323 − 0.49755 cos 2πx + 0.07922 cos 4πx with x from 0 to 1 across the window [2]; also Blackman–Harris 4-term [2], Happ–Genzel
-(0.54 − 0.46 cos 2πx), triangular, and boxcar (none). Stronger apodization gives smaller side lobes and broader
+(0.54 − 0.46 cos 2πx), triangular, Norton–Beer weak, medium and strong (Σ C<sub>i</sub>(1 − (δ/L)²)<sup>i</sup>, the coefficients of
+Norton and Beer with their errata, as tabulated by Naylor and Tahic [11]; bands 1.2, 1.4 and 1.6 times as wide as with boxcar), and boxcar (none). Stronger apodization gives smaller side lobes and broader
 bands.</li>
 <li><b>Zero filling</b> to a power of two (factor 2, 4 or 8; default 2) interpolates the spectrum; it adds points,
 not resolution [1]. Factor 1 uses half of factor 2's points: a sweep longer than that is wrapped around, which
 samples the same spectrum more coarsely.</li>
 <li>The zero path difference is moved to the first point and the sweep Fourier-transformed. For a double-sided
-sweep the <b>magnitude</b> of the transform is used (no phase correction). A single-sided sweep (the zero path
+sweep the <b>magnitude</b> of the transform is used by default (no phase correction); Mertz’s method can be chosen
+instead (Advanced settings, Calculation, Phase correction): the phase of the central part, interpolated across the
+regions where that part has less than a tenth of its largest signal (an empty band, the ends), and the real part of
+the transform turned back by it. A single-sided sweep (the zero path
 difference near one end) is phase-corrected by Mertz’s method [10]: the phase comes from the short part measured on
 both sides of the zero path difference (at most the phase resolution’s points, triangular window), the points there
 are weighted by a ramp so each path difference counts once, and the real part of the phase-corrected transform is
@@ -30,7 +34,9 @@ compare point by point.</li>
 <p><b>When to trust it:</b> with the default settings the single channels match the instrument software's own on
 files recorded on Harry, to about 6 × 10<sup>−5</sup> RMS relative to the channel's maximum. The magnitude adds the
 noise of both phase components, so where the sample's signal is close to the noise (very strong absorptions) the
-single channel is biased upwards: transmittance too high, absorbance too low. Sally's spectra are calculated the
+single channel is biased upwards: transmittance too high, absorbance too low. Mertz’s method keeps such bands at
+zero on average; a measurement with a band near 0 %T says so under the spectrum. The phase correction used is in the
+saved file (<code>phase_correction</code>). Sally's spectra are calculated the
 same way from its raw interferograms, the forward and backward scans co-added separately.</p>
 
 <h3>Absorbance and transmittance</h3>
@@ -120,4 +126,8 @@ scale of infrared spectrophotometers — SRM 1921</i>. NIST Special Publication 
 <a href="https://doi.org/10.6028/NIST.SP.260-122">doi:10.6028/NIST.SP.260-122</a></li>
 <li>L. Mertz, Auxiliary computation for Fourier spectrometry. <i>Infrared Phys.</i> 7 (1967) 17–23.
 <a href="https://doi.org/10.1016/0020-0891(67)90026-7">doi:10.1016/0020-0891(67)90026-7</a></li>
+<li>R. H. Norton, R. Beer, New apodizing functions for Fourier spectrometry. <i>J. Opt. Soc. Am.</i> 66 (1976) 259–264,
+<a href="https://doi.org/10.1364/JOSA.66.000259">doi:10.1364/JOSA.66.000259</a>; errata, 67 (1977) 419,
+<a href="https://doi.org/10.1364/JOSA.67.000419">doi:10.1364/JOSA.67.000419</a>. Coefficients as in D. A. Naylor, M. K. Tahic,
+<i>J. Opt. Soc. Am. A</i> 24 (2007) 3644–3648, Table 1, <a href="https://doi.org/10.1364/JOSAA.24.003644">doi:10.1364/JOSAA.24.003644</a></li>
 </ol>

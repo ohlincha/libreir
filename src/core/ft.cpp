@@ -38,7 +38,7 @@ QVector<double> blackmanHarris3(int n) {
 }
 
 const QStringList& FtOptions::apodizations() {
-    static const QStringList a{"bh3", "bh4", "happ-genzel", "triangular", "boxcar"};
+    static const QStringList a{"bh3", "bh4", "happ-genzel", "triangular", "nb-weak", "nb-medium", "nb-strong", "boxcar"};
     return a;
 }
 
@@ -47,6 +47,9 @@ QString FtOptions::apodizationName(const QString& c) {
     if (c == "bh4") return "Blackman-Harris 4-term";
     if (c == "happ-genzel") return "Happ-Genzel";
     if (c == "triangular") return "triangular";
+    if (c == "nb-weak") return "Norton-Beer weak";
+    if (c == "nb-medium") return "Norton-Beer medium";
+    if (c == "nb-strong") return "Norton-Beer strong";
     if (c == "boxcar") return "boxcar (none)";
     return c;
 }
@@ -58,6 +61,12 @@ static double windowAt(const QString& c, double x) {
         return 0.35875 - 0.48829 * std::cos(2 * M_PI * x) + 0.14128 * std::cos(4 * M_PI * x) - 0.01168 * std::cos(6 * M_PI * x);
     if (c == "happ-genzel") return 0.54 - 0.46 * std::cos(2 * M_PI * x);
     if (c == "triangular") return 1 - std::abs(2 * x - 1);
+    // Norton-Beer: sum of C_i (1 - (delta/L)^2)^i, the coefficients of Norton & Beer, J. Opt. Soc. Am. 66 (1976) 259 with the
+    // errata, 67 (1977) 419, as tabulated by Naylor & Tahic, J. Opt. Soc. Am. A 24 (2007) 3644, Table 1 (each sums to 1)
+    const double u = 1 - (2 * x - 1) * (2 * x - 1);
+    if (c == "nb-weak") return 0.384093 - 0.087577 * u + 0.703484 * u * u;
+    if (c == "nb-medium") return 0.152442 - 0.136176 * u + 0.983734 * u * u;
+    if (c == "nb-strong") return 0.045335 + 0.554883 * u * u + 0.399782 * u * u * u * u;
     return 1;
 }
 
@@ -136,7 +145,7 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         mean /= len;
         // a single-sided sweep: the points on both sides of the zero path difference (the short side) give the phase
         const int shortSide = std::min(z, len - 1 - z), dir = z <= len - 1 - z ? 1 : -1;   // dir: towards the long side
-        const bool mertz = oneSided && shortSide >= kMertzMinShortSide;
+        const bool mertz = oneSided ? shortSide >= kMertzMinShortSide : p.mertzDoubleSided && shortSide >= kMertzMinShortSide;
         if (oneSided) {   // each sweep's own zero path difference (a backward sweep has it at the other end)
             const int hs = std::max(1, std::max(z, len - 1 - z));
             for (int i = 0; i < len; ++i) win[i] = windowAt(p.apodization, std::clamp(0.5 + (i - z) / (2.0 * hs), 0.0, 1.0));
@@ -146,7 +155,7 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         // (+=: with fewer transform points than the sweep (ZFF=1) the sweep wraps around; otherwise each point once)
         for (int i = 0; i < len; ++i) {
             double w = win[i];
-            if (mertz) {   // Mertz's ramp over the short double-sided part: each path difference counted once in all
+            if (mertz && oneSided) {   // Mertz's ramp over the short double-sided part: each path difference counted once in all
                 const double u = dir * (i - z);
                 w *= u >= shortSide ? 1.0 : std::max(0.0, (u + shortSide) / (2.0 * shortSide));
             }
@@ -162,10 +171,31 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
             QVector<cplx> b(N, cplx(0));
             for (int r = -m; r <= m; ++r) b[(r % N + N) % N] += (h[z + r] - mean) * (1.0 - std::abs(r) / (m + 1.0));
             fft(b);
-            for (int k = 0; k <= N / 2; ++k) {
-                const double ph = std::arg(b[k]);
-                sum[k] += a[k].real() * std::cos(ph) + a[k].imag() * std::sin(ph);
+            QVector<double> ph(N / 2 + 1);
+            for (int k = 0; k <= N / 2; ++k) ph[k] = std::arg(b[k]);
+            if (!oneSided) {
+                // double-sided (the user's choice): where the centre's signal is weak (below a tenth of its largest in the
+                // range: an empty band, the ends) its phase is noise, and the noise would project onto itself, a positive
+                // floor again; the phase there is interpolated from the strong regions beside it (unwrapped)
+                double top = 0;
+                for (int k = kLow; k <= kHigh; ++k) top = std::max(top, std::abs(b[k]));
+                QVector<int> good;
+                for (int k = kLow; k <= kHigh; ++k)
+                    if (std::abs(b[k]) >= 0.1 * top) good << k;
+                if (!good.isEmpty()) {
+                    QVector<double> un(good.size());
+                    un[0] = ph[good[0]];
+                    for (int g = 1; g < good.size(); ++g)
+                        un[g] = un[g - 1] + std::remainder(ph[good[g]] - ph[good[g - 1]], 2 * M_PI);
+                    for (int k = kLow, g = 0; k <= kHigh; ++k) {
+                        while (g + 1 < good.size() && good[g + 1] <= k) ++g;
+                        if (k <= good[0]) ph[k] = un[0];
+                        else if (g + 1 >= good.size()) ph[k] = un[g];
+                        else ph[k] = un[g] + (un[g + 1] - un[g]) * (k - good[g]) / double(good[g + 1] - good[g]);
+                    }
+                }
             }
+            for (int k = 0; k <= N / 2; ++k) sum[k] += a[k].real() * std::cos(ph[k]) + a[k].imag() * std::sin(ph[k]);
             ++mertzSweeps;
         } else {
             // The magnitude (power-spectrum phase correction): for double-sided sweeps it matches the vendor software's

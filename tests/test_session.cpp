@@ -185,6 +185,7 @@ private slots:
         QVERIFY(s.handle({{"cmd", "compare"}, {"add", f + "/polystyrene_001.jdx"}})["ok"].toBool());
         QVERIFY(!s.handle({{"cmd", "compare"}, {"add", f + "/polystyrene_001_single_channel.csv"}})["ok"].toBool());
         QCOMPARE(s.compared().size(), 2);
+        QVERIFY(s.state()["compare"].toObject()["spectra"].toArray()[1].toObject()["scale_guessed"].toString().isEmpty());
         QCOMPARE(s.compared()[1].ordinate, kPercentT);   // the file is A, shown as %T
         QVERIFY(std::abs(s.compared()[0].y[100] - s.compared()[1].y[100]) < 2);   // %T; two measurements (noise)
         QVERIFY(s.handle({{"cmd", "compare"}, {"offset", true}, {"save", f + "/cmp.csv"}})["ok"].toBool());

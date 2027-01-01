@@ -232,7 +232,8 @@ QJsonObject Session::commandHelp() {
                    "startup_probe: the bench found at the window's start (result found|nothing|skipped|asking|not asked, bench, model)"},
         {"connect", "host=10.10.0.1 | sim [time_scale=]  (a job)"},
         {"disconnect", ""},
-        {"set", "zero_filling=1|2|4|8 apodization=bh3|bh4|happ-genzel|triangular|boxcar (LibreIR's own calculation, "
+        {"set", "zero_filling=1|2|4|8 apodization=bh3|bh4|happ-genzel|triangular|nb-weak|nb-medium|nb-strong|boxcar "
+                "phase=magnitude|mertz (double-sided sweeps) (LibreIR's own calculation, "
                 "state.calculation; the last background and sample and an opened spectrometer file are computed again; "
                 "never sent to the bench); resolution=4|2 scans=1..1000 | minutes=0.1..600 (0: scans) aperture_mm=0.25..8 (aperture_um) low=400 "
                 "high=4000 ordinate=A|%T; advanced (codes as listed in state.capabilities.choices): source filter "
@@ -313,7 +314,7 @@ QJsonObject Session::state() const {
                   {"progress", QJsonObject{{"done", m_done}, {"total", m_total}, {"run", m_run}, {"runs", m_runs}}},
                   {"settings", m_settings.toJson()},
                   // LibreIR's own FT (set with "set" too; never sent to the bench)
-                  {"calculation", QJsonObject{{"zero_filling", m_ft.zeroFill}, {"apodization", m_ft.apodization}}},
+                  {"calculation", QJsonObject{{"zero_filling", m_ft.zeroFill}, {"apodization", m_ft.apodization}, {"phase", m_ft.phase}}},
                   {"raw_scans", m_keepRaw}, {"ordinate", m_ordinate}, {"operator", m_operator}, {"sample_name", m_sampleName},
                   {"user", QJsonObject{{"name", m_operator}, {"folder", userSlug()}, {"admin", m_admin},
                                        {"signed_in", !m_userSlug.isEmpty()}}},
@@ -336,7 +337,8 @@ QJsonObject Session::state() const {
     }
     {
         QJsonArray c;
-        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}, {"coverage", s.meta["coverage"].toString()}});
+        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}, {"coverage", s.meta["coverage"].toString()},
+                                   {"scale_guessed", s.meta["scale_guessed"].toString()}});
         o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}, {"step", m_cmpStep}, {"angle", m_cmpAngle}};
     }
     QJsonObject st = m_status.toJson();
@@ -380,7 +382,8 @@ QJsonObject Session::state() const {
                                   {"matches_settings", keptSettings(m_method["settings"].toObject()).toJson() ==
                                                            m_settings.toJson() &&
                                                        m_method["settings"].toObject()["zero_filling"].toInt(2) == m_ft.zeroFill &&
-                                                       m_method["settings"].toObject()["apodization"].toString("bh3") == m_ft.apodization}};
+                                                       m_method["settings"].toObject()["apodization"].toString("bh3") == m_ft.apodization &&
+                                                       m_method["settings"].toObject()["phase"].toString("magnitude") == m_ft.phase}};
     o["sim_beam"] = m_simBeam;
     o["check_signal"] = QJsonObject{{"previews", m_checkCount}, {"peak_amplitude", m_checkPeak}, {"peak_point", m_checkPoint},
                                      {"time", m_checkCount > 0 ? m_check.time.toString("HH:mm:ss") : QString()},
@@ -937,6 +940,11 @@ QJsonObject Session::cmdSet(const QJsonObject& r, bool adminValues) {
         if (!FtOptions::apodizations().contains(a)) return err("apodization: " + FtOptions::apodizations().join(", "));
         ft.apodization = a;
     }
+    if (r.contains("phase")) {   // LibreIR's phase correction for double-sided sweeps (not the bench's phase_correction)
+        const QString ph = r["phase"].toString();
+        if (ph != "magnitude" && ph != "mertz") return err("phase: magnitude or mertz");
+        ft.phase = ph;
+    }
     if (r.contains("ordinate")) {
         ord = r["ordinate"].toString();
         if (ord != kAbs && ord != kPercentT) return err("ordinate: A or %T");
@@ -1035,7 +1043,7 @@ bool Session::applyFt(const FtOptions& ft, const QString& ord, QString* error) {
         res.title = result.title;
         res.time = result.time;
         res.meta = result.meta;
-        for (const char* k : {"fft_points", "apodization", "zero_filling", "sweep"})
+        for (const char* k : {"fft_points", "apodization", "zero_filling", "sweep", "phase_correction"})
             if (sample.meta.contains(k)) res.meta[k] = sample.meta[k];
             else res.meta.remove(k);
         result = res;
@@ -2100,6 +2108,7 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
             m.settings = m_settings.toJson();
             m.settings["zero_filling"] = m_ft.zeroFill;   // LibreIR's calculation: the user's to choose
             m.settings["apodization"] = m_ft.apodization;
+            m.settings["phase"] = m_ft.phase;
         }
         const bool labSave = r["lab"].toBool() || (r.contains("path") && inLab(r["path"].toString()));
         if (!m_admin && !labSave)   // a user's own method: the user's settings only
@@ -2120,6 +2129,7 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
             QJsonObject now = m_settings.toJson();   // the calculation included
             now["zero_filling"] = m_ft.zeroFill;
             now["apodization"] = m_ft.apodization;
+            now["phase"] = m_ft.phase;
             m_method["settings"] = now;
         }
         emit event({{"kind", "method"}, {"action", "saved"}, {"name", m.name}, {"path", m.path}});
@@ -2201,6 +2211,7 @@ QJsonObject Session::cmdMethod(const QJsonObject& r, const QString& cmd) {
         QJsonObject applied = m_settings.toJson();   // as applied (anything missing from the file: as before)
         applied["zero_filling"] = m_ft.zeroFill;
         applied["apodization"] = m_ft.apodization;
+        applied["phase"] = m_ft.phase;
         m_method["settings"] = applied;
     }
     emit event({{"kind", "method"}, {"action", "loaded"}, {"name", m.name}, {"path", m.path}});
