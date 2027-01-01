@@ -112,8 +112,8 @@ private slots:
 
     void singleSidedNarrowBandDepth() {
         // a narrow absorption band (HWHM 2 cm-1) on a flat continuum, 4 cm-1 resolution, 32 cm-1 phase resolution, with a
-        // linear phase error (ZPD between two samples): the single-sided band depth as the double-sided one (the magnitude
-        // gave 0.259 where 0.341 is right)
+        // linear phase error (ZPD between two samples) and a slowly changing one (as from the beam splitter): the
+        // single-sided band depth as the double-sided one, 0.457 (the real part without the phase correction: 0.77)
         const double lwn = 15799.797586, dx = 1 / (2 * lwn);
         const int after = int(std::lround(0.9 / (4 * dx))), before = int(std::lround(0.9 / (32 * dx)));   // 1/(res) path
         auto ifgOf = [&](int from, int to) {
@@ -123,7 +123,7 @@ private slots:
                 double y = 0;
                 for (double nu = 1000; nu <= 3000; nu += 1) {   // continuum 1000-3000 minus a Lorentzian at 2000.5
                     const double t = 1 - 0.5 / (1 + std::pow((nu - 2000.5) / 2, 2));
-                    y += t * std::cos(2 * M_PI * nu * x);
+                    y += t * std::cos(2 * M_PI * nu * x + 0.8 + 0.002 * (nu - 2000));
                 }
                 v << float(y);
             }
@@ -132,7 +132,7 @@ private slots:
         FtParams p;
         p.sweeps = 1;
         p.apodization = "boxcar";
-        p.phasePoints = 2 * before;
+        p.phaseResolution = 32;
         p.low = 1500;
         p.high = 2500;
         Spectrum s1, s2;
@@ -149,7 +149,7 @@ private slots:
             return 1 - lo / (cont / n);
         };
         const double d1 = depth(s1), d2 = depth(s2);
-        QVERIFY2(std::abs(d1 - d2) < 0.01, qPrintable(QString("%1 %2").arg(d1).arg(d2)));
+        QVERIFY2(std::abs(d1 - d2) < 0.006, qPrintable(QString("%1 %2").arg(d1).arg(d2)));
     }
 
     void zeroFillingAndApodization() {

@@ -12,8 +12,9 @@
 //     4-term (bh4), Happ-Genzel, triangular, boxcar (none), each over the whole sweep.
 //   - Phase, double-sided sweeps: the magnitude spectrum (as the vendor software's power-spectrum mode). Mertz matched
 //     equally on 6 files but flipped sign on a 180-degree phase jump in one; the magnitude cannot.
-//   - Phase, single-sided sweeps: Mertz (the phase from the short double-sided part, at most phasePoints, and the ramp
-//     over it); the magnitude of a single-sided sweep makes lines 1.5-1.7 times too wide. Fewer than 16 points before
+//   - Phase, single-sided sweeps: Mertz (the phase from the short double-sided part, and the ramp
+//     over it; the phase resolution's points, 3.6 LWN / PHR); the magnitude of a single-sided sweep makes lines 1.5-1.7
+//     times too wide. Fewer than 16 points before
 //     the zero path difference: the magnitude.
 //   - The sweeps averaged; sample spacing half a laser fringe, so point k is at k * 2 * LWN / N cm-1.
 //   - The interferogram times its CSF, and the sum of the sweeps times 0.0625 (empirical): the vendor software's single-channel units.
@@ -46,7 +47,8 @@ struct FtParams {
     int sweeps = 2;                          // AQM=DD: 2 (forward + backward); single-sided acquisition: 1
     int zeroFill = 2;                        // ZFF (1, 2, 4, 8)
     QString apodization = QStringLiteral("bh3");
-    int phasePoints = 1024;                  // around ZPD (the vendor software's PHR 32 cm-1 on Harry)
+    double phaseResolution = 32;             // PHR (cm-1): a single-sided sweep's phase from 3.6 LWN / PHR points around ZPD
+                                             // (the vendor software's count: 1777 at 32 cm-1 on Harry), Mertz only
     double low = 400, high = 4000;           // output range, cm-1
     double csf = 1.0;                        // the interferogram block's scale factor (CSF: 0.2 at 10 scans, 0.1 at 20)
     // where the zero path difference should be in the first sweep (from the scan geometry; later sweeps alternate

@@ -272,6 +272,7 @@ bool specFileSpectrum(const QByteArray& bytes, const QString& path, Spectrum* ou
             }
             const double lwn = f.param("LWN").toDouble();
             if (lwn > 0) p.laserWavenumber = lwn;
+            if (f.param("PHR").toDouble() > 0) p.phaseResolution = f.param("PHR").toDouble();
             p.sweeps = sweepCount(f, ifg->size());   // forward-backward modes: two sweeps (as the driver reads them)
             const QVariant csf = f.param("CSF", (f.data(specfile::kSampleIfg) ? specfile::kSampleIfg : specfile::kBackgroundIfg) | 0x10);
             if (csf.isValid() && csf.toDouble() > 0) p.csf = csf.toDouble();

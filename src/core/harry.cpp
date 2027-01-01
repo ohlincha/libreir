@@ -983,6 +983,7 @@ static bool fileToSingleChannel(const QByteArray& file, const ScanSettings& s, b
     p.csf = csf.toDouble() > 0 ? csf.toDouble() : 1.0;
     // forward-backward modes hold two sweeps; previews (a files) one (seen)
     p.sweeps = preview ? 1 : sweepCount(*f, ifg.size());
+    if (f->param("PHR").toDouble() > 0) p.phaseResolution = f->param("PHR").toDouble();
     p.low = s.low;
     p.high = s.high;
     p.zeroFill = ft.zeroFill;

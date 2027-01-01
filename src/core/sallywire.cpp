@@ -905,6 +905,7 @@ bool SallyWireBench::transform(const QVector<double>& forward, const QVector<dou
     p.low = s.low;
     p.high = s.high;
     p.zpd = zpd;
+    if (s.phaseResolution > 0) p.phaseResolution = s.phaseResolution;
     p.csf = 1.0 / (32768.0 * std::max(1e-9, gain));   // the raw values as a fraction of full scale, per unit of gain
     if (!singleChannel(ifg, p, out, error)) return false;
     out->meta["instrument"] = "Sally";

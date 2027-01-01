@@ -155,9 +155,10 @@ bool singleChannel(const QVector<float>& ifg, const FtParams& p, Spectrum* out, 
         fft(a);
         if (mertz) {
             // Mertz phase correction (L. Mertz, Infrared Phys. 7, 17 (1967)): the phase from the short double-sided part
-            // around the zero path difference (at most phasePoints, triangular window), interpolated onto the fine grid by
-            // zero filling; the spectrum is the real part of the transform turned back by that phase
-            const int m = std::min(shortSide, std::max(kMertzMinShortSide, p.phasePoints / 2));
+            // around the zero path difference (at most the phase resolution's points, triangular window), interpolated onto
+            // the fine grid by zero filling; the spectrum is the real part of the transform turned back by that phase
+            const int phasePoints = p.phaseResolution > 0 ? int(std::floor(3.6 * p.laserWavenumber / p.phaseResolution)) : 0;
+            const int m = std::min(shortSide, std::max(kMertzMinShortSide, (phasePoints - 1) / 2));   // 2m+1 points
             QVector<cplx> b(N, cplx(0));
             for (int r = -m; r <= m; ++r) b[(r % N + N) % N] += (h[z + r] - mean) * (1.0 - std::abs(r) / (m + 1.0));
             fft(b);
