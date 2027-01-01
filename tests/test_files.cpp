@@ -43,6 +43,37 @@ private slots:
         QCOMPARE(r.title, QString("film"));
         QVERIFY(std::abs(r.y[49] - 0.49) < 1e-9 && std::abs(r.x[49] - 3510) < 1e-9);
     }
+    void jcampTransmittance() {
+        // written as a fraction (JCAMP-DX: 1 = 100 %), shown as %T; a nearly opaque spectrum (all below 2 %T) too
+        Spectrum s;
+        s.ordinate = kPercentT;
+        for (int i = 0; i < 50; ++i) { s.x << 4000 - 10 * i; s.y << 0.5 + 0.02 * i; }
+        const QByteArray j = toJcamp(s);
+        QVERIFY(j.contains("\n4000.0000, 0.005\n"));
+        Spectrum r;
+        QString e;
+        QVERIFY2(parseJcamp(j, &r, &e), qPrintable(e));
+        QCOMPARE(r.ordinate, kPercentT);
+        QVERIFY(std::abs(r.y[0] - 0.5) < 1e-9 && std::abs(r.y[49] - 1.48) < 1e-9);
+        QVERIFY(r.meta["note"].toString().isEmpty());
+        // LibreIR up to 0.11.7 wrote percent: read as percent by its ORIGIN, also all below 2 %T
+        QByteArray old = j;
+        old.replace("##ORIGIN=LibreIR " LIBREIR_VERSION, "##ORIGIN=LibreIR 0.11.7");
+        old.replace("4000.0000, 0.005\n", "4000.0000, 0.5\n");
+        Spectrum o;
+        QVERIFY2(parseJcamp(old, &o, &e), qPrintable(e));
+        QVERIFY(std::abs(o.y[0] - 0.5) < 1e-9);
+        // another writer: guessed from the values, and said so
+        QByteArray other = "##TITLE=t\n##JCAMP-DX=4.24\n##ORIGIN=other\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##XYPOINTS=(XY..XY)\n"
+                           "4000, 0.9\n3990, 0.8\n3980, 0.7\n##END=\n";
+        Spectrum f;
+        QVERIFY2(parseJcamp(other, &f, &e), qPrintable(e));
+        QVERIFY(std::abs(f.y[0] - 90) < 1e-9);
+        QVERIFY(f.meta["note"].toString().contains("fraction"));
+        other.replace("0.9\n", "90\n").replace("0.8\n", "80\n").replace("0.7\n", "70\n");
+        QVERIFY2(parseJcamp(other, &f, &e), qPrintable(e));
+        QVERIFY(std::abs(f.y[0] - 90) < 1e-9 && f.meta["note"].toString().contains("percent"));
+    }
     void jcampCompressed() {   // SQZ, DIF, DUP and the Y check at the start of the next line
         const QByteArray j = "##TITLE=t\n##JCAMP-DX=5.01\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##XFACTOR=1\n"
                              "##YFACTOR=0.01\n##FIRSTX=4000\n##LASTX=3988\n##NPOINTS=7\n##XYDATA=(X++(Y..Y))\n"

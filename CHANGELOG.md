@@ -2,6 +2,10 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.8 (2 January 2027)
+
+- JCAMP-DX export writes transmittance as a fraction (1 = 100 %), as the standard means; the window still shows %T. Files LibreIR wrote before (0.11.7 and earlier, in percent) open as before, also when every value is below 2 %T: their `##ORIGIN` line says which version wrote them. Files from other programs are read as before (a largest value up to 2 is taken as a fraction), and the spectrum's note says which was assumed.
+
 ## 0.11.7 (1 January 2027)
 
 - Single-sided sweeps (the zero path difference near one end of the sweep) are now phase-corrected by Mertz's method: the phase comes from the short part measured on both sides of the zero path difference, at the phase resolution. Before, the magnitude of the transform was used, which made bands 1.5 to 1.7 times too wide and narrow bands too shallow. Double-sided sweeps are calculated as before. Spectra saved earlier are not changed: open the file with the interferogram again, or transform it again, to get the corrected spectrum. The single channel's `phase_correction` says `Mertz`.

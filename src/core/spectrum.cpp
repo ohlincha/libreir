@@ -1,5 +1,6 @@
 #include "core/spectrum.h"
 #include <cctype>
+#include <QRegularExpression>
 #include <QMap>
 
 #include "core/ft.h"
@@ -175,8 +176,10 @@ QByteArray toJcamp(const Spectrum& s) {
         b += "##NPOINTS=" + QByteArray::number(s.size()) + "\n";
     }
     b += "##XYPOINTS=(XY..XY)\n";
+    // TRANSMITTANCE is a fraction in JCAMP-DX (1 = 100 %); LibreIR up to 0.11.7 wrote percent
+    const double yScale = s.ordinate == kPercentT && !s.meta.contains("y_units") ? 0.01 : 1;
     for (int i = 0; i < s.size(); ++i)
-        b += QByteArray::number(s.x[i], 'f', 4) + ", " + (std::isfinite(s.y[i]) ? QByteArray::number(s.y[i], 'g', 8) : QByteArray("?")) + "\n";   // ?: not measured
+        b += QByteArray::number(s.x[i], 'f', 4) + ", " + (std::isfinite(s.y[i]) ? QByteArray::number(s.y[i] * yScale, 'g', 8) : QByteArray("?")) + "\n";   // ?: not measured
     b += "##END=\n";
     return b;
 }
@@ -437,9 +440,25 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
     if (yu.contains("ABSORB")) s.ordinate = kAbs;
     else if (yu.contains("TRANSM")) {
         s.ordinate = kPercentT;
-        double mx = 0;
-        for (double y : s.y) if (std::isfinite(y)) mx = std::max(mx, y);
-        if (mx <= 2) for (double& y : s.y) y *= 100;   // a fraction, shown as %
+        // LibreIR's own files say which: up to 0.11.7 percent, from 0.11.8 a fraction as JCAMP-DX means; other writers:
+        // guessed from the values (a maximum up to 2: a fraction)
+        static const QRegularExpression own(QStringLiteral(R"(^LibreIR (\d+)\.(\d+)\.(\d+))"));
+        const QRegularExpressionMatch m = own.match(lab.value("ORIGIN").trimmed());
+        bool fraction;
+        if (yu.contains('%') || yu.contains("PERCENT")) fraction = false;
+        else if (m.hasMatch()) {
+            const int v = m.captured(1).toInt() * 1000000 + m.captured(2).toInt() * 1000 + m.captured(3).toInt();
+            fraction = v >= 11008;   // 0.11.8
+        } else {
+            double mx = 0;
+            for (double y : s.y) if (std::isfinite(y)) mx = std::max(mx, y);
+            fraction = mx <= 2;
+            const QString how = fraction ? QStringLiteral("transmittance read as a fraction (the largest value is %1)")
+                                         : QStringLiteral("transmittance read as percent (the largest value is %1)");
+            const QString note = how.arg(mx, 0, 'g', 4);
+            s.meta["note"] = s.meta["note"].toString().isEmpty() ? note : s.meta["note"].toString() + "; " + note;
+        }
+        if (fraction) for (double& y : s.y) y *= 100;   // shown as %
     } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;
     // LibreIR's processing record: a normalised or derivative spectrum (arbitrary units) stays what it is
     if (lab.contains("$MEASUREDON")) s.meta["measured_on"] = lab.value("$MEASUREDON");
