@@ -266,6 +266,23 @@ private slots:
         QCOMPARE(pk.size(), 100);
         QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
     }
+    // A. Savitzky, M. J. E. Golay, Anal. Chem. 36, 1627 (1964) (5 points, quadratic): smoothing
+    // (-3, 12, 17, 12, -3)/35, 1st derivative (-2, -1, 0, 1, 2)/10, 2nd derivative (2, -1, -2, -1, 2)/7, per point
+    void savgolPublishedTables() {
+        const QVector<double> s = sig::savgolCoefficients(5, 2, 0), d1 = sig::savgolCoefficients(5, 2, 1),
+                              d2 = sig::savgolCoefficients(5, 2, 2);
+        const double es[5] = {-3, 12, 17, 12, -3}, e1[5] = {-2, -1, 0, 1, 2}, e2[5] = {2, -1, -2, -1, 2};
+        QCOMPARE(s.size(), 5);
+        for (int j = 0; j < 5; ++j) {
+            QVERIFY2(std::abs(s[j] - es[j] / 35) < 1e-12, qPrintable(QString::number(s[j])));
+            QVERIFY2(std::abs(d1[j] - e1[j] / 10) < 1e-12, qPrintable(QString::number(d1[j])));
+            QVERIFY2(std::abs(d2[j] - e2[j] / 7) < 1e-12, qPrintable(QString::number(d2[j])));
+        }
+        // white noise through the filter: sigma times the coefficients' root sum of squares (sqrt(17/35) = 0.697)
+        double q = 0;
+        for (double c : s) q += c * c;
+        QVERIFY(std::abs(std::sqrt(q) - std::sqrt(17.0 / 35)) < 1e-12);
+    }
     void orders() {   // 2 and 3 smooth alike (symmetric window); 4 differs
         QCOMPARE(sig::savgolCoefficients(9, 2), sig::savgolCoefficients(9, 3));
         QVERIFY(sig::savgolCoefficients(9, 4) != sig::savgolCoefficients(9, 2));

@@ -1323,6 +1323,17 @@ private slots:
         QCOMPARE(again.meta["laser_wavenumber"].toDouble(), alfie::kSimLaser);
     }
 
+    // NIST SRM 1921b certificate (issue 15 September 2026), table 4: certified band minimum wavenumbers (vacuum) and
+    // expanded uncertainties (k = 4) of the bands used
+    void filmReferencesAsCertified() {
+        const double cert[8][2] = {{3060.16, 0.25}, {2849.48, 0.49}, {1942.97, 0.66}, {1601.29, 0.10},
+                                   {1582.98, 0.09}, {1154.50, 0.20}, {1028.27, 0.33}, {906.63, 0.36}};
+        QCOMPARE(film::references().size(), 8);
+        for (int i = 0; i < 8; ++i) {
+            QCOMPARE(film::references()[i].position, cert[i][0]);
+            QCOMPARE(film::references()[i].uncertainty, cert[i][1]);
+        }
+    }
     void filmCheck() {
         QTemporaryDir dir;
         Session s(dir.path());
