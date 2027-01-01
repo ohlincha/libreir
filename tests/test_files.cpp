@@ -57,12 +57,28 @@ private slots:
         QVERIFY(std::abs(r.y[0] - 0.5) < 1e-9 && std::abs(r.y[49] - 1.48) < 1e-9);
         QVERIFY(r.meta["note"].toString().isEmpty());
         // LibreIR up to 0.11.7 wrote percent: read as percent by its ORIGIN, also all below 2 %T
-        QByteArray old = j;
+        Spectrum pct = s;   // as 0.11.7 wrote it: percent
+        QByteArray old;
+        for (const QByteArray& l : j.split('\n')) {
+            const int c = l.indexOf(", ");
+            old += (c > 0 && !l.startsWith("##") ? l.left(c + 2) + QByteArray::number(l.mid(c + 2).toDouble() * 100, 'g', 8) : l) + "\n";
+        }
         old.replace("##ORIGIN=LibreIR " LIBREIR_VERSION, "##ORIGIN=LibreIR 0.11.7");
-        old.replace("4000.0000, 0.005\n", "4000.0000, 0.5\n");
         Spectrum o;
         QVERIFY2(parseJcamp(old, &o, &e), qPrintable(e));
-        QVERIFY(std::abs(o.y[0] - 0.5) < 1e-9);
+        for (int i = 0; i < 50; ++i) QVERIFY(std::abs(o.y[i] - s.y[i]) < 1e-9);
+        // a new file above 200 %T (not a guess: the version decides)
+        Spectrum hi = s;
+        for (double& y : hi.y) y += 250;
+        Spectrum h;
+        QVERIFY2(parseJcamp(toJcamp(hi), &h, &e), qPrintable(e));
+        QVERIFY(std::abs(h.y[0] - 250.5) < 1e-9);
+        // an origin that only begins like LibreIR's: guessed, with the note
+        QByteArray odd = j;
+        odd.replace("##ORIGIN=LibreIR " LIBREIR_VERSION, "##ORIGIN=LibreIR 0.11.7-custom");
+        Spectrum d;
+        QVERIFY2(parseJcamp(odd, &d, &e), qPrintable(e));
+        QVERIFY(std::abs(d.y[0] - 0.5) < 1e-9 && d.meta["note"].toString().contains("fraction"));
         // another writer: guessed from the values, and said so
         QByteArray other = "##TITLE=t\n##JCAMP-DX=4.24\n##ORIGIN=other\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##XYPOINTS=(XY..XY)\n"
                            "4000, 0.9\n3990, 0.8\n3980, 0.7\n##END=\n";
@@ -73,6 +89,10 @@ private slots:
         other.replace("0.9\n", "90\n").replace("0.8\n", "80\n").replace("0.7\n", "70\n");
         QVERIFY2(parseJcamp(other, &f, &e), qPrintable(e));
         QVERIFY(std::abs(f.y[0] - 90) < 1e-9 && f.meta["note"].toString().contains("percent"));
+        // the note goes with the spectrum into LibreIR's own file, and comes back
+        Spectrum back;
+        QVERIFY2(parseJcamp(toJcamp(f), &back, &e), qPrintable(e));
+        QVERIFY(back.meta["note"].toString().contains("percent"));
     }
     void jcampCompressed() {   // SQZ, DIF, DUP and the Y check at the start of the next line
         const QByteArray j = "##TITLE=t\n##JCAMP-DX=5.01\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##XFACTOR=1\n"
