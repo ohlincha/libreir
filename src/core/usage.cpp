@@ -80,7 +80,7 @@ static QVector<UsageRow> readRows(const QString& root, bool* readable) {
     if (!f.exists()) return v;
     if (!f.open(QIODevice::ReadOnly)) { *readable = false; return v; }   // there, but not readable: never overwritten
     const QByteArray raw = f.readAll();
-    if (raw.isEmpty() && f.size() > 0) { *readable = false; return v; }
+    if (raw.size() != f.size() || f.error() != QFileDevice::NoError) { *readable = false; return v; }   // read in part
     const QVector<QStringList> rows = parseCsv(QString::fromUtf8(raw));
     if (rows.isEmpty()) return v;
     const QStringList head = rows[0];
@@ -112,7 +112,7 @@ static QVector<UsageRow> readRows(const QString& root, bool* readable) {
         r.warnings = get("warnings").toInt();
         r.worst = get("level").toInt();
         if (r.start.isValid()) v << r;
-        else if (!get("start").trimmed().isEmpty()) *readable = false;   // a date a spreadsheet rewrote ("02/01/2027 09:00"): keep the file
+        else if (!rows[i].join(QString()).trimmed().isEmpty()) *readable = false;   // a date a spreadsheet rewrote ("02/01/2027 09:00"): keep the file
     }
     return v;
 }

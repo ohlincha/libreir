@@ -333,7 +333,16 @@ private slots:
                 u.append(char(c.unicode() & 0xFF)).append(char(c.unicode() >> 8));
             QVERIFY2(readJcamp(put(d, "u16.jdx", u), &j, &e), qPrintable(e));
             QCOMPARE(j.size(), 2);
+            // agy 01-02
+            QVERIFY2(readJcamp(put(d, "t2.jdx", "##TITLE=t\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##XYPOINTS=(XY..XY)\n2500,0.5\n2600,1.02\n##END=\n"), &j, &e), qPrintable(e));
+            QVERIFY(std::abs(j.y[0] - 50) < 1e-9 || std::abs(j.y[1] - 50) < 1e-9);   // a fraction up to 2, as before
+            QVERIFY2(readJcamp(put(d, "wl.jdx", "##TITLE=t\n##JCAMP-DX=4.24\n##XUNITS=WAVELENGTH (MICROMETERS)\n##YUNITS=ABSORBANCE\n##XYPOINTS=(XY..XY)\n2.5,0.1\n4.0,0.2\n##END=\n"), &j, &e), qPrintable(e));
+            QVERIFY2(readJcamp(put(d, "two.jdx", "##TITLE=link\n##JCAMP-DX=4.24\n##NPOINTS=5\n##END=\n##TITLE=s\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##YUNITS=ABSORBANCE\n##NPOINTS=2\n##XYPOINTS=(XY..XY)\n2500,0.1\n2600,0.2\n##END=\n"), &j, &e), qPrintable(e));
         }
+        s = csv(d, "\"Wavenumber (cm-1)\",\"%T\"\n3000,90\n2900,50\n");   // quoted names
+        QCOMPARE(s.ordinate, kPercentT);
+        s = csv(d, "wavenumber,absorbance\n4000,12 %\n3900,13 %\n");   // a comma table with a unit after the value
+        QVERIFY(std::abs(s.x[0] - 4000) < 1e-9 || std::abs(s.x[1] - 4000) < 1e-9);
     }
     void csvOwnRoundTrip() {
         QTemporaryDir d;
@@ -396,6 +405,10 @@ private slots:
         QFile g(usage::csvFile(d.path()));
         QVERIFY(g.open(QIODevice::ReadOnly));
         QCOMPARE(g.readAll(), us);
+        g.close();
+        const QByteArray blank = "start,user,log\n,user one,a.jsonl\n";   // a row without its start
+        put(d, "logs/usage.csv", blank);
+        QVERIFY(!usage::upsert(d.path(), b, &e));
     }
 
     void savedMeasurementAndDayLog() {   // a measurement on the simulator: its files read back; the day log keeps its columns
