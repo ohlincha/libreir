@@ -534,6 +534,28 @@ private slots:
         QCOMPARE(int(r.size()), 1);
         QCOMPARE(r[0].user, QStringLiteral("O\u2019Brien \u20ac"));
     }
+    void usageLogReviewTwo() {   // review: BOM with ';', a lone quote, a bad date keeps no rows, Windows-1252 beside U+FFFD text
+        QTemporaryDir tmp;
+        QDir().mkpath(ir::usage::logsDir(tmp.path()));
+        QFile f(ir::usage::csvFile(tmp.path()));
+        auto put = [&](const QByteArray& b) { QVERIFY(f.open(QIODevice::WriteOnly)); f.write(b); f.close(); };
+        put("\xEF\xBB\xBFstart;user;log\r\n2027-01-02 09:00;Alice;a.jsonl\r\n");
+        bool readable = false;
+        QCOMPARE(int(ir::usage::read(tmp.path(), &readable).size()), 1);
+        QVERIFY(readable);
+        for (const QByteArray& b : {QByteArray("\""), QByteArray("\"\n")}) {
+            put(b);
+            ir::UsageRow n;
+            n.start = n.end = QDateTime(QDate(2027, 1, 3), QTime(8, 0));
+            n.log = "n.jsonl";
+            QVERIFY(!ir::usage::upsert(tmp.path(), n));
+        }
+        put("start,end,log\n2027-01-02T09:00:00,,a.jsonl\n02/01/2027 09:00,,b.jsonl\n");
+        QVERIFY(ir::usage::read(tmp.path(), &readable).isEmpty());
+        QVERIFY(!readable);
+        put("start;user;log\n2027-01-02 09:00;M\xFC" "ller \xEF\xBF\xBD;a.jsonl\n");
+        QCOMPARE(ir::usage::read(tmp.path()).value(0).user, QStringLiteral("M\u00fcller \u00ef\u00bf\u00bd"));
+    }
 };
 
 QTEST_MAIN(TestFiles)
