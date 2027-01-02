@@ -25,7 +25,13 @@ spectra.</li>
 JCAMP-DX, the sample's single channel, and a sidecar with all settings; <tt>log.csv</tt> lists the day.
 <b>File ▸ Open a spectrum…</b> opens the bench's files, the CSV and JCAMP-DX spectra (and other programs' spectra).
 A bench file from Harry, Selene or @ALFIE@ is calculated again from its interferogram with the current calculation
-settings; an opened spectrum is shown with the current A/%T, baseline and processing.</p>
+settings; an opened spectrum is shown with the current A/%T, baseline and processing. LibreIR's own CSV and JCAMP-DX
+files open with their title, measurement time and settings, shown as <i>title (file name)</i>.</p>
+<p>A CSV with several data columns opens every column as its own spectrum, named from its heading and overlaid on
+<i>Compare</i>. Columns of deviations or errors (SD, std, error, uncertainty) are left out. %T beside absorbance is
+converted to the first column's quantity (A = 2 − log10 %T; points at %T ≤ 0 are left out and counted); other
+quantities are listed, not shown; a message says what was left out or converted. In <i>Compare</i>, † marks
+a transmittance whose scale (fraction or percent) was guessed from its values: the file does not say.</p>
 <h3>When something is wrong</h3>
 <ul>
 <li><b>Sample too thick:</b> bands marked <i>cut</i> let so little light through that their height is noise and stray

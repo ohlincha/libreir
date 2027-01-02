@@ -2,6 +2,20 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## Not released
+
+- A CSV with several data columns opens every column as its own spectrum, named from its heading, all overlaid on
+  Compare (before, only the first column was read). Deviation and error columns (SD, std, error, uncertainty, ±) are left
+  out; %T beside absorbance is converted to the first column's quantity (A = 2 − log10 %T; points at %T ≤ 0 left out and
+  counted); other quantities are listed, not shown. The window, `LibreIRCLI open` and `--remote open` give the same
+  notes. Compare's "+ Open files…" and `compare add=FILE` take every column, too. LibreIR's comparison CSV opens again
+  with each spectrum on its own axis.
+- LibreIR's own CSV opens with its title, measurement time and every setting it wrote (resolution, scans, zero filling,
+  apodization, the bench settings ...), so a reopened file looks like a fresh measurement; settings objects are now
+  written as JSON. A spectrum is shown as "title (file name)", so repeats differ (Result title, Compare, saved comparison).
+- JCAMP-DX: the measurement time (`##LONGDATE`) is read.
+- Compare: the † on a spectrum whose %T scale was guessed now also covers CSV files; its hover note says the scale was guessed.
+
 ## 0.11.11 (2 January 2027)
 
 - The usage log (logs/usage.csv) saved again by a spreadsheet is read: semicolons or tabs between the columns,
