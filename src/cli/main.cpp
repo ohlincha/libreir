@@ -34,7 +34,9 @@ static const char* kUsage = "LibreIRCLI " LIBREIR_VERSION " - FTIR spectrometers
 R"(Output: one JSON object per line.
 
   help                          this text and the session commands
-  open FILE [--csv]             a spectrometer file (.0, .1, ...), JCAMP-DX or CSV file as a spectrum
+  open FILE [--csv] [--points]  a spectrometer file (.0, .1, ...), JCAMP-DX or CSV file as a spectrum. A CSV with several
+                                data columns: each its own spectrum ("spectra"), in the first one's quantity (%T and A
+                                converted); SD/error columns left out, other quantities "listed"; "notes" say so
   convert IN OUT                spectrometer/JCAMP-DX/CSV -> .csv or .jdx
   selene-test [--host 10.10.0.1|selene-sim] [--stage PORT|none] [--moves] [--step-um 1000] [--cooled] [--out DIR]
                                 the Selene test (no camera here; the program's Help menu has it with the camera)
@@ -116,17 +118,32 @@ int main(int argc, char** argv) {
     }
     if (cmd == "open" && !remote) {
         if (pos.isEmpty()) return fail("open FILE", 2);
-        Spectrum s;
+        OpenedSpectra opened;   // the same reading, message and notes as the window's File > Open
         QString e;
-        if (!readSpectrumFile(pos[0], &s, &e)) return fail(e);
+        if (!openSpectra(pos[0], &opened, &e)) return fail(e);
+        const Spectrum& s = opened.shown.first();
         if (args["csv"].toBool()) {
             const QByteArray b = toCsv(s);
             fwrite(b.constData(), 1, b.size(), stdout);
             return 0;
         }
-        QJsonObject o{{"ok", true}, {"spectrum", s.toJson(args["points"].toBool(false))}};
+        const bool points = args["points"].toBool(false);
+        QJsonObject o{{"ok", true}, {"spectrum", s.toJson(points)}};
+        if (opened.shown.size() > 1 || !opened.listed.isEmpty()) {
+            QJsonArray all;
+            for (const Spectrum& x : opened.shown) all.append(x.toJson(points));
+            o["spectra"] = all;
+            o["listed"] = QJsonArray::fromStringList(opened.listed);
+        }
+        if (!opened.notes.isEmpty()) o["notes"] = QJsonArray::fromStringList(opened.notes);
+        if (!opened.message.isEmpty()) o["message"] = opened.message;
+        QString text = opened.text();
         const QString on = s.meta["measured_on"].toString();
-        if (on.startsWith("the simulator")) o["note"] = "This spectrum was measured on " + on + ".";
+        if (on.startsWith("the simulator")) {
+            o["note"] = "This spectrum was measured on " + on + ".";
+            text = (text.isEmpty() ? QString() : text + " ") + o["note"].toString();
+        }
+        if (!text.isEmpty()) o["text"] = text;
         print(o);
         return 0;
     }

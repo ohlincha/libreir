@@ -267,6 +267,12 @@ MainWindow::MainWindow(const QString& serverName, const QString& settingsFile, c
         return true;
     });
     m_session.setGuard([this](const QJsonObject& q) { return outsideRefusal(q); });
+    // a file opened here or from outside: the same words; several spectra overlaid on the Compare tab
+    connect(&m_session, &Session::fileOpened, this, [this](const QString& text, bool toCompare) {
+        message(text);
+        m_tabs->setCurrentIndex(toCompare ? 2 : 0);
+        showSpectra();
+    });
     resize(1400, 860);
     refresh();
     showSpectra();
@@ -574,7 +580,12 @@ QWidget* MainWindow::buildCentre() {
     connect(addRes, &QPushButton::clicked, this, [this] { run({{"cmd", "compare"}, {"add", "result"}}); });
     connect(addFiles, &QPushButton::clicked, this, [this] {
         const QStringList fs = QFileDialog::getOpenFileNames(this, "Add spectra to compare", m_session.folder(), "Spectra (*)");
-        for (const QString& f : fs) run({{"cmd", "compare"}, {"add", f}});
+        QStringList said;   // what File > Open would say of each (columns left out or converted)
+        for (const QString& f : fs) {
+            const QJsonObject r = run({{"cmd", "compare"}, {"add", f}});
+            if (const QString t = r["added"].toObject()["text"].toString(); !t.isEmpty()) said << t;
+        }
+        if (!said.isEmpty()) message(said.join(' '));
     });
     m_cmpOffset = chip("Offset");
     m_cmpOffset->setProperty("small", true);
@@ -1204,9 +1215,7 @@ void MainWindow::buildMenus() {
     m_userOnly << file->addAction("&Open a spectrum… (spectrometer, JCAMP-DX, CSV)", QKeySequence::Open, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, "Open a spectrum", m_session.folder(), "Spectra (*)");
         if (!f.isEmpty()) {
-            const QJsonObject r = run({{"cmd", "open"}, {"path", f}});
-            if (r["ok"].toBool()) message(r["note"].toString());   // where it was measured, if not here
-            m_tabs->setCurrentIndex(0);
+            run({{"cmd", "open"}, {"path", f}});   // (the session says what was opened: fileOpened)
         }
     });
     m_userOnly << file->addAction("Save the shown spectrum &as…", QKeySequence::SaveAs, this, [this] {
@@ -2407,14 +2416,14 @@ void MainWindow::rebuildCompareChips() {
     const QJsonArray list = m_session.state()["compare"].toObject()["spectra"].toArray();
     for (int i = 0; i < list.size(); ++i) {
         const QString part = list[i].toObject()["coverage"].toString();   // measured with fewer scans than asked for
-        const QString guessed = list[i].toObject()["scale_guessed"].toString();   // a JCAMP-DX %T scale read from its values
-        auto* b = new QPushButton(QStringLiteral("●  %1%2%3   ✕").arg(list[i].toObject()["title"].toString(), guessed.isEmpty() ? QString() : "†",
+        const QString guessed = list[i].toObject()["scale_guessed"].toString();   // a %T scale read from its values (JCAMP-DX, CSV)
+        auto* b = new QPushButton(QStringLiteral("●  %1%2%3   ✕").arg(list[i].toObject()["name"].toString(), guessed.isEmpty() ? QString() : "†",
                                                                       part.isEmpty() ? QString() : " (" + part + ")"));
         b->setProperty("chip", true);
         b->setProperty("small", true);
         b->setCursor(Qt::PointingHandCursor);
         b->setToolTip(guessed.isEmpty() ? QStringLiteral("Remove from the comparison; the file is kept")
-                                        : QStringLiteral("† The file does not say whether its transmittance is a fraction or percent: %1. "
+                                        : QStringLiteral("† Scale guessed: the file does not say whether its transmittance is a fraction or percent; %1. "
                                                          "Click to remove from the comparison; the file is kept.").arg(guessed));
         b->setStyleSheet(QStringLiteral("QPushButton { color: %1; }").arg(th.series(i).name()));
         connect(b, &QPushButton::clicked, this, [this, i] { run({{"cmd", "compare"}, {"remove", i}}); });
@@ -2531,7 +2540,7 @@ void MainWindow::showSpectra() {
         return;
     }
     // a simulated spectrum says so wherever it is shown, also after the simulator was left
-    m_title->setText(s.meta["measured_on"].toString().startsWith("the simulator") ? s.title + QStringLiteral(" (simulated)") : s.title);
+    m_title->setText(s.meta["measured_on"].toString().startsWith("the simulator") ? displayName(s) + QStringLiteral(" (simulated)") : displayName(s));
     // with processing on, the y axis and the Processing chip say what is shown; the readout keeps to the baseline
     // (no room for the scans and resolution next to a long chip at 1536x864, 125 %)
     QStringList ro;

@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace ir {
@@ -40,7 +41,24 @@ bool writeCsv(const Spectrum& s, const QString& path, QString* error);
 bool writeJcamp(const Spectrum& s, const QString& path, QString* error);
 QByteArray toCsv(const Spectrum& s);
 QByteArray toJcamp(const Spectrum& s);
-bool readCsv(const QString& path, Spectrum* out, QString* error);
+bool readCsv(const QString& path, Spectrum* out, QString* error);   // the first spectrum of readCsvSpectra
+// Every data column its own spectrum (named from its heading when there are several); deviations and errors (SD, std,
+// error, uncertainty, ±) and columns without numbers left out, said in *notes. LibreIR's own CSV comes back with its
+// title, time and every setting it wrote; its comparison files with each spectrum on its own axis.
+bool readCsvSpectra(const QString& path, QVector<Spectrum>* out, QStringList* notes, QString* error);
+
+// A file as the window, the CLI and --remote open it: a CSV's spectra overlaid in the first one's quantity (%T and A
+// converted into it, A = 2 - log10 %T, %T <= 0 left out and counted); other quantities listed, not shown.
+struct OpenedSpectra {
+    QVector<Spectrum> shown;   // the first is the file's main spectrum; meta["file_name"] set on each
+    QStringList listed;        // "name (quantity)": in the file, not shown
+    QStringList notes;         // what was left out, converted, listed
+    QString message;           // "Opened 3 spectra from mix.csv." (empty for a file with one spectrum)
+    QString text() const;      // the message and the notes, as the window shows them
+};
+bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const FtOptions* ft = nullptr);
+// "title (file name)" when the file's name is not the title already, so that repeats of one sample differ
+QString displayName(const Spectrum& s);
 // A spectrometer file: its absorbance if the vendor software computed one, else the spectrum LibreIR computes from its interferogram.
 // ft: zero filling and apodization when the spectrum is computed from the interferogram (default: the defaults).
 bool readSpecFileSpectrum(const QString& path, Spectrum* out, QString* error, const FtOptions* ft = nullptr);

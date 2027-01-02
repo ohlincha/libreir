@@ -257,7 +257,8 @@ QJsonObject Session::commandHelp() {
         {"film_check", "the check with the built-in polystyrene film: the empty beam, then the film (16 scans at 4 cm-1 each), "
                        "band positions, resolution and noise with a verdict in state.film_check (benches with the film; a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
-        {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file"},
+        {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file; a CSV with several data columns: each "
+                 "its own spectrum, overlaid in Compare (notes: columns left out, converted, listed)"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
         {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | step=N (0: automatic) | angle=DEG | save=PATH.csv: spectra side by side "
                     "(the Compare tab)"},
@@ -337,7 +338,7 @@ QJsonObject Session::state() const {
     }
     {
         QJsonArray c;
-        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"ordinate", s.ordinate}, {"points", s.size()}, {"coverage", s.meta["coverage"].toString()},
+        for (const Spectrum& s : m_cmp) c.append(QJsonObject{{"title", s.title}, {"name", displayName(s)}, {"ordinate", s.ordinate}, {"points", s.size()}, {"coverage", s.meta["coverage"].toString()},
                                    {"scale_guessed", s.meta["scale_guessed"].toString()}});
         o["compare"] = QJsonObject{{"spectra", c}, {"offset", m_cmpOffset}, {"step", m_cmpStep}, {"angle", m_cmpAngle}};
     }
@@ -1806,8 +1807,22 @@ QJsonObject Session::cmdCheckSignal(const QJsonObject& r) {
     return ok({{"job", "check_signal"}, {"started", true}, {"count", count}});
 }
 
+// the reply's text: the same words as the window's message line
+static QString openedText(const OpenedSpectra& o, const QString& note, bool toCompare) {
+    QString t = o.text();
+    if (toCompare) t = (t.isEmpty() ? QString() : t + " ") + QStringLiteral("Overlaid in Compare.");
+    if (!note.isEmpty()) t = (t.isEmpty() ? QString() : t + " ") + note;
+    return t;
+}
+
+static QJsonObject openedJson(const OpenedSpectra& o) {
+    QJsonArray names;
+    for (const Spectrum& s : o.shown) names.append(displayName(s));
+    return {{"spectra", names}, {"listed", QJsonArray::fromStringList(o.listed)}, {"notes", QJsonArray::fromStringList(o.notes)},
+            {"message", o.message}};
+}
+
 QJsonObject Session::cmdOpen(const QJsonObject& r) {
-    Spectrum s;
     QString e;
     FtOptions ft;
     {
@@ -1815,7 +1830,11 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
         ft = m_ft;
     }
     const QString path = r["path"].toString();
-    if (!readSpectrumFile(path, &s, &e, &ft)) return err(e);
+    OpenedSpectra opened;
+    if (!openSpectra(path, &opened, &e, &ft)) return err(e);
+    const Spectrum s = opened.shown.first();
+    // a CSV with several spectra: all of them overlaid in Compare (single channels are not compared)
+    const bool toCompare = opened.shown.size() > 1 && s.ordinate != kSingleChannel;
     QByteArray bytes;   // computed from its interferogram: kept as read, to compute again with other options
     if (s.meta["source"].toString().startsWith("computed by LibreIR")) {
         QFile f(path);
@@ -1837,10 +1856,16 @@ QJsonObject Session::cmdOpen(const QJsonObject& r) {
         m_filePath = path;
         m_fileBytes = bytes;
         m_shownKind = "file";
+        if (toCompare) m_cmp += opened.shown;
     }
+    const QString text = openedText(opened, note, toCompare);
     emit spectrumChanged();
     emit stateChanged();
-    QJsonObject reply{{"spectrum", s.toJson(false)}};
+    emit fileOpened(text, toCompare);
+    QJsonObject reply = openedJson(opened);
+    reply["spectrum"] = s.toJson(false);
+    reply["compare"] = toCompare;
+    reply["text"] = text;
     if (!note.isEmpty()) reply["note"] = note;
     return ok(reply);
 }
@@ -2004,19 +2029,28 @@ QVector<Spectrum> Session::compared(QVector<QVector<Peak>>* peaks, const Process
 }
 
 QJsonObject Session::cmdCompare(const QJsonObject& r) {
+    QJsonObject added;   // a file's spectra: their names and notes, as File > Open says them
     if (r.contains("add")) {
         Spectrum s;
         const QString what = r["add"].toString();
         if (what == "result") {
             s = shownRaw();
             if (s.isEmpty()) return err("nothing measured or opened yet");
-        } else {
+            if (s.ordinate == kSingleChannel) return err(s.title + " is a single channel; compare takes absorbance or %T");
+            QMutexLocker l(&m_mutex);
+            m_cmp << s;
+        } else {   // a file: each of its spectra (a CSV's columns), as File > Open shows them
             QString e;
-            if (!readSpectrumFile(what, &s, &e)) return err(e);
+            OpenedSpectra o;
+            if (!openSpectra(what, &o, &e)) return err(e);
+            if (o.shown.first().ordinate == kSingleChannel) return err(displayName(o.shown.first()) + " is a single channel; compare takes absorbance or %T");
+            {
+                QMutexLocker l(&m_mutex);
+                m_cmp += o.shown;
+            }
+            added = openedJson(o);
+            added["text"] = o.text();
         }
-        if (s.ordinate == kSingleChannel) return err(s.title + " is a single channel; compare takes absorbance or %T");
-        QMutexLocker l(&m_mutex);
-        m_cmp << s;
     }
     if (r.contains("remove")) {
         const int i = r["remove"].toInt(-1);
@@ -2043,11 +2077,11 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
                 b += "# processing: " + c.first().meta["processing"].toString().toUtf8() + "\n";
             else if (!same)
                 for (const Spectrum& x : c)
-                    b += "# processing of " + x.title.toUtf8() + ": " + x.meta.value("processing").toString("none").toUtf8() + "\n";
+                    b += "# processing of " + displayName(x).toUtf8() + ": " + x.meta.value("processing").toString("none").toUtf8() + "\n";
         }
         int rows = 0;
         for (int k = 0; k < c.size(); ++k) {
-            QString t = c[k].title;
+            QString t = displayName(c[k]);   // repeats of one sample differ by their file
             t.replace(',', ' ');
             b += (k ? "," : "") + (t + " cm-1," + t + " " + c[k].meta.value("y_label").toString(c[k].ordinate)).toUtf8();
             rows = std::max(rows, c[k].size());
@@ -2069,7 +2103,9 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
     }
     emit stateChanged();
     emit spectrumChanged();
-    return ok({{"compare", state()["compare"]}});
+    QJsonObject reply{{"compare", state()["compare"]}};
+    if (!added.isEmpty()) reply["added"] = added;
+    return ok(reply);
 }
 
 QJsonObject Session::cmdAdmin(const QJsonObject& r) {

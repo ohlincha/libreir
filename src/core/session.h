@@ -112,6 +112,8 @@ signals:
     void probed(const QString& bench);
     void stateChanged();
     void spectrumChanged();
+    // a file was opened (from the window or from outside): what the window says, and whether its spectra went to Compare
+    void fileOpened(const QString& text, bool toCompare);
     void jobFinished(const QString& job, bool ok, const QString& error);
     void idle();
     // for the usage log: measurement, vacuum, vacuum_state, check_signal, error, aborted, connect, disconnect, method
