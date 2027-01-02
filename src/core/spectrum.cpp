@@ -220,8 +220,9 @@ bool looksUtf16(const QByteArray& raw, bool* bigEndian) {
         zeroOdd += raw[i + 1] == '\0';
     }
     const int pairs = int(n / 2);
-    if (zeroOdd == pairs && zeroEven == 0) { *bigEndian = false; return true; }
-    if (zeroEven == pairs && zeroOdd == 0) { *bigEndian = true; return true; }
+    // allow a few characters above U+00FF (a title in another script, "cm⁻¹"); none zero on the other side
+    if (zeroOdd * 10 >= pairs * 9 && zeroEven == 0) { *bigEndian = false; return true; }
+    if (zeroEven * 10 >= pairs * 9 && zeroOdd == 0) { *bigEndian = true; return true; }
     return false;
 }
 // A text file: UTF-8 (byte order mark dropped), UTF-16 LE/BE with or without one, else Latin-1 when not valid UTF-8
@@ -254,10 +255,15 @@ QStringList splitCells(const QString& line) {
             c = c.trimmed();
             if (decimalComma(c)) c.replace(',', '.');
         }
-        return p;
+        bool a = false;
+        p.value(0).toDouble(&a);
+        if (a || !t.contains(',')) return p;   // else a ';' inside a text cell of a comma table ("film;dry")
     }
-    if (t.contains('\t')) {
-        QStringList q = t.split('\t');
+    if (line.contains('\t')) {
+        QString u = line;   // trailing tabs kept: "3000,5<tab>" has an empty intensity
+        while (!u.isEmpty() && (u.front() == ' ' || u.front() == '\t')) u.remove(0, 1);
+        while (!u.isEmpty() && u.back() == ' ') u.chop(1);
+        QStringList q = u.split('\t');
         for (QString& c : q) c = c.trimmed();
         if (allNumbersOrDecimalComma(q)) {
             for (QString& c : q) c.replace(',', '.');
@@ -293,7 +299,7 @@ void addNote(Spectrum* s, const QString& note) {
 void guessTransmittanceScale(Spectrum* s) {
     double mx = -std::numeric_limits<double>::infinity();
     for (double y : s->y) if (std::isfinite(y)) mx = std::max(mx, y);
-    const bool fraction = !(mx > 2);
+    const bool fraction = !(mx > 1);   // (above 1: percent, as files without a scale were read before)
     const QString how = fraction ? QStringLiteral("transmittance read as a fraction (%1)") : QStringLiteral("transmittance read as percent (%1)");
     const QString note = how.arg(std::isfinite(mx) ? QStringLiteral("the largest value is %1").arg(mx, 0, 'g', 4) : QStringLiteral("no values"));
     addNote(s, note);
@@ -318,7 +324,7 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
             continue;
         }
         if (l.isEmpty()) continue;
-        const QStringList c = splitCells(l);
+        const QStringList c = splitCells(line);   // (untrimmed: a trailing tab is an empty cell)
         bool a = false, b = false;
         const double x = c.value(0).toDouble(&a), y = c.value(1).toDouble(&b);
         if (!a) {
@@ -347,7 +353,10 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
         if (s.isEmpty()) return fail(error, "no wavelength above 0 in " + path);
         s.meta["converted_from"] = toWavenumber > 1e6 ? "nm" : "µm";
     }
-    const QString whole = header.toLower();
+    // the ordinate's own column name decides; the whole line only when that names nothing
+    const bool yNames = yName.contains("absorb") || yName.contains("transm") || yName.contains("reflect") || yName.contains("kubelka") ||
+                        yName.contains('%');
+    const QString whole = yNames ? yName : header.toLower();
     if (yName.contains("normalised") || yName.startsWith("d_") || yName.startsWith("d2_") || yName == "processed")
         s.ordinate = kProcessed;   // normalised or a derivative: not absorbance any more
     else if (whole.contains("absorb")) s.ordinate = kAbs;
@@ -576,8 +585,11 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
             return fail(error, QStringLiteral("JCAMP-DX: NPOINTS says %1 points, the data have %2").arg(np).arg(ys.size()));
     }
     const QString xu = lab.value("XUNITS").toUpper();
-    const bool micro = xu.contains("MICRO") || xu == "UM", nano = xu.contains("NANO") || xu == "NM";
-    if (!xu.isEmpty() && !micro && !nano && !xu.contains("CM"))
+    const QString xc = QString(xu).remove(' ');
+    const bool micro = xc.startsWith("MICROMET") || xc == "MICRONS" || xc == "MICRON" || xc == "UM" || xc == QString(QChar(0x039C)) + 'M',
+               nano = xc.startsWith("NANOMET") || xc == "NM",
+               wavenumbers = xc.contains("1/CM") || xc.startsWith("CM-1") || xc.startsWith("CM^-1") || xc.startsWith("WAVENUMBER");
+    if (!xu.isEmpty() && !micro && !nano && !wavenumbers)
         return fail(error, "JCAMP-DX: the abscissa is in " + lab.value("XUNITS") + ", not wavenumbers (1/CM) or a wavelength");
     const double xf = lab.value("XFACTOR", "1").toDouble(), yf = lab.value("YFACTOR", "1").toDouble();
     Spectrum s;

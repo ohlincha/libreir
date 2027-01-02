@@ -311,6 +311,29 @@ private slots:
         // a text line above the table says "transmission": the column header decides
         s = csv(d, "Sample: polystyrene, transmission cell\nwavenumber_cm-1,absorbance\n3000,0.1\n2900,0.2\n");
         QCOMPARE(s.ordinate, kAbs);
+        // codex 01-02
+        s = csv(d, "wavenumber,transmittance\n3000,0.5\n2900,1.2\n");   // above 1: percent, as before
+        QVERIFY(std::abs(s.y[0] - 0.5) < 1e-9);
+        s = csv(d, "Wavenumber,Reflectance,Absorbance\n3000,0.8,0.1\n2900,0.7,0.2\n");   // the second column's name decides
+        QCOMPARE(s.ordinate, kProcessed);
+        s = csv(d, "wavenumber,absorbance,notes\n3000,0.25,film;dry\n2900,0.50,film\n");   // ';' in a text cell
+        QCOMPARE(s.size(), 2);
+        QVERIFY(std::abs(s.y[0] - 0.25) < 1e-9);
+        s = csv(d, "wavenumber\tabsorbance\n3000,5\t\n2900,5\t0,25\n");   // an empty last cell
+        for (int i = 0; i < s.size(); ++i)   // no point (3000, 5) made up; 2900.5 read
+            QVERIFY2(std::abs(s.x[i] - 3000.5) < 1e-9 || std::abs(s.x[i] - 2900.5) < 1e-9, qPrintable(QString::number(s.x[i])));
+        QVERIFY(std::any_of(s.x.begin(), s.x.end(), [](double v) { return std::abs(v - 2900.5) < 1e-9; }));
+        {
+            Spectrum j;
+            QString e;
+            QVERIFY(!readJcamp(put(d, "us.jdx", "##TITLE=t\n##JCAMP-DX=4.24\n##XUNITS=MICROSECONDS\n##YUNITS=ABSORBANCE\n##XYPOINTS=(XY..XY)\n2500,0.1\n2600,0.2\n##END=\n"), &j, &e));
+            QVERIFY(!readJcamp(put(d, "cm.jdx", "##TITLE=t\n##JCAMP-DX=4.24\n##XUNITS=CM\n##YUNITS=ABSORBANCE\n##XYPOINTS=(XY..XY)\n2500,0.1\n2600,0.2\n##END=\n"), &j, &e));
+            QByteArray u;
+            for (QChar c : QString::fromUtf8("##TITLE=\u8A66\u6599\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##YUNITS=ABSORBANCE\n##XYPOINTS=(XY..XY)\n2500,0.1\n2600,0.2\n##END=\n"))
+                u.append(char(c.unicode() & 0xFF)).append(char(c.unicode() >> 8));
+            QVERIFY2(readJcamp(put(d, "u16.jdx", u), &j, &e), qPrintable(e));
+            QCOMPARE(j.size(), 2);
+        }
     }
     void csvOwnRoundTrip() {
         QTemporaryDir d;
@@ -366,6 +389,13 @@ private slots:
         QFile::remove(usage::csvFile(d.path()));
         QVERIFY2(usage::upsert(d.path(), b, &e), qPrintable(e));
         QCOMPARE(usage::read(d.path()).size(), 1);
+        // a date a spreadsheet rewrote: the file is kept, the row refused
+        const QByteArray us = "start,user,log\n02/01/2027 09:00,user one,a.jsonl\n";
+        put(d, "logs/usage.csv", us);
+        QVERIFY(!usage::upsert(d.path(), b, &e));
+        QFile g(usage::csvFile(d.path()));
+        QVERIFY(g.open(QIODevice::ReadOnly));
+        QCOMPARE(g.readAll(), us);
     }
 
     void savedMeasurementAndDayLog() {   // a measurement on the simulator: its files read back; the day log keeps its columns
