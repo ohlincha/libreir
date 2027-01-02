@@ -157,10 +157,18 @@ static QString yName(const QString& o) {
     return "single_channel";
 }
 
+QString csvField(const QString& v) {
+    if (!v.contains(',') && !v.contains(';') && !v.contains('"') && !v.contains('\n') && !v.contains('\r') && !v.contains('\t')) return v;
+    return '"' + QString(v).replace('"', "\"\"") + '"';
+}
+
 QByteArray toCsv(const Spectrum& s) {
     QByteArray b;
     b += "# LibreIR " LIBREIR_VERSION "\n";
-    if (!s.title.isEmpty()) b += "# title: " + s.title.toUtf8() + "\n";
+    if (!s.title.isEmpty()) {   // a title with a line break or a leading quote: as JSON, read back as it was
+        const bool json = s.title.contains('\n') || s.title.contains('\r') || s.title.startsWith('"');
+        b += "# title: " + (json ? QJsonDocument(QJsonArray{s.title}).toJson(QJsonDocument::Compact).mid(1).chopped(1) : s.title.toUtf8()) + "\n";
+    }
     if (s.time.isValid()) b += "# time: " + s.time.toString(Qt::ISODate).toUtf8() + "\n";
     // every setting, read back as it was: objects and arrays as JSON, a text that reads as a number in quotes
     static const QStringList notWritten{"y_column", "y_units", "scale_guessed", "file_name"};
@@ -180,7 +188,7 @@ QByteArray toCsv(const Spectrum& s) {
         text.replace('\n', ' ').replace('\r', ' ');
         b += "# " + it.key().toUtf8() + ": " + text + "\n";
     }
-    b += "wavenumber_cm-1," + s.meta.value("y_column").toString(yName(s.ordinate)).toUtf8() + "\n";
+    b += "wavenumber_cm-1," + csvField(s.meta.value("y_column").toString(yName(s.ordinate))).toUtf8() + "\n";
     for (int i = 0; i < s.size(); ++i)
         b += QByteArray::number(s.x[i], 'f', 4) + "," +
              (std::isfinite(s.y[i]) ? QByteArray::number(s.y[i], 'g', 8) : QByteArray()) + "\n";
@@ -258,11 +266,50 @@ bool decimalComma(const QString& c) {
     static const QRegularExpression re(R"(^[+-]?\d+,\d+(?:[eE][+-]?\d+)?$)");
     return re.match(c).hasMatch();
 }
+// the text outside double quotes ("film, dry" hides its comma)
+QString outsideQuotes(const QString& t) {
+    QString o;
+    bool q = false;
+    for (QChar c : t) {
+        if (c == '"') q = !q;
+        else if (!q) o += c;
+    }
+    return o;
+}
+// cells split at `sep` outside quotes; "" inside quotes is one quote; line breaks inside quotes kept
+QStringList splitQuoted(const QString& t, QChar sep) {
+    QStringList out;
+    QString cell;
+    bool q = false;
+    for (int i = 0; i < t.size(); ++i) {
+        const QChar c = t[i];
+        if (q) {
+            if (c != '"') cell += c;
+            else if (i + 1 < t.size() && t[i + 1] == '"') { cell += '"'; ++i; }
+            else q = false;
+        } else if (c == '"') q = true;
+        else if (c == sep || (sep == ' ' && c == '\t')) { out << cell.trimmed(); cell.clear(); }
+        else cell += c;
+    }
+    out << cell.trimmed();
+    return out;
+}
 // One row of a table. ';' separates cells (empty cells kept); else tabs (empty cells kept); else runs of blanks;
 // else ',' (empty cells kept). Decimal commas are read when another separator is used.
 QStringList splitCells(const QString& line) {
     static const QRegularExpression ws("[\t ]+");
     const QString t = line.trimmed();
+    if (t.contains('"')) {   // quoted text cells: split outside the quotes
+        const QString bare = outsideQuotes(t);
+        const QChar sep = bare.contains(';') ? QChar(';') : bare.contains('\t') ? QChar('\t') : bare.contains(',') ? QChar(',') : QChar();
+        if (!sep.isNull()) {
+            QStringList p = splitQuoted(t, sep);
+            if (sep != ',')
+                for (QString& c : p)
+                    if (decimalComma(c)) c.replace(',', '.');
+            return p;
+        }
+    }
     auto allNumbersOrDecimalComma = [](const QStringList& q) {
         return q.size() >= 2 && std::all_of(q.begin(), q.end(), [](const QString& c) {
                    if (c.isEmpty()) return true;
@@ -305,15 +352,14 @@ QStringList splitCells(const QString& line) {
     }
     return out;
 }
-// The column names: split at ';', else tabs, else ',', else blanks (names may hold blanks: "Wavelength (nm)")
+// The column names: split at ';', else tabs, else ',', else blanks (names may hold blanks: "Wavelength (nm)"), each
+// outside quotes: a quoted name keeps its commas, doubled quotes and line breaks ("film, dry (%T)")
 QStringList headerCells(const QString& line) {
     const QString t = line.trimmed();
-    QStringList p = t.contains(';') ? t.split(';') : t.contains('\t') ? t.split('\t') : t.contains(',') ? t.split(',')
-                                                                                      : t.split(QRegularExpression("[ ]+"));
-    for (QString& c : p) {
-        c = c.trimmed();
-        if (c.size() >= 2 && c.startsWith('"') && c.endsWith('"')) c = c.mid(1, c.size() - 2).trimmed();
-    }
+    const QString bare = outsideQuotes(t);
+    const QChar sep = bare.contains(';') ? QChar(';') : bare.contains('\t') ? QChar('\t') : bare.contains(',') ? QChar(',') : QChar(' ');
+    QStringList p = splitQuoted(t, sep);
+    if (sep == ' ') p.removeAll(QString());
     return p;
 }
 void addNote(Spectrum* s, const QString& note) {
@@ -353,30 +399,110 @@ QJsonValue headerValue(const QString& v) {
     const double x = v.toDouble(&ok);
     return ok && std::isfinite(x) ? QJsonValue(x) : QJsonValue(v);
 }
-// The ordinate from a column's name (its own name decides; `fallback` when that names nothing)
-void classifyColumn(Spectrum* s, const QString& name, const QString& fallback) {
-    const QString yName = name.toLower();
-    const bool yNames = yName.contains("absorb") || yName.contains("transm") || yName.contains("reflect") || yName.contains("kubelka") ||
-                        yName.contains('%') || yName.contains("single") || yName.startsWith("d_") || yName.startsWith("d2_") ||
-                        yName.contains("normalised") || yName == "processed";
-    // "A", "Abs", "film A" (a comparison's heading), "Sample (A)": absorbance by its symbol
-    const bool aSymbol = yName == "a" || yName == "abs" || yName == "abs." || yName.endsWith(" a") || yName.contains("(a)") || yName.contains("[a]");
-    if (aSymbol && !yNames) { s->ordinate = kAbs; return; }
-    const QString whole = yNames ? yName : fallback.toLower();
-    const bool percentT = yName == "%t" || yName == "t%" || yName.startsWith("%t ") || yName.startsWith("%t(") || yName.contains("(%t)") ||
-                          yName.contains("[%t]") || yName.endsWith(" %t") || (!yNames && (whole == "%t" || whole == "t%"));
-    if (yName.contains("normalised") || yName.startsWith("d_") || yName.startsWith("d2_") || yName == "processed")
-        s->ordinate = kProcessed;   // normalised or a derivative: not absorbance any more
-    else if (whole.contains("absorb")) s->ordinate = kAbs;
-    else if (whole.contains("transm") || percentT) {
+
+// What a column holds, from its heading's unit (never from the rest of a title)
+enum class Q { None, Abs, PctT, T, Refl, KM, Single, Processed, Wavenumber, Wavelength, Other };
+bool spectral(Q q) { return q != Q::Other && q != Q::Wavenumber && q != Q::Wavelength; }
+
+// a unit or a symbol on its own: "A", "%T", "cm-1", "K"
+Q symbolQ(QString u) {
+    u = u.trimmed().toLower();
+    u.remove(' ');
+    if (u.isEmpty()) return Q::None;
+    static const QStringList abs{"a", "abs", "abs.", "absorbance"};
+    static const QStringList pct{"%t", "t%", "%transmittance", "transmittance%", "%transmission", "transmission%"};
+    static const QStringList frac{"t", "transmittance", "transmission"};
+    static const QStringList refl{"r", "%r", "r%", "reflectance", "%reflectance"};
+    static const QStringList km{"k-m", "km", "kubelka-munk", "f(r)"};
+    static const QStringList wn{"cm-1", "cm^-1", "1/cm", QString::fromUtf8("cm⁻¹"), "wavenumber", "wavenumbers"};
+    static const QStringList wl{"nm", "um", QString::fromUtf8("µm"), QString::fromUtf8("μm"), "micron", "microns", "wavelength"};
+    static const QStringList other{"k", QString::fromUtf8("°c"), "c", "degc", QString::fromUtf8("°f"), "s", "ms", "min", "h",
+                                   "v", "mv", "ma", QString::fromUtf8("µa"), "pa", "kpa", "mpa", "bar", "mbar", "torr", "g",
+                                   "mg", "kg", "hz", "%rh", "mm", "m", "ohm", QString::fromUtf8("ω")};
+    if (abs.contains(u)) return Q::Abs;
+    if (pct.contains(u)) return Q::PctT;
+    if (frac.contains(u)) return Q::T;
+    if (refl.contains(u)) return Q::Refl;
+    if (km.contains(u)) return Q::KM;
+    if (wn.contains(u)) return Q::Wavenumber;
+    if (wl.contains(u)) return Q::Wavelength;
+    if (other.contains(u)) return Q::Other;
+    return Q::None;
+}
+// the words of a heading: "Absorbance (a.u.)", "transmittance_percent", "Film 1 Reflectance", "Temperature"
+Q wordsQ(const QString& text) {
+    const QString h = text.toLower();
+    if (h.contains("absorb")) return Q::Abs;
+    if (h.contains("transm")) return h.contains('%') || h.contains("percent") ? Q::PctT : Q::T;
+    if (h.contains("kubelka")) return Q::KM;
+    if (h.contains("reflect")) return Q::Refl;
+    if (h.contains("single")) return Q::Single;
+    static const QRegularExpression other(
+        R"((^|[^a-z])(temperature|temp|time|pressure|voltage|potential|current|humidity|mass|weight|depth|position)([^a-z]|$))");
+    if (h.contains(other)) return Q::Other;
+    if (h.contains("wavenumber")) return Q::Wavenumber;
+    if (h.contains("wavelength") || h.contains("lambda")) return Q::Wavelength;
+    return Q::None;
+}
+// One reading for every column: "%T", "Film (%T)", "film A", "Sample [A]", "Temperature (K)", "Absorbance (a.u.)"
+Q headingQ(const QString& name) {
+    const QString h = name.trimmed().toLower();
+    if (h.isEmpty()) return Q::None;
+    if (h.startsWith("d_") || h.startsWith("d2_") || h.contains("normalised") || h.contains("normalized") || h == "processed")
+        return Q::Processed;   // normalised or a derivative: not absorbance any more
+    static const QRegularExpression sp(R"([\s_]+)");
+    static const QStringList symbolWord{"a", "abs", "abs.", "%t", "t%", "%r", "r%", "k-m"};
+    const QStringList words = h.split(sp, Qt::SkipEmptyParts);
+    if (symbolWord.contains(words.last())) return symbolQ(words.last());   // its last word: "film A"
+    // the units in brackets, the last first: "Film (%T)", "Temperature (K)", "Film (%T) (mix.csv)"
+    static const QRegularExpression br(R"(\(([^()]*)\)|\[([^\[\]]*)\])");
+    QStringList inside;
+    for (auto it = br.globalMatch(h); it.hasNext();) {
+        const auto m = it.next();
+        inside.prepend(m.captured(1) + m.captured(2));
+    }
+    for (const QString& u : inside)
+        if (const Q q = symbolQ(u); q != Q::None) return q;
+    if (const Q q = symbolQ(h); q != Q::None) return q;   // the heading a unit itself: "A", "%T", "K"
+    if (symbolWord.contains(words.first())) return symbolQ(words.first());   // "%T film"
+    return wordsQ(h);
+}
+// the column's quantity given to its spectrum (Q::None: the default, absorbance)
+void applyQ(Spectrum* s, Q q, const QString& name) {
+    switch (q) {
+    case Q::Abs: s->ordinate = kAbs; break;
+    case Q::PctT: s->ordinate = kPercentT; break;
+    case Q::T:   // no scale said: a fraction when no value is above 1
         s->ordinate = kPercentT;
-        if (!whole.contains('%') && !whole.contains("percent")) guessTransmittanceScale(s, 1);
-    } else if (whole.contains("reflect") || whole.contains("kubelka") || yName == "%r" || yName == "r%") {
-        s->ordinate = kProcessed;   // reflectance or Kubelka-Munk: shown as it is
-        s->meta["y_label"] = name.isEmpty() ? QStringLiteral("Reflectance") : name;
-        if (!s->meta["y_label"].toString().contains("eflect") && !s->meta["y_label"].toString().contains("ubelka"))
-            s->meta["y_label"] = "Reflectance (" + name + ")";
-    } else if (whole.contains("single")) s->ordinate = kSingleChannel;
+        guessTransmittanceScale(s, 1);
+        break;
+    case Q::Refl:
+    case Q::KM: {   // reflectance or Kubelka-Munk: shown as it is
+        s->ordinate = kProcessed;
+        const QString word = q == Q::KM ? QStringLiteral("Kubelka-Munk") : QStringLiteral("Reflectance");
+        const bool says = name.contains(q == Q::KM ? "ubelka" : "eflect", Qt::CaseInsensitive);
+        s->meta["y_label"] = name.isEmpty() ? word : says ? name : word + " (" + name + ")";
+        break;
+    }
+    case Q::Single: s->ordinate = kSingleChannel; break;
+    case Q::Processed: s->ordinate = kProcessed; break;
+    case Q::Other:
+    case Q::Wavenumber:
+    case Q::Wavelength:   // a file's only column of another quantity: shown as it is, never as absorbance
+        s->ordinate = kProcessed;
+        s->meta["y_label"] = name;
+        break;
+    case Q::None: break;
+    }
+}
+// values that can be the quantity given (a column without a unit read in the first column's)
+bool plausible(const Spectrum& s) {
+    double lo = INFINITY, hi = -INFINITY;
+    for (double y : s.y)
+        if (std::isfinite(y)) { lo = std::min(lo, y); hi = std::max(hi, y); }
+    if (s.ordinate == kAbs) return lo >= -1 && hi <= 10;
+    if (s.ordinate == kPercentT) return lo >= -10 && hi <= 200;
+    return true;
 }
 }  // namespace
 
@@ -387,7 +513,7 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
     return true;
 }
 
-bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList* notesOut, QString* error) {
+bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList* notesOut, QString* error, QStringList* listedOut) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     Spectrum s;   // the file's own title, time and header: shared by its spectra
@@ -395,11 +521,18 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
     static const QRegularExpression eol("\r\n|\r|\n");
     QString header;   // the text line just above the numbers: the column names
     QVector<QStringList> rows;
-    bool own = false, first = true;
-    for (const QString& line : decodeText(f.readAll()).split(eol)) {
+    bool own = false, comparison = false, first = true;
+    const QStringList lines = decodeText(f.readAll()).split(eol);
+    for (int li = 0; li < lines.size(); ++li) {
+        QString line = lines[li];
+        if (rows.isEmpty() && !line.trimmed().startsWith('#'))   // a quoted heading may hold line breaks: on until its quotes close
+            while (line.count('"') % 2 == 1 && li + 1 < lines.size()) line += "\n" + lines[++li];
         const QString l = line.trimmed();
         if (l.isEmpty()) continue;
-        if (first) own = l.startsWith("# LibreIR ") && !l.contains(" comparison");   // LibreIR's own spectrum: everything it wrote
+        if (first) {
+            comparison = l.startsWith("# LibreIR ") && l.contains(" comparison");
+            own = l.startsWith("# LibreIR ") && !comparison;   // LibreIR's own spectrum: everything it wrote
+        }
         first = false;
         if (l.startsWith('#')) {   // LibreIR's header: what was done to the data (processed files read back as such)
             static const QStringList keep{"processing", "y_label", "peaks", "measured_on"};
@@ -407,7 +540,7 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
             const QString k = l.mid(1).section(':', 0, 0).trimmed(), v = l.section(':', 1).trimmed();
             if (!l.contains(':') || k.isEmpty() || k.contains(' ')) continue;
             if (keep.contains(k) || kKept.contains(k)) s.meta[k] = v.startsWith('"') ? headerValue(v) : QJsonValue(v);
-            else if (own && k == "title") s.title = v;
+            else if (own && k == "title") s.title = v.startsWith('"') ? headerValue(v).toString() : v;
             else if (own && k == "time") s.time = QDateTime::fromString(v, Qt::ISODate);
             else if (own && !never.contains(k)) s.meta[k] = headerValue(v);   // the settings, as measured
             continue;
@@ -426,27 +559,60 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
     }
     if (rows.isEmpty()) return fail(error, "no data in " + path);
     const QStringList names = headerCells(header);
+    auto name = [&](int k) { return names.value(k).trimmed(); };
     int columns = 2;
     for (const QStringList& r : rows) columns = std::max(columns, int(r.size()));
-    // each x column (the first, and in a comparison every "... cm-1") gives the axis of the columns after it
     static const QRegularExpression wnName(QString::fromUtf8(R"(cm-1|cm\^-1|cm⁻¹|1/cm|wavenumber)"), QRegularExpression::CaseInsensitiveOption);
-    QVector<int> xOf(columns, 0);
+    static const QRegularExpression nm(R"((^|[^a-z])nm([^a-z]|$)|nanomet)");
+    static const QRegularExpression um(QString::fromUtf8(R"((^|[^a-z])(um|µm|μm)([^a-z]|$)|micromet|micron)"));
+    auto monotonic = [&](int k) {
+        QVector<double> v;
+        for (const QStringList& r : rows) {
+            bool ok = false;
+            const double y = r.value(k).toDouble(&ok);
+            if (ok && std::isfinite(y)) v << y;
+        }
+        bool up = v.size() >= 2, down = up;
+        for (int i = 1; i < v.size(); ++i) { up = up && v[i] > v[i - 1]; down = down && v[i] < v[i - 1]; }
+        return up || down;
+    };
+    auto axisNamed = [&](int k) {
+        const QString n = name(k).toLower();
+        return wnName.match(n).hasMatch() || nm.match(n).hasMatch() || um.match(n).hasMatch() || n.contains("wavelength") || n.contains("lambda");
+    };
+    // deviations and errors first: never an axis, never a spectrum (a file's only second column is read all the same)
+    QVector<bool> sd(columns, false);
+    if (columns > 2)
+        for (int k = 0; k < columns; ++k) sd[k] = notASpectrum(name(k));
+    // the axis: the first column that is one (a unit in its heading, or values in order); each further "... cm-1" in a
+    // comparison gives the axis of the columns after it
+    int axis = -1;
+    for (int k = 0; k < columns && axis < 0; ++k)
+        if (!sd[k] && (axisNamed(k) || monotonic(k))) axis = k;
+    for (int k = 0; k < columns && axis < 0; ++k)
+        if (!sd[k]) axis = k;
+    if (axis < 0) axis = 0;
+    QVector<int> xOf(columns, axis);
     QVector<bool> isX(columns, false);
-    isX[0] = true;
-    for (int k = 1; k < columns; ++k) {
-        isX[k] = columns > 2 && k + 1 < columns && wnName.match(names.value(k)).hasMatch();
+    isX[axis] = true;
+    for (int k = axis + 1; k < columns; ++k) {
+        isX[k] = !sd[k] && k + 1 < columns && wnName.match(name(k)).hasMatch() && (comparison || monotonic(k));
         xOf[k] = isX[k] ? k : xOf[k - 1];
     }
     QList<int> data;
-    for (int k = 1; k < columns; ++k) if (!isX[k]) data << k;
-    QStringList leftOut, empty, notes;
+    int spectraColumns = 0;
+    for (int k = 0; k < columns; ++k)
+        if (!isX[k]) {
+            data << k;
+            spectraColumns += !sd[k];
+        }
+    QStringList leftOut, empty, other, noUnit, notes;
     QVector<Spectrum> list;
-    static const QRegularExpression nm(R"((^|[^a-z])nm([^a-z]|$)|nanomet)");
-    static const QRegularExpression um(QString::fromUtf8(R"((^|[^a-z])(um|µm|μm)([^a-z]|$)|micromet|micron)"));
-    QString firstName;   // the first spectrum's column name: a nameless column beside it is read alike
+    Q firstQ = Q::None;
+    bool firstFromHeading = false;
     for (int k : data) {
-        const QString name = names.value(k).trimmed();
-        if (data.size() > 1 && notASpectrum(name)) { leftOut << name; continue; }
+        const QString colName = name(k);
+        if (sd[k]) { leftOut << colName; continue; }
         Spectrum c = s;
         const int xc = xOf[k];
         for (const QStringList& r : rows) {
@@ -458,15 +624,15 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
         }
         bool any = false;
         for (double y : c.y) any = any || std::isfinite(y);
-        if (!any && data.size() > 1) { if (!name.isEmpty()) empty << name; continue; }
+        if (!any && spectraColumns > 1) { if (!colName.isEmpty()) empty << colName; continue; }
         if (c.isEmpty()) continue;
         // the header names the axis and the ordinate
-        const QString xName = names.value(xc).toLower();
+        const QString xName = name(xc).toLower();
         double toWavenumber = 0;   // x in nm (1e7) or µm (1e4)
         if (nm.match(xName).hasMatch()) toWavenumber = 1e7;
         else if (um.match(xName).hasMatch()) toWavenumber = 1e4;
         else if (xName.contains("wavelength") || xName.contains("lambda"))
-            return fail(error, "the column \"" + names.value(xc) + "\" gives no unit (nm or µm) in " + path);
+            return fail(error, "the column \"" + name(xc) + "\" gives no unit (nm or µm) in " + path);
         if (toWavenumber > 0) {
             for (double& v : c.x) v = v > 0 ? toWavenumber / v : NAN;
             for (int i = c.size() - 1; i >= 0; --i)
@@ -474,23 +640,47 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
             if (c.isEmpty()) return fail(error, "no wavelength above 0 in " + path);
             c.meta["converted_from"] = toWavenumber > 1e6 ? "nm" : "µm";
         }
-        // the whole line only when the column names nothing (with several spectra: the first one's name)
-        if (list.isEmpty()) firstName = name;
-        classifyColumn(&c, names.value(k), list.isEmpty() ? header : firstName);
-        if (data.size() > 1) c.title = name.isEmpty() ? QStringLiteral("%1 column %2").arg(s.title).arg(k + 1) : name;
-        if (xc > 0 || isX.count(true) > 1) {   // a comparison: "film cm-1,film A": the spectrum is "film"
-            const QString xn = names.value(xc).trimmed();
-            if (xn.endsWith(" cm-1") && name.startsWith(xn.chopped(5) + ' ')) c.title = xn.chopped(5);
+        // the quantity from the heading's unit; in a comparison ("film cm-1,film A") the unit after the spectrum's name
+        QString unit = colName, title;
+        if (comparison || isX.count(true) > 1) {
+            const QString xn = name(xc);
+            if (xn.endsWith(" cm-1") && colName.startsWith(xn.chopped(5) + ' ')) {
+                title = xn.chopped(5);
+                unit = colName.mid(title.size() + 1);
+            }
         }
+        Q q = headingQ(unit);
+        const bool fromHeading = q != Q::None;
+        if (comparison && q == Q::None && !title.isEmpty() && !unit.isEmpty()) {   // a processed spectrum: its label as written
+            q = Q::Processed;
+            c.meta["y_label"] = unit;
+        }
+        if (!spectral(q) && spectraColumns > 1) { other << colName; continue; }   // a temperature, a second axis: listed
+        if (list.isEmpty()) {
+            if (q == Q::None)   // the first column names nothing: the words of the whole line (the text above the numbers)
+                if (const Q w = wordsQ(header); spectral(w)) q = w;
+            applyQ(&c, q, unit);
+            firstQ = q;
+            firstFromHeading = fromHeading;
+        } else if (q == Q::None) {   // no unit: the first column's, when its heading said it and the values fit it
+            if (!firstFromHeading) { noUnit << colName; continue; }
+            applyQ(&c, firstQ, colName);
+            if (!plausible(c)) { noUnit << colName; continue; }
+        } else applyQ(&c, q, unit);
+        if (spectraColumns > 1) c.title = colName.isEmpty() ? QStringLiteral("%1 column %2").arg(s.title).arg(k + 1) : colName;
+        if (!title.isEmpty()) c.title = title;
         list << c;
     }
     if (list.isEmpty()) {
-        const QStringList what = leftOut + empty;
+        const QStringList what = leftOut + empty + other + noUnit;
         return fail(error, what.isEmpty() ? "no data in " + path : "no spectrum in " + path + " (only " + what.join(", ") + ")");
     }
     if (!leftOut.isEmpty()) notes << QStringLiteral("Left out, not spectra: %1.").arg(leftOut.join(", "));
     if (!empty.isEmpty()) notes << QStringLiteral("Left out, no numbers: %1.").arg(empty.join(", "));
+    if (!other.isEmpty()) notes << QStringLiteral("Listed, not shown (not a spectrum's quantity): %1.").arg(other.join(", "));
+    if (!noUnit.isEmpty()) notes << QStringLiteral("Listed, not shown (no unit in the heading): %1.").arg(noUnit.join(", "));
     if (notesOut) *notesOut = notes;
+    if (listedOut) *listedOut = other + noUnit;
     *outList = list;
     return true;
 }
@@ -517,18 +707,24 @@ static bool isCsvFile(const QString& path) {
     return !head.startsWith(QByteArray("\x0a\x0a\xfe\xfe", 4)) && !decodeText(head).trimmed().startsWith("##");
 }
 
+// the quantity, not its label: two reflectance spectra of different films are one quantity
 static QString quantityOf(const Spectrum& s) {
     if (s.ordinate == kAbs) return QStringLiteral("absorbance");
     if (s.ordinate == kPercentT) return QStringLiteral("%T");
     if (s.ordinate == kSingleChannel) return QStringLiteral("single channel");
-    return s.meta.value("y_label").toString(QStringLiteral("processed"));
+    const QString label = s.meta.value("y_label").toString();
+    const Q q = headingQ(label);
+    if (q == Q::Refl) return QStringLiteral("reflectance");
+    if (q == Q::KM) return QStringLiteral("Kubelka-Munk");
+    return label.isEmpty() ? QStringLiteral("processed") : label;
 }
 
-bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const FtOptions* ft) {
+bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const FtOptions* ft, const QString& into) {
     OpenedSpectra o;
     QVector<Spectrum> all;
+    QStringList listedByReader;
     if (isCsvFile(path)) {
-        if (!readCsvSpectra(path, &all, &o.notes, error)) return false;
+        if (!readCsvSpectra(path, &all, &o.notes, error, &listedByReader)) return false;
     } else {
         Spectrum s;
         if (!readSpectrumFile(path, &s, error, ft)) return false;
@@ -537,16 +733,18 @@ bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const 
     const QString file = QFileInfo(path).fileName();
     for (Spectrum& s : all) s.meta["file_name"] = file;
     const Spectrum& first = all.first();
-    const bool convertible = first.ordinate == kAbs || first.ordinate == kPercentT;
-    QStringList converted, from, nonPositive, noPoint, otherUnit;
-    for (int i = 0; i < all.size(); ++i) {
-        const Spectrum& s = all[i];
-        if (i == 0 || (s.ordinate == first.ordinate && s.meta.value("y_label") == first.meta.value("y_label"))) {
+    auto aOrT = [](const QString& ord) { return ord == kAbs || ord == kPercentT; };
+    // one quantity: the window's (A or %T) when given, else the first spectrum's
+    const QString target = aOrT(first.ordinate) && aOrT(into) ? into : first.ordinate;
+    const QString quantity = aOrT(target) ? (target == kAbs ? QStringLiteral("absorbance") : QStringLiteral("%T")) : quantityOf(first);
+    QStringList converted, nonPositive, noPoint, otherUnit;
+    for (const Spectrum& s : all) {
+        if (s.ordinate == target && quantityOf(s) == quantity) {
             o.shown << s;
             continue;
         }
         const QString listedName = s.title + " (" + quantityOf(s) + ")";
-        if (!convertible || (s.ordinate != kAbs && s.ordinate != kPercentT)) {
+        if (!aOrT(target) || !aOrT(s.ordinate)) {
             o.listed << listedName;
             otherUnit << listedName;
             continue;
@@ -555,43 +753,47 @@ bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const 
         Spectrum c = s;
         c.x.clear();
         c.y.clear();
-        int dropped = 0;
+        int dropped = 0, finite = 0;
         for (int k = 0; k < s.size(); ++k) {
             double y = s.y[k];
             if (std::isfinite(y)) {
-                if (first.ordinate == kAbs) {
+                if (target == kAbs) {
                     if (y <= 0) { ++dropped; continue; }
                     y = 2.0 - std::log10(y);
                 } else {
                     y = 100.0 * std::pow(10.0, -y);
                     if (!std::isfinite(y)) { ++dropped; continue; }
                 }
+                ++finite;
             }
             c.x << s.x[k];
             c.y << y;
         }
-        c.ordinate = first.ordinate;
+        c.ordinate = target;
         c.meta["converted_from"] = s.ordinate;
         c.meta.remove("y_label");
         if (dropped) nonPositive << QStringLiteral("%1 point%2 of %3").arg(dropped).arg(dropped == 1 ? "" : "s", s.title);
-        if (c.isEmpty()) {
+        if (finite == 0) {   // nothing left to plot
             o.listed << listedName;
             noPoint << listedName;
             continue;
         }
         o.shown << c;
         converted << s.title;
-        if (!from.contains(s.ordinate)) from << s.ordinate;
     }
+    o.listed << listedByReader;
     if (!converted.isEmpty())
-        o.notes << (first.ordinate == kAbs ? QStringLiteral("Converted to absorbance (A = 2 − log10 %T): %1.").arg(converted.join(", "))
-                                           : QStringLiteral("Converted to %T (%T = 100·10^−A): %1.").arg(converted.join(", ")));
-    if (!nonPositive.isEmpty()) o.notes << QStringLiteral("Left out (%T ≤ 0 has no absorbance): %1.").arg(nonPositive.join(", "));
-    if (!noPoint.isEmpty()) o.notes << QStringLiteral("Listed, not shown (no point converts to %1): %2.").arg(quantityOf(first), noPoint.join(", "));
+        o.notes << (target == kAbs ? QStringLiteral("Converted to absorbance (A = 2 − log10 %T): %1.").arg(converted.join(", "))
+                                   : QStringLiteral("Converted to %T (%T = 100·10^−A): %1.").arg(converted.join(", ")));
+    if (!nonPositive.isEmpty())
+        o.notes << (target == kAbs ? QStringLiteral("Left out (%T ≤ 0 has no absorbance): %1.").arg(nonPositive.join(", "))
+                                   : QStringLiteral("Left out (no %T value): %1.").arg(nonPositive.join(", ")));
+    if (!noPoint.isEmpty()) o.notes << QStringLiteral("Listed, not shown (no point converts to %1): %2.").arg(quantity, noPoint.join(", "));
     if (!otherUnit.isEmpty())
-        o.notes << QStringLiteral("Listed, not shown (one plot, one quantity: %1): %2.").arg(quantityOf(first), otherUnit.join(", "));
+        o.notes << QStringLiteral("Listed, not shown (one plot, one quantity: %1): %2.").arg(quantity, otherUnit.join(", "));
+    if (o.shown.isEmpty()) return fail(error, "nothing to show from " + path + ": " + o.notes.join(' '));
     if (all.size() > 1)
-        o.message = o.listed.isEmpty() ? QStringLiteral("Opened %1 spectra from %2.").arg(o.shown.size()).arg(file)
+        o.message = o.shown.size() == all.size() ? QStringLiteral("Opened %1 spectra from %2.").arg(o.shown.size()).arg(file)
                                        : QStringLiteral("Opened %1 spectra from %2, %3 shown.").arg(all.size()).arg(file).arg(o.shown.size());
     *out = o;
     return true;

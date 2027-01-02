@@ -6,10 +6,13 @@ Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
 - A CSV with several data columns opens every column as its own spectrum, named from its heading, all overlaid on
   Compare (before, only the first column was read). Deviation and error columns (SD, std, error, uncertainty, ±) are left
-  out; %T beside absorbance is converted to the first column's quantity (A = 2 − log10 %T; points at %T ≤ 0 left out and
-  counted); other quantities are listed, not shown. The window, `LibreIRCLI open` and `--remote open` give the same
+  out (never taken as the axis); %T beside absorbance is converted to one quantity, the chosen ordinate in the window and
+  `--remote` (the reply says what is shown and saved), the first column's in `LibreIRCLI open` (A = 2 − log10 %T; points
+  at %T ≤ 0 left out and counted; a column with no point left is listed). Each heading's unit decides ("Film (%T)" as
+  "%T"); a column without a unit takes the first one's only when that was stated and the values fit; other quantities
+  (temperature, a wavelength column) are listed, not shown. Quoted headings keep commas, quotes and line breaks. The window, `LibreIRCLI open` and `--remote open` give the same
   notes. Compare's "+ Open files…" and `compare add=FILE` take every column, too. LibreIR's comparison CSV opens again
-  with each spectrum on its own axis.
+  with each spectrum on its own axis and in the unit it was saved in; titles with commas are quoted.
 - LibreIR's own CSV opens with its title, measurement time and every setting it wrote (resolution, scans, zero filling,
   apodization, the bench settings ...), so a reopened file looks like a fresh measurement; settings objects are now
   written as JSON. A spectrum is shown as "title (file name)", so repeats differ (Result title, Compare, saved comparison).

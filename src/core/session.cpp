@@ -257,8 +257,9 @@ QJsonObject Session::commandHelp() {
         {"film_check", "the check with the built-in polystyrene film: the empty beam, then the film (16 scans at 4 cm-1 each), "
                        "band positions, resolution and noise with a verdict in state.film_check (benches with the film; a job)"},
         {"spectrum", "[points=true] the spectrum shown"},
-        {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file; a CSV with several data columns: each "
-                 "its own spectrum, overlaid in Compare (notes: columns left out, converted, listed)"},
+        {"open", "path=FILE: a spectrometer file (.0, .1 ...), JCAMP-DX or CSV file, in the chosen ordinate (A or %T: what the "
+                 "window shows); a CSV with several data columns: each its own spectrum, overlaid in Compare (notes: columns left "
+                 "out, converted, listed)"},
         {"save", "path=FILE: the spectrum shown as .csv or .jdx"},
         {"compare", "add=result|PATH | remove=INDEX | clear=true | offset=true|false | step=N (0: automatic) | angle=DEG | save=PATH.csv: spectra side by side "
                     "(the Compare tab)"},
@@ -1825,13 +1826,15 @@ static QJsonObject openedJson(const OpenedSpectra& o) {
 QJsonObject Session::cmdOpen(const QJsonObject& r) {
     QString e;
     FtOptions ft;
+    QString ord;
     {
         QMutexLocker l(&m_mutex);
         ft = m_ft;
+        ord = m_ordinate;
     }
     const QString path = r["path"].toString();
-    OpenedSpectra opened;
-    if (!openSpectra(path, &opened, &e, &ft)) return err(e);
+    OpenedSpectra opened;   // in the chosen ordinate: the reply says what the window shows and saves
+    if (!openSpectra(path, &opened, &e, &ft, ord)) return err(e);
     const Spectrum s = opened.shown.first();
     // a CSV with several spectra: all of them overlaid in Compare (single channels are not compared)
     const bool toCompare = opened.shown.size() > 1 && s.ordinate != kSingleChannel;
@@ -2042,7 +2045,12 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
         } else {   // a file: each of its spectra (a CSV's columns), as File > Open shows them
             QString e;
             OpenedSpectra o;
-            if (!openSpectra(what, &o, &e)) return err(e);
+            QString ord;
+            {
+                QMutexLocker l(&m_mutex);
+                ord = m_ordinate;
+            }
+            if (!openSpectra(what, &o, &e, nullptr, ord)) return err(e);
             if (o.shown.first().ordinate == kSingleChannel) return err(displayName(o.shown.first()) + " is a single channel; compare takes absorbance or %T");
             {
                 QMutexLocker l(&m_mutex);
@@ -2077,13 +2085,13 @@ QJsonObject Session::cmdCompare(const QJsonObject& r) {
                 b += "# processing: " + c.first().meta["processing"].toString().toUtf8() + "\n";
             else if (!same)
                 for (const Spectrum& x : c)
-                    b += "# processing of " + displayName(x).toUtf8() + ": " + x.meta.value("processing").toString("none").toUtf8() + "\n";
+                    b += "# processing of " + displayName(x).replace('\n', ' ').replace('\r', ' ').toUtf8() + ": " + x.meta.value("processing").toString("none").toUtf8() + "\n";
         }
         int rows = 0;
         for (int k = 0; k < c.size(); ++k) {
-            QString t = displayName(c[k]);   // repeats of one sample differ by their file
-            t.replace(',', ' ');
-            b += (k ? "," : "") + (t + " cm-1," + t + " " + c[k].meta.value("y_label").toString(c[k].ordinate)).toUtf8();
+            // "name cm-1,name A": repeats of one sample differ by their file; the unit after the name is what is read back
+            const QString t = displayName(c[k]);
+            b += (k ? "," : "") + (csvField(t + " cm-1") + "," + csvField(t + " " + c[k].meta.value("y_label").toString(c[k].ordinate))).toUtf8();
             rows = std::max(rows, c[k].size());
         }
         b += "\n";

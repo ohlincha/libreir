@@ -45,10 +45,17 @@ bool readCsv(const QString& path, Spectrum* out, QString* error);   // the first
 // Every data column its own spectrum (named from its heading when there are several); deviations and errors (SD, std,
 // error, uncertainty, ±) and columns without numbers left out, said in *notes. LibreIR's own CSV comes back with its
 // title, time and every setting it wrote; its comparison files with each spectrum on its own axis.
-bool readCsvSpectra(const QString& path, QVector<Spectrum>* out, QStringList* notes, QString* error);
+// A heading's quantity comes from its unit ("%T", "Film (%T)", "film A", "Temperature (K)"); a column without one is read
+// in the first column's quantity only when that came from its heading and the values fit; other quantities (a
+// temperature, a second wavelength column) and such columns come back in *listed ("name"), said in *notes.
+bool readCsvSpectra(const QString& path, QVector<Spectrum>* out, QStringList* notes, QString* error, QStringList* listed = nullptr);
+// a CSV cell: quoted when it holds a separator, a quote or a line break
+QString csvField(const QString& v);
 
-// A file as the window, the CLI and --remote open it: a CSV's spectra overlaid in the first one's quantity (%T and A
-// converted into it, A = 2 - log10 %T, %T <= 0 left out and counted); other quantities listed, not shown.
+// A file as the window, the CLI and --remote open it: a CSV's spectra overlaid in one quantity, `into` (the window's
+// ordinate, A or %T) when given, else the first one's (%T and A converted, A = 2 - log10 %T, %T <= 0 left out and
+// counted; a spectrum with no point left is listed); other quantities listed, not shown. The one conversion: what
+// comes back is what the window shows and saves.
 struct OpenedSpectra {
     QVector<Spectrum> shown;   // the first is the file's main spectrum; meta["file_name"] set on each
     QStringList listed;        // "name (quantity)": in the file, not shown
@@ -56,7 +63,7 @@ struct OpenedSpectra {
     QString message;           // "Opened 3 spectra from mix.csv." (empty for a file with one spectrum)
     QString text() const;      // the message and the notes, as the window shows them
 };
-bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const FtOptions* ft = nullptr);
+bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const FtOptions* ft = nullptr, const QString& into = QString());
 // "title (file name)" when the file's name is not the title already, so that repeats of one sample differ
 QString displayName(const Spectrum& s);
 // A spectrometer file: its absorbance if the vendor software computed one, else the spectrum LibreIR computes from its interferogram.
