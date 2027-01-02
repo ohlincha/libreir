@@ -147,6 +147,7 @@ static QVector<UsageRow> readRows(const QString& root, bool* readable) {
         UsageRow r;
         r.start = timeOf(get("start"));
         r.end = timeOf(get("end"));
+        if (!r.end.isValid() && !get("end").trimmed().isEmpty()) *readable = false;   // an end time rewritten: keep the file
         r.user = get("user");
         r.slug = get("folder");
         r.group = get("group");
