@@ -72,13 +72,19 @@ QByteArray toCsv(const QVector<UsageRow>& rows) {
     return out.toUtf8();
 }
 
-QVector<UsageRow> read(const QString& root) {
+// *readable: false when the file has rows but not the program's columns (saved again by a spreadsheet with semicolons ...)
+static QVector<UsageRow> readRows(const QString& root, bool* readable) {
     QVector<UsageRow> v;
+    *readable = true;
     QFile f(csvFile(root));
     if (!f.open(QIODevice::ReadOnly)) return v;
     const QVector<QStringList> rows = parseCsv(QString::fromUtf8(f.readAll()));
     if (rows.isEmpty()) return v;
     const QStringList head = rows[0];
+    if (!head.contains("start") || !head.contains("log")) {
+        *readable = rows.size() == 1 && head.join(QString()).trimmed().isEmpty();
+        return v;
+    }
     for (int i = 1; i < rows.size(); ++i) {
         auto get = [&](const char* k) {
             const int c = head.indexOf(k);
@@ -107,8 +113,18 @@ QVector<UsageRow> read(const QString& root) {
     return v;
 }
 
+QVector<UsageRow> read(const QString& root) {
+    bool readable = true;
+    return readRows(root, &readable);
+}
+
 bool upsert(const QString& root, const UsageRow& row, QString* error) {
-    QVector<UsageRow> rows = read(root);
+    bool readable = true;
+    QVector<UsageRow> rows = readRows(root, &readable);
+    if (!readable) {   // never replace a log that can't be read with the one new row
+        if (error) *error = csvFile(root) + " has not the usage log's columns (start, ..., log): not changed";
+        return false;
+    }
     bool found = false;
     for (UsageRow& r : rows)
         if (!row.log.isEmpty() && r.log == row.log) {

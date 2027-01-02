@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QStringDecoder>
 #include <QTextStream>
 #include <cmath>
 
@@ -207,14 +208,109 @@ static bool writeBytes(const QByteArray& b, const QString& path, QString* error)
 bool writeCsv(const Spectrum& s, const QString& path, QString* error) { return writeBytes(toCsv(s), path, error); }
 bool writeJcamp(const Spectrum& s, const QString& path, QString* error) { return writeBytes(toJcamp(s), path, error); }
 
+// ---- text files: encodings and table rows
+namespace {
+// UTF-16 without a byte order mark: every other byte zero (the file's start)
+bool looksUtf16(const QByteArray& raw, bool* bigEndian) {
+    const qsizetype n = std::min<qsizetype>(raw.size(), 256) & ~qsizetype(1);
+    if (n < 4) return false;
+    int zeroEven = 0, zeroOdd = 0;
+    for (qsizetype i = 0; i < n; i += 2) {
+        zeroEven += raw[i] == '\0';
+        zeroOdd += raw[i + 1] == '\0';
+    }
+    const int pairs = int(n / 2);
+    if (zeroOdd == pairs && zeroEven == 0) { *bigEndian = false; return true; }
+    if (zeroEven == pairs && zeroOdd == 0) { *bigEndian = true; return true; }
+    return false;
+}
+// A text file: UTF-8 (byte order mark dropped), UTF-16 LE/BE with or without one, else Latin-1 when not valid UTF-8
+QString decodeText(const QByteArray& raw) {
+    if (raw.startsWith("\xEF\xBB\xBF")) return QString::fromUtf8(raw.mid(3));
+    if (raw.startsWith("\xFF\xFE")) return QStringDecoder(QStringDecoder::Utf16LE).decode(raw.mid(2));
+    if (raw.startsWith("\xFE\xFF")) return QStringDecoder(QStringDecoder::Utf16BE).decode(raw.mid(2));
+    bool be = false;
+    if (looksUtf16(raw, &be)) return QStringDecoder(be ? QStringDecoder::Utf16BE : QStringDecoder::Utf16LE).decode(raw);
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    const QString t = utf8.decode(raw);
+    return utf8.hasError() ? QString::fromLatin1(raw) : t;
+}
+// A number with a decimal comma ("3000,5", "-0,25", "1,5E-03")
+bool decimalComma(const QString& c) {
+    static const QRegularExpression re(R"(^[+-]?\d+,\d+(?:[eE][+-]?\d+)?$)");
+    return re.match(c).hasMatch();
+}
+// One row of a table. ';' separates cells (empty cells kept); else tabs (empty cells kept); else runs of blanks;
+// else ',' (empty cells kept). Decimal commas are read when another separator is used.
+QStringList splitCells(const QString& line) {
+    static const QRegularExpression ws("[\t ]+");
+    const QString t = line.trimmed();
+    auto allNumbersOrDecimalComma = [](const QStringList& q) {
+        return q.size() >= 2 && std::all_of(q.begin(), q.end(), [](const QString& c) { return !c.contains(',') || decimalComma(c); });
+    };
+    if (t.contains(';')) {
+        QStringList p = t.split(';');
+        for (QString& c : p) {
+            c = c.trimmed();
+            if (decimalComma(c)) c.replace(',', '.');
+        }
+        return p;
+    }
+    if (t.contains('\t')) {
+        QStringList q = t.split('\t');
+        for (QString& c : q) c = c.trimmed();
+        if (allNumbersOrDecimalComma(q)) {
+            for (QString& c : q) c.replace(',', '.');
+            return q;
+        }
+    }
+    QStringList p = t.split(ws, Qt::SkipEmptyParts);
+    if (allNumbersOrDecimalComma(p)) {
+        for (QString& c : p) c.replace(',', '.');
+        return p;
+    }
+    QStringList out;
+    for (const QString& c : t.split(',')) {
+        const QStringList w = c.trimmed().split(ws, Qt::SkipEmptyParts);
+        if (w.size() <= 1) out << c.trimmed();
+        else out << w;
+    }
+    return out;
+}
+// The column names: split at ';', else tabs, else ',', else blanks (names may hold blanks: "Wavelength (nm)")
+QStringList headerCells(const QString& line) {
+    const QString t = line.trimmed();
+    QStringList p = t.contains(';') ? t.split(';') : t.contains('\t') ? t.split('\t') : t.contains(',') ? t.split(',')
+                                                                                      : t.split(QRegularExpression("[ ]+"));
+    for (QString& c : p) c = c.trimmed();
+    return p;
+}
+void addNote(Spectrum* s, const QString& note) {
+    const QString was = s->meta["note"].toString();
+    s->meta["note"] = was.isEmpty() ? note : was + "; " + note;
+}
+// transmittance without a stated scale: a fraction when no value is above 2 (as JCAMP-DX means), and said so
+void guessTransmittanceScale(Spectrum* s) {
+    double mx = -std::numeric_limits<double>::infinity();
+    for (double y : s->y) if (std::isfinite(y)) mx = std::max(mx, y);
+    const bool fraction = !(mx > 2);
+    const QString how = fraction ? QStringLiteral("transmittance read as a fraction (%1)") : QStringLiteral("transmittance read as percent (%1)");
+    const QString note = how.arg(std::isfinite(mx) ? QStringLiteral("the largest value is %1").arg(mx, 0, 'g', 4) : QStringLiteral("no values"));
+    addNote(s, note);
+    s->meta["scale_guessed"] = note;   // (Compare marks it)
+    if (fraction) for (double& y : s->y) y *= 100;   // shown as %
+}
+}  // namespace
+
 bool readCsv(const QString& path, Spectrum* out, QString* error) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return fail(error, "can't open " + path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
     Spectrum s;
     s.title = QFileInfo(path).completeBaseName();
-    QTextStream ts(&f);
-    while (!ts.atEnd()) {
-        const QString l = ts.readLine().trimmed();
+    static const QRegularExpression eol("\r\n|\r|\n");
+    QString header;   // the text line just above the numbers: the column names
+    for (const QString& line : decodeText(f.readAll()).split(eol)) {
+        const QString l = line.trimmed();
         if (l.startsWith('#')) {   // LibreIR's header: what was done to the data (processed files read back as such)
             static const QStringList keep{"processing", "y_label", "peaks", "measured_on"};
             const QString k = l.mid(1).section(':', 0, 0).trimmed();
@@ -222,22 +318,48 @@ bool readCsv(const QString& path, Spectrum* out, QString* error) {
             continue;
         }
         if (l.isEmpty()) continue;
-        const QStringList c = l.split(QRegularExpression("[,;\\t ]+"));
+        const QStringList c = splitCells(l);
         bool a = false, b = false;
         const double x = c.value(0).toDouble(&a), y = c.value(1).toDouble(&b);
-        if (!a) {   // the header names the ordinate
-            const QString col = c.value(1);
-            if (col.contains("normalised") || col.startsWith("d_") || col.startsWith("d2_") || col == "processed")
-                s.ordinate = kProcessed;   // normalised or a derivative: not absorbance any more
-            else if (l.contains("absorb")) s.ordinate = kAbs;
-            else if (l.contains("transm")) s.ordinate = kPercentT;
-            else if (l.contains("single")) s.ordinate = kSingleChannel;
+        if (!a) {
+            if (s.isEmpty()) header = l;
             continue;
         }
+        if (!std::isfinite(x)) continue;
         s.x << x;
         s.y << (b ? y : NAN);
     }
     if (s.isEmpty()) return fail(error, "no data in " + path);
+    // the header names the axis and the ordinate
+    const QStringList names = headerCells(header);
+    const QString xName = names.value(0).toLower(), yName = names.value(1).toLower();
+    static const QRegularExpression nm(R"((^|[^a-z])nm([^a-z]|$)|nanomet)");
+    static const QRegularExpression um(QString::fromUtf8(R"((^|[^a-z])(um|µm|μm)([^a-z]|$)|micromet|micron)"));
+    double toWavenumber = 0;   // x in nm (1e7) or µm (1e4)
+    if (nm.match(xName).hasMatch()) toWavenumber = 1e7;
+    else if (um.match(xName).hasMatch()) toWavenumber = 1e4;
+    else if (xName.contains("wavelength") || xName.contains("lambda"))
+        return fail(error, "the column \"" + names.value(0) + "\" gives no unit (nm or µm) in " + path);
+    if (toWavenumber > 0) {
+        for (double& v : s.x) v = v > 0 ? toWavenumber / v : NAN;
+        for (int i = s.size() - 1; i >= 0; --i)
+            if (!std::isfinite(s.x[i])) { s.x.remove(i); s.y.remove(i); }
+        if (s.isEmpty()) return fail(error, "no wavelength above 0 in " + path);
+        s.meta["converted_from"] = toWavenumber > 1e6 ? "nm" : "µm";
+    }
+    const QString whole = header.toLower();
+    if (yName.contains("normalised") || yName.startsWith("d_") || yName.startsWith("d2_") || yName == "processed")
+        s.ordinate = kProcessed;   // normalised or a derivative: not absorbance any more
+    else if (whole.contains("absorb")) s.ordinate = kAbs;
+    else if (whole.contains("transm") || yName == "%t" || yName == "t%" || yName.startsWith("%t ") || yName.startsWith("%t(")) {
+        s.ordinate = kPercentT;
+        if (!yName.contains('%') && !yName.contains("percent")) guessTransmittanceScale(&s);
+    } else if (whole.contains("reflect") || whole.contains("kubelka") || yName == "%r" || yName == "r%") {
+        s.ordinate = kProcessed;   // reflectance or Kubelka-Munk: shown as it is
+        s.meta["y_label"] = names.value(1).isEmpty() ? QStringLiteral("Reflectance") : names.value(1);
+        if (!s.meta["y_label"].toString().contains("eflect") && !s.meta["y_label"].toString().contains("ubelka"))
+            s.meta["y_label"] = "Reflectance (" + names.value(1) + ")";
+    } else if (whole.contains("single")) s.ordinate = kSingleChannel;
     *out = s;
     return true;
 }
@@ -391,7 +513,14 @@ bool asdfLine(const QByteArray& line, QVector<double>* ys, bool* endsInDif) {
 }  // namespace
 
 bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
-    const QList<QByteArray> lines = text.split('\n');
+    const QList<QByteArray> lines = QByteArray(text).replace("\r\n", "\n").replace('\r', '\n').split('\n');
+    // label values: UTF-8 (LibreIR writes it), else Latin-1 (older writers)
+    auto decode = [](const QByteArray& b) {
+        QStringDecoder utf8(QStringDecoder::Utf8);
+        const QString t = utf8.decode(b);
+        return utf8.hasError() ? QString::fromLatin1(b) : t;
+    };
+    int dataBlocks = 0;   // blocks with data after the first (read: the first)
     QMap<QString, QString> lab;
     QVector<double> xs, ys;
     QString mode;   // XYDATA, XYPOINTS
@@ -405,12 +534,14 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
         if (raw.startsWith("##")) {
             const int eq = raw.indexOf('=');
             const QString key = jLabel(QString::fromLatin1(raw.mid(2, eq < 0 ? -1 : eq - 2)));
-            const QString val = eq < 0 ? QString()
-                                : key.startsWith('$') ? QString::fromUtf8(raw.mid(eq + 1)).trimmed()   // LibreIR's own (UTF-8)
-                                                      : QString::fromLatin1(raw.mid(eq + 1)).trimmed();
+            const QString val = eq < 0 ? QString() : decode(raw.mid(eq + 1)).trimmed();
             mode.clear();
+            if (blocksDone) {   // after the spectrum that is read: only count the others
+                if (key == "XYDATA" || key == "XYPOINTS" || key == "PEAKTABLE") ++dataBlocks;
+                continue;
+            }
             if (key == "END") {
-                if (!ys.isEmpty() || !xs.isEmpty()) { ++blocksDone; break; }   // the first block with data
+                if (!ys.isEmpty() || !xs.isEmpty()) ++blocksDone;   // the first block with data
                 continue;
             }
             const QString form = QString(val).remove(' ').toUpper();
@@ -420,6 +551,7 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
             if (!lab.contains(key)) lab[key] = val;
             continue;
         }
+        if (blocksDone) continue;
         if (mode == "XYDATA") {
             QVector<double> v;
             bool dif = false;
@@ -435,26 +567,33 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
             }
         }
     }
-    Q_UNUSED(blocksDone);
     if (ys.isEmpty()) return fail(error, "JCAMP-DX: no spectrum data (XYDATA or XYPOINTS)");
+    // a file cut short (or a count that is wrong) would put every point at the wrong wavenumber
+    if (lab.contains("NPOINTS")) {
+        bool okN = false;
+        const int np = lab.value("NPOINTS").toInt(&okN);
+        if (okN && np != ys.size())
+            return fail(error, QStringLiteral("JCAMP-DX: NPOINTS says %1 points, the data have %2").arg(np).arg(ys.size()));
+    }
+    const QString xu = lab.value("XUNITS").toUpper();
+    const bool micro = xu.contains("MICRO") || xu == "UM", nano = xu.contains("NANO") || xu == "NM";
+    if (!xu.isEmpty() && !micro && !nano && !xu.contains("CM"))
+        return fail(error, "JCAMP-DX: the abscissa is in " + lab.value("XUNITS") + ", not wavenumbers (1/CM) or a wavelength");
     const double xf = lab.value("XFACTOR", "1").toDouble(), yf = lab.value("YFACTOR", "1").toDouble();
     Spectrum s;
     if (xs.isEmpty()) {
         const double fx = lab.value("FIRSTX").toDouble(), lx = lab.value("LASTX").toDouble();
-        const int np = lab.value("NPOINTS", QString::number(ys.size())).toInt();
-        if (np != ys.size() && np > 1) ys.resize(std::min<qsizetype>(ys.size(), np));
         const int m = int(ys.size());
         for (int k = 0; k < m; ++k) s.x << (m > 1 ? fx + (lx - fx) * k / (m - 1) : fx);
     } else {
         for (double x : xs) s.x << x * (xf ? xf : 1);
     }
     for (double y : ys) s.y << y * (yf ? yf : 1);
-    const QString xu = lab.value("XUNITS").toUpper();
-    if (xu.contains("MICRO")) for (double& x : s.x) x = 1e4 / x;
-    else if (xu.contains("NANO")) for (double& x : s.x) x = 1e7 / x;
+    if (micro) for (double& x : s.x) x = 1e4 / x;
+    else if (nano) for (double& x : s.x) x = 1e7 / x;
     const QString yu = lab.value("YUNITS").toUpper();
     if (yu.contains("ABSORB")) s.ordinate = kAbs;
-    else if (yu.contains("TRANSM")) {
+    else if (yu.contains("TRANSM") || yu.startsWith("%T")) {
         s.ordinate = kPercentT;
         // LibreIR's own files say which: up to 0.11.7 percent, from 0.11.8 a fraction as JCAMP-DX means; other writers:
         // guessed from the values (a maximum up to 2: a fraction)
@@ -466,16 +605,13 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
             const int a = m.captured(1).toInt(), b = m.captured(2).toInt(), c = m.captured(3).toInt();
             fraction = a > 0 || b > 11 || (b == 11 && c >= 8);   // from 0.11.8
         } else {
-            double mx = -std::numeric_limits<double>::infinity();
-            for (double y : s.y) if (std::isfinite(y)) mx = std::max(mx, y);
-            fraction = !(mx > 2);
-            const QString how = fraction ? QStringLiteral("transmittance read as a fraction (%1)") : QStringLiteral("transmittance read as percent (%1)");
-            const QString note = how.arg(std::isfinite(mx) ? QStringLiteral("the largest value is %1").arg(mx, 0, 'g', 4)
-                                                           : QStringLiteral("no values"));
-            s.meta["note"] = s.meta["note"].toString().isEmpty() ? note : s.meta["note"].toString() + "; " + note;
-            s.meta["scale_guessed"] = note;   // (Compare marks it)
+            guessTransmittanceScale(&s);   // (multiplies a fraction by 100)
+            fraction = false;
         }
         if (fraction) for (double& y : s.y) y *= 100;   // shown as %
+    } else if (yu.contains("REFLECT") || yu.contains("KUBELKA")) {   // shown as it is, labelled
+        s.ordinate = kProcessed;
+        s.meta["y_label"] = yu.contains("KUBELKA") ? QStringLiteral("Kubelka-Munk") : "Reflectance (" + lab.value("YUNITS") + ")";
     } else s.ordinate = lab.contains("$PROCESSING") ? kProcessed : kSingleChannel;
     // LibreIR's processing record: a normalised or derivative spectrum (arbitrary units) stays what it is
     if (lab.contains("$MEASUREDON")) s.meta["measured_on"] = lab.value("$MEASUREDON");
@@ -484,6 +620,7 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
     if (lab.contains("$PROCESSING")) s.meta["processing"] = lab.value("$PROCESSING");
     if (lab.contains("$PEAKS")) s.meta["peaks"] = lab.value("$PEAKS");
     if (lab.contains("$YLABEL")) s.meta["y_label"] = lab.value("$YLABEL");
+    if (dataBlocks > 0) addNote(&s, QStringLiteral("the first of %1 spectra in the file").arg(dataBlocks + 1));
     s.title = lab.value("TITLE");
     s.meta["source"] = "JCAMP-DX";
     if (lab.contains("ORIGIN")) s.meta["origin"] = lab.value("ORIGIN");
@@ -494,7 +631,7 @@ bool parseJcamp(const QByteArray& text, Spectrum* out, QString* error) {
 bool readJcamp(const QString& path, Spectrum* out, QString* error) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
-    if (!parseJcamp(f.readAll(), out, error)) return false;
+    if (!parseJcamp(decodeText(f.readAll()).toUtf8(), out, error)) return false;   // (any encoding; a byte order mark dropped)
     if (out->title.isEmpty()) out->title = QFileInfo(path).completeBaseName();
     return true;
 }
@@ -513,14 +650,14 @@ void readOrigin(const QString& path, Spectrum* s) {
 bool readSpectrumFile(const QString& path, Spectrum* out, QString* error, const FtOptions* ft) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't open " + path);
-    const QByteArray head = f.read(4);
+    const QByteArray head = f.read(4), start = f.read(508);
     f.close();
     if (head == QByteArray("\x0a\x0a\xfe\xfe", 4)) {
         if (!readSpecFileSpectrum(path, out, error, ft)) return false;
         readOrigin(path, out);
         return true;
     }
-    if (head.startsWith("##")) return readJcamp(path, out, error);
+    if (decodeText(head + start).trimmed().startsWith("##")) return readJcamp(path, out, error);   // (also UTF-16, a byte order mark)
     return readCsv(path, out, error);
 }
 

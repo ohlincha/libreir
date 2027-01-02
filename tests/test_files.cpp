@@ -1,6 +1,10 @@
 // Reading spectra: JCAMP-DX (our own files and compressed X++(Y..Y)), the vendor software's single channels.
 #include "core/specfile.h"
 #include "core/spectrum.h"
+#include "core/usage.h"
+
+#include <QStringEncoder>
+#include <QTemporaryDir>
 
 #include <QtTest>
 #include <cmath>
@@ -139,6 +143,228 @@ private slots:
         QCOMPARE(s.ordinate, kSingleChannel);
         QCOMPARE(s.size(), 3);
         QFile::remove(path);
+    }
+
+    // ---- files check 2027-01-02: synthetic files in every layout (made-up values; polystyrene names only)
+    static QString put(QTemporaryDir& d, const QString& name, const QByteArray& bytes) {
+        const QString path = d.filePath(name);
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(bytes);
+        return path;
+    }
+    static QByteArray utf16(const QString& t, bool be, bool bom) {
+        QStringEncoder enc(be ? QStringEncoder::Utf16BE : QStringEncoder::Utf16LE);
+        QByteArray b = enc.encode(t);
+        if (bom) b.prepend(be ? QByteArray("\xFE\xFF", 2) : QByteArray("\xFF\xFE", 2));
+        return b;
+    }
+    static const char* kJdx() {
+        return "##TITLE=polystyrene film\n##JCAMP-DX=4.24\n##XUNITS=1/CM\n##YUNITS=TRANSMITTANCE\n##NPOINTS=3\n"
+               "##XYPOINTS=(XY..XY)\n3000, 0.9\n2900, 0.5\n2800, 0.8\n##END=\n";
+    }
+    static void checkJdx(const Spectrum& s) {
+        QCOMPARE(s.size(), 3);
+        QCOMPARE(s.ordinate, kPercentT);
+        QVERIFY(std::abs(s.y[1] - 50) < 1e-9 && std::abs(s.x[2] - 2800) < 1e-9);
+        QCOMPARE(s.title, QString("polystyrene film"));
+    }
+    void jcampEncodingsAndLineEnds() {
+        QTemporaryDir d;
+        const QString t = QString::fromLatin1(kJdx());
+        const QList<QPair<QString, QByteArray>> files{
+            {"bom.jdx", "\xEF\xBB\xBF" + t.toUtf8()},
+            {"le.jdx", utf16(t, false, true)},
+            {"be.jdx", utf16(t, true, true)},
+            {"le-nobom.jdx", utf16(t, false, false)},
+            {"be-nobom.jdx", utf16(t, true, false)},
+            {"crlf.jdx", QByteArray(kJdx()).replace("\n", "\r\n")},
+            {"cr.jdx", QByteArray(kJdx()).replace("\n", "\r")},
+        };
+        for (const auto& f : files) {
+            Spectrum s;
+            QString e;
+            QVERIFY2(readSpectrumFile(put(d, f.first, f.second), &s, &e), qPrintable(f.first + ": " + e));
+            checkJdx(s);
+        }
+    }
+    void jcampLatin1AndOwnTitle() {
+        // our own file (UTF-8 title) and a Latin-1 one from another writer: the same title
+        Spectrum s;
+        s.ordinate = kAbs;
+        s.title = QString::fromUtf8("polystyrene 25 µm");
+        for (int i = 0; i < 5; ++i) { s.x << 3000 - i; s.y << 0.1 * i; }
+        Spectrum r;
+        QString e;
+        QVERIFY2(parseJcamp(toJcamp(s), &r, &e), qPrintable(e));
+        QCOMPARE(r.title, s.title);
+        QByteArray lat = QByteArray(kJdx()).replace("polystyrene film", "polystyrene 25 \xB5m");
+        QVERIFY2(parseJcamp(lat, &r, &e), qPrintable(e));
+        QCOMPARE(r.title, s.title);
+    }
+    void jcampPointCount() {   // NPOINTS and the data disagree: refused, not cut or stretched
+        const QByteArray head = "##TITLE=t\n##XUNITS=1/CM\n##YUNITS=ABSORBANCE\n##FIRSTX=1000\n##LASTX=996\n##NPOINTS=5\n"
+                                "##XYDATA=(X++(Y..Y))\n";
+        Spectrum r;
+        QString e;
+        QVERIFY(!parseJcamp(head + "1000 1 2 3 4\n##END=\n", &r, &e));
+        QVERIFY2(e.contains('5') && e.contains('4'), qPrintable(e));
+        QVERIFY(!parseJcamp(head + "1000 1 2 3 4 5 6\n##END=\n", &r, &e));
+        QVERIFY2(parseJcamp(head + "1000 1 2 3 4 5\n##END=\n", &r, &e), qPrintable(e));
+        QCOMPARE(r.size(), 5);
+        QVERIFY(!parseJcamp(QByteArray(kJdx()).replace("##NPOINTS=3", "##NPOINTS=4"), &r, &e));
+    }
+    void jcampUnits() {
+        Spectrum r;
+        QString e;
+        // an abscissa that is not a wavenumber or wavelength: refused with the unit
+        QVERIFY(!parseJcamp(QByteArray(kJdx()).replace("1/CM", "SECONDS"), &r, &e));
+        QVERIFY2(e.contains("SECONDS"), qPrintable(e));
+        QVERIFY2(parseJcamp(QByteArray(kJdx()).replace("1/CM", "MICROMETERS").replace("3000,", "3.0,").replace("2900,", "4.0,")
+                                .replace("2800,", "5.0,"), &r, &e), qPrintable(e));
+        QVERIFY(std::abs(r.x[1] - 2500) < 1e-9);
+        // reflectance is shown as it is, labelled, never as a single channel or absorbance
+        QVERIFY2(parseJcamp(QByteArray(kJdx()).replace("TRANSMITTANCE", "REFLECTANCE"), &r, &e), qPrintable(e));
+        QCOMPARE(r.ordinate, kProcessed);
+        QVERIFY(r.meta["y_label"].toString().contains("Reflectance"));
+        QVERIFY(std::abs(r.y[1] - 0.5) < 1e-9);
+        QVERIFY2(parseJcamp(QByteArray(kJdx()).replace("TRANSMITTANCE", "KUBELKA-MUNK"), &r, &e), qPrintable(e));
+        QCOMPARE(r.ordinate, kProcessed);
+    }
+    void jcampSeveralBlocks() {   // the first spectrum, and a note that there are more
+        const QByteArray two = "##TITLE=set\n##JCAMP-DX=5.01\n##DATA TYPE=LINK\n##BLOCKS=2\n" + QByteArray(kJdx()) +
+                               QByteArray(kJdx()).replace("polystyrene film", "second") + "##END=\n";
+        Spectrum r;
+        QString e;
+        QVERIFY2(parseJcamp(two, &r, &e), qPrintable(e));
+        QCOMPARE(r.size(), 3);
+        QVERIFY2(r.meta["note"].toString().contains("2 spectra"), qPrintable(r.meta["note"].toString()));
+        QVERIFY2(parseJcamp(kJdx(), &r, &e), qPrintable(e));
+        QVERIFY(!r.meta["note"].toString().contains("spectra"));
+    }
+    static Spectrum csv(QTemporaryDir& d, const QByteArray& text, bool* okOut = nullptr, QString* err = nullptr) {
+        Spectrum s;
+        QString e;
+        const bool ok = readSpectrumFile(put(d, "t.csv", text), &s, &e);
+        if (okOut) *okOut = ok;
+        if (err) *err = e;
+        return s;
+    }
+    void csvDecimalCommaAndEmptyCells() {
+        QTemporaryDir d;
+        for (const QByteArray& t : {QByteArray("wavenumber;absorbance\n3000,5;0,25\n2900,5;0,5\n"),
+                                    QByteArray("wavenumber\tabsorbance\n3000,5\t0,25\n2900,5\t0,5\n")}) {
+            const Spectrum s = csv(d, t);
+            QCOMPARE(s.size(), 2);
+            QVERIFY2(std::abs(s.x[0] - 3000.5) < 1e-9 && std::abs(s.y[0] - 0.25) < 1e-9, qPrintable(QString(t)));
+        }
+        // an empty cell: that value is missing; the next column is not taken instead
+        const Spectrum s = csv(d, "wavenumber,absorbance,other\n3000,,7\n2900,0.5,8\n");
+        QCOMPARE(s.size(), 2);
+        QVERIFY(std::isnan(s.y[0]) && std::abs(s.y[1] - 0.5) < 1e-9);
+    }
+    void csvEncodings() {
+        QTemporaryDir d;
+        const QString t = "wavenumber_cm-1,transmittance_percent\n3000,90\n2900,50\n\n\n";
+        for (const QByteArray& b : {utf16(t, false, false), utf16(t, true, false), utf16(t, false, true),
+                                    "\xEF\xBB\xBF" + t.toUtf8(), t.toUtf8().replace("\n", "\r"), t.toUtf8().replace("\n", "\r\n")}) {
+            bool ok = false;
+            QString e;
+            const Spectrum s = csv(d, b, &ok, &e);
+            QVERIFY2(ok, qPrintable(e));
+            QCOMPARE(s.size(), 2);
+            QCOMPARE(s.ordinate, kPercentT);
+            QVERIFY(std::abs(s.y[1] - 50) < 1e-9);
+        }
+    }
+    void csvUnits() {
+        QTemporaryDir d;
+        Spectrum s = csv(d, "Wavelength (nm),Absorbance\n2500,0.1\n5000,0.2\n");
+        QCOMPARE(s.size(), 2);
+        QVERIFY2(std::abs(s.x[0] - 4000) < 1e-9 && std::abs(s.x[1] - 2000) < 1e-9, qPrintable(QString::number(s.x[0])));
+        s = csv(d, QString::fromUtf8("Wavelength (µm);Absorbance\n2,5;0,1\n5;0,2\n").toUtf8());
+        QVERIFY(std::abs(s.x[0] - 4000) < 1e-9 && std::abs(s.x[1] - 2000) < 1e-9);
+        s = csv(d, "wavelength_um,absorbance\n2.5,0.1\n5,0.2\n");
+        QVERIFY(std::abs(s.x[0] - 4000) < 1e-9);
+        bool ok = true;
+        QString e;
+        csv(d, "Wavelength,Absorbance\n2500,0.1\n5000,0.2\n", &ok, &e);   // which unit? refused
+        QVERIFY(!ok);
+        QVERIFY2(e.contains("unit"), qPrintable(e));
+        s = csv(d, "Wavenumber (cm-1),Absorbance\n3000,0.1\n2900,0.2\n");   // as before
+        QVERIFY(std::abs(s.x[0] - 3000) < 1e-9);
+    }
+    void csvOrdinates() {
+        QTemporaryDir d;
+        Spectrum s = csv(d, "Wavenumber (cm-1),Transmittance (%)\n3000,90\n2900,50\n");
+        QCOMPARE(s.ordinate, kPercentT);
+        QVERIFY(std::abs(s.y[1] - 50) < 1e-9 && !s.meta.contains("scale_guessed"));
+        s = csv(d, "cm-1,%T\n3000,90\n2900,50\n");
+        QCOMPARE(s.ordinate, kPercentT);
+        s = csv(d, "Wavenumber,Transmittance\n3000,0.9\n2900,0.5\n");   // a fraction: shown as %, and said so
+        QCOMPARE(s.ordinate, kPercentT);
+        QVERIFY(std::abs(s.y[1] - 50) < 1e-9);
+        QVERIFY(s.meta["scale_guessed"].toString().contains("fraction"));
+        s = csv(d, "Wavenumber,Reflectance\n3000,0.9\n2900,0.5\n");
+        QCOMPARE(s.ordinate, kProcessed);
+        QVERIFY(s.meta["y_label"].toString().contains("Reflectance") && std::abs(s.y[1] - 0.5) < 1e-9);
+        // a text line above the table says "transmission": the column header decides
+        s = csv(d, "Sample: polystyrene, transmission cell\nwavenumber_cm-1,absorbance\n3000,0.1\n2900,0.2\n");
+        QCOMPARE(s.ordinate, kAbs);
+    }
+    void csvOwnRoundTrip() {
+        QTemporaryDir d;
+        for (const QString& ord : {kAbs, kPercentT, kSingleChannel}) {
+            Spectrum s;
+            s.ordinate = ord;
+            s.title = "polystyrene";
+            s.meta["note"] = "stopped after 3 of 16 scans";
+            s.meta["phase_correction"] = "mertz";
+            for (int i = 0; i < 20; ++i) { s.x << 4000 - 1.928 * i; s.y << (i == 7 ? NAN : 0.123456789 * (i + 1)); }
+            const QString path = d.filePath("own.csv");
+            QString e;
+            QVERIFY(writeCsv(s, path, &e));
+            Spectrum r;
+            QVERIFY2(readSpectrumFile(path, &r, &e), qPrintable(e));
+            QCOMPARE(r.ordinate, ord);
+            QCOMPARE(r.size(), s.size());
+            for (int i = 0; i < 20; ++i) {
+                QVERIFY(std::abs(r.x[i] - s.x[i]) < 1e-4);
+                QVERIFY(i == 7 ? std::isnan(r.y[i]) : std::abs(r.y[i] / s.y[i] - 1) < 1e-7);
+            }
+            QCOMPARE(r.meta["note"].toString(), s.meta["note"].toString());
+            QCOMPARE(r.meta["phase_correction"].toString(), QString("mertz"));
+        }
+    }
+    void usageLogFromSpreadsheet() {
+        QTemporaryDir d;
+        QDir().mkpath(usage::logsDir(d.path()));
+        UsageRow a;
+        a.start = QDateTime(QDate(2026, 12, 1), QTime(9, 0));
+        a.end = a.start.addSecs(3600);
+        a.user = "user one";
+        a.log = "a.jsonl";
+        a.notes = {"bench vented", "bench evacuated"};
+        put(d, "logs/usage.csv", "\xEF\xBB\xBF" + usage::toCsv({a}).replace("\n", "\r\n"));   // saved again with a BOM
+        QVector<UsageRow> v = usage::read(d.path());
+        QCOMPARE(v.size(), 1);
+        QCOMPARE(v[0].user, QString("user one"));
+        QCOMPARE(v[0].notes.size(), 2);
+        // a log the program can't read (semicolons): not overwritten with the new row alone
+        QByteArray semi = usage::toCsv({a});
+        semi.replace(',', ';');
+        put(d, "logs/usage.csv", semi);
+        UsageRow b = a;
+        b.log = "b.jsonl";
+        QString e;
+        QVERIFY(!usage::upsert(d.path(), b, &e));
+        QVERIFY(!e.isEmpty());
+        QFile f(usage::csvFile(d.path()));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), semi);
+        // an empty or missing log is simply started
+        QFile::remove(usage::csvFile(d.path()));
+        QVERIFY2(usage::upsert(d.path(), b, &e), qPrintable(e));
+        QCOMPARE(usage::read(d.path()).size(), 1);
     }
 };
 
