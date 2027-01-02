@@ -279,6 +279,47 @@ private slots:
         QCOMPARE(menu(*w)->key(), QString("sally"));
         QTRY_VERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
     }
+    // a CSV with several columns opened from outside: overlaid on Compare, the window says what the reply says
+    void severalColumnsFromOutside() {
+        std::unique_ptr<MainWindow> w(window());
+        const QString path = m_dir.filePath("mix.csv");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("wavenumber_cm-1,Film A,Film A SD,Film B (%T)\n4000,0.1,0.01,10\n3990,0.2,0.01,0\n3980,0.3,0.02,1\n");
+        }
+        outside(*w, [&] {
+            const QJsonObject r = core({{"cmd", "open"}, {"path", path}});
+            check(r["ok"].toBool() && r["compare"].toBool(), "opened", r);
+            const QString text = r["text"].toString();
+            check(text.contains("Left out, not spectra: Film A SD.") && text.contains("Converted to absorbance"), "notes", r);
+            const QJsonObject win = ask("window");
+            check(win["message"].toString() == text, "the window says the reply's words", win);
+            check(win["page"].toString() == "Compare", "on Compare", win);
+            const QJsonArray c = core({{"cmd", "state"}})["state"].toObject()["compare"].toObject()["spectra"].toArray();
+            check(c.size() == 2 && c[1].toObject()["name"].toString() == "Film B (%T) (mix.csv)", "both in Compare, named with the file", r);
+        });
+    }
+    // Compare: a transmittance whose scale was guessed from its values carries a dagger and says so on hover
+    void guessedScaleIsMarked() {
+        std::unique_ptr<MainWindow> w(window());
+        const QString path = m_dir.filePath("t.csv");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("wavenumber,transmittance\n4000,0.9\n3990,0.5\n3980,0.8\n");
+        }
+        QVERIFY(w->session()->handle({{"cmd", "compare"}, {"add", path}})["ok"].toBool());
+        for (auto* tabs : w->findChildren<QTabBar*>())
+            if (tabs->count() > 2 && tabs->tabText(2) == "Compare") tabs->setCurrentIndex(2);
+        QPushButton* chip = nullptr;
+        QTRY_VERIFY([&] {
+            for (auto* b : w->findChildren<QPushButton*>())
+                if (b->property("chip").toBool() && b->text().startsWith("●  t†")) chip = b;
+            return chip != nullptr;
+        }());
+        QVERIFY2(chip->toolTip().startsWith("† Scale guessed") && chip->toolTip().contains("fraction"), qPrintable(chip->toolTip()));
+    }
     void simulatedResultKeepsItsName() {   // a simulated spectrum shown after the simulator was left still says so
         std::unique_ptr<MainWindow> w(window());
         practice(*w);

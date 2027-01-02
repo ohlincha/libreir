@@ -37,6 +37,128 @@ private slots:
         QCOMPARE(s.y[1], 25.0);
         QCOMPARE(s.x[1], 3000.0);
     }
+    // a CSV with several data columns: each its own spectrum, in the first one's quantity; SD left out; %T converted;
+    // another quantity listed, not shown
+    void severalColumns() {
+        QTemporaryDir d;
+        const QString path = d.filePath("mix.csv");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("wavenumber_cm-1,Absorbance,SD,Film B (%T),Reflectance\n"
+                "4000,0.10,0.01,10,50\n3990,0.20,0.01,100,51\n3980,0.30,0.02,0,52\n3970,0.40,0.02,1,53\n");
+        f.close();
+        OpenedSpectra o;
+        QString e;
+        QVERIFY2(openSpectra(path, &o, &e), qPrintable(e));
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[0].title, QString("Absorbance"));
+        QCOMPARE(o.shown[0].ordinate, kAbs);
+        QCOMPARE(o.shown[1].title, QString("Film B (%T)"));
+        QCOMPARE(o.shown[1].ordinate, kAbs);
+        QCOMPARE(o.shown[1].size(), 3);   // %T 0: no absorbance, left out
+        QVERIFY(std::abs(o.shown[1].y[0] - 1.0) < 1e-12 && std::abs(o.shown[1].y[1]) < 1e-12 && std::abs(o.shown[1].y[2] - 2.0) < 1e-12);
+        QCOMPARE(o.listed, QStringList{"Reflectance (Reflectance)"});
+        QCOMPARE(o.message, QString("Opened 3 spectra from mix.csv, 2 shown."));
+        const QString t = o.text();
+        QVERIFY2(t.contains("Left out, not spectra: SD.") && t.contains("Converted to absorbance (A = 2 − log10 %T): Film B (%T).") &&
+                 t.contains("Left out (%T ≤ 0 has no absorbance): 1 point of Film B (%T).") &&
+                 t.contains("Listed, not shown (one plot, one quantity: absorbance): Reflectance (Reflectance)."), qPrintable(t));
+        QCOMPARE(displayName(o.shown[1]), QString("Film B (%T) (mix.csv)"));
+        // the first column %T: absorbance converted into it
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("cm-1;%T;A\n4000;50;1\n3990;25;2\n");
+        f.close();
+        QVERIFY2(openSpectra(path, &o, &e), qPrintable(e));
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].ordinate, kPercentT);
+        QVERIFY(std::abs(o.shown[1].y[0] - 10) < 1e-9 && std::abs(o.shown[1].y[1] - 1) < 1e-9);
+        QVERIFY(o.text().contains("Converted to %T"));
+        // two columns only: one spectrum, nothing said; readCsv keeps the first of several
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("wavenumber,absorbance\n4000,0.1\n3990,0.2\n");
+        f.close();
+        QVERIFY2(openSpectra(path, &o, &e), qPrintable(e));
+        QCOMPARE(o.shown.size(), 1);
+        QVERIFY(o.text().isEmpty());
+        QCOMPARE(o.shown[0].title, QString("mix"));
+    }
+    // LibreIR's comparison file: each spectrum on its own axis, named as it was
+    void comparisonFileReadBack() {
+        QTemporaryDir d;
+        const QString path = d.filePath("comparison.csv");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("# LibreIR 0.11.11 comparison\nfilm (a.csv) cm-1,film (a.csv) A,film (b.csv) cm-1,film (b.csv) A\n"
+                "4000,0.1,4001,0.2\n3990,0.2,3991,0.3\n,,3981,0.4\n");
+        f.close();
+        OpenedSpectra o;
+        QString e;
+        QVERIFY2(openSpectra(path, &o, &e), qPrintable(e));
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[0].title, QString("film (a.csv)"));
+        QCOMPARE(o.shown[1].title, QString("film (b.csv)"));
+        QCOMPARE(o.shown[0].size(), 2);
+        QCOMPARE(o.shown[1].size(), 3);
+        QCOMPARE(o.shown[1].x[0], 4001.0);
+        QVERIFY(o.notes.isEmpty());
+    }
+    // LibreIR's own CSV comes back as measured: title, time, every setting (objects too), a number-like text stays text
+    void ownCsvRoundTrip() {
+        Spectrum s;
+        s.title = "film";
+        s.ordinate = kAbs;
+        s.time = QDateTime(QDate(2027, 1, 2), QTime(9, 30, 15));
+        for (int i = 0; i < 20; ++i) { s.x << 4000 - 4 * i; s.y << 0.01 * i; }
+        s.meta["resolution"] = 4.0;
+        s.meta["scans"] = 32;
+        s.meta["zero_filling"] = 2;
+        s.meta["apodization"] = "Blackman-Harris 3-term";
+        s.meta["phase_correction"] = "power spectrum (magnitude)";
+        s.meta["srn"] = "12345";
+        s.meta["live"] = true;
+        s.meta["settings"] = QJsonObject{{"resolution", 4}, {"aperture_mm", 6}, {"detector", "0x4040"}};
+        s.meta["source"] = "computed by LibreIR from the interferogram";
+        QTemporaryDir d;
+        const QString path = d.filePath("film_001.csv");
+        QString e;
+        QVERIFY2(writeCsv(s, path, &e), qPrintable(e));
+        OpenedSpectra o;
+        QVERIFY2(openSpectra(path, &o, &e), qPrintable(e));
+        const Spectrum& r = o.shown.first();
+        QCOMPARE(r.title, QString("film"));
+        QCOMPARE(r.time, s.time);
+        QCOMPARE(r.meta["resolution"].toDouble(), 4.0);
+        QCOMPARE(r.meta["scans"].toInt(), 32);
+        QCOMPARE(r.meta["zero_filling"].toInt(), 2);
+        QCOMPARE(r.meta["apodization"].toString(), QString("Blackman-Harris 3-term"));
+        QCOMPARE(r.meta["phase_correction"].toString(), QString("power spectrum (magnitude)"));
+        QVERIFY(r.meta["srn"].isString() && r.meta["srn"].toString() == "12345");
+        QCOMPARE(r.meta["live"].toBool(), true);
+        QCOMPARE(r.meta["settings"].toObject(), s.meta["settings"].toObject());
+        QVERIFY(!r.meta.contains("source"));   // (a CSV is never computed again as a spectrometer file)
+        QCOMPARE(displayName(r), QString("film (film_001.csv)"));
+        QVERIFY(o.text().isEmpty());
+        // saved again: the same header, not the file name
+        const QByteArray again = toCsv(r);
+        QVERIFY(!again.contains("file_name") && again.contains("# title: film\n") && again.contains("# srn: \"12345\"\n"));
+    }
+    // JCAMP-DX: the measurement time in ##LONGDATE, written and read
+    void jcampLongdate() {
+        Spectrum s;
+        s.title = "film";
+        s.time = QDateTime(QDate(2027, 1, 2), QTime(14, 5, 9));
+        for (int i = 0; i < 10; ++i) { s.x << 4000 - 4 * i; s.y << 0.1; }
+        const QByteArray j = toJcamp(s);
+        QVERIFY(j.contains("##LONGDATE=2027/01/02 14:05:09\n"));
+        Spectrum r;
+        QString e;
+        QVERIFY2(parseJcamp(j, &r, &e), qPrintable(e));
+        QCOMPARE(r.time, s.time);
+        QByteArray frac = j;
+        frac.replace("14:05:09", "14:05:09.25");
+        QVERIFY2(parseJcamp(frac, &r, &e), qPrintable(e));
+        QCOMPARE(r.time, s.time);
+    }
     void jcampRoundTrip() {
         Spectrum s;
         s.ordinate = kAbs;

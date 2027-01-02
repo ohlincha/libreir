@@ -359,6 +359,9 @@ void classifyColumn(Spectrum* s, const QString& name, const QString& fallback) {
     const bool yNames = yName.contains("absorb") || yName.contains("transm") || yName.contains("reflect") || yName.contains("kubelka") ||
                         yName.contains('%') || yName.contains("single") || yName.startsWith("d_") || yName.startsWith("d2_") ||
                         yName.contains("normalised") || yName == "processed";
+    // "A", "Abs", "film A" (a comparison's heading), "Sample (A)": absorbance by its symbol
+    const bool aSymbol = yName == "a" || yName == "abs" || yName == "abs." || yName.endsWith(" a") || yName.contains("(a)") || yName.contains("[a]");
+    if (aSymbol && !yNames) { s->ordinate = kAbs; return; }
     const QString whole = yNames ? yName : fallback.toLower();
     const bool percentT = yName == "%t" || yName == "t%" || yName.startsWith("%t ") || yName.startsWith("%t(") || yName.contains("(%t)") ||
                           yName.contains("[%t]") || yName.endsWith(" %t") || (!yNames && (whole == "%t" || whole == "t%"));
