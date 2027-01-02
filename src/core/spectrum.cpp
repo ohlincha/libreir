@@ -755,7 +755,7 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
     if (!leftOut.isEmpty()) notes << QStringLiteral("Left out, not spectra: %1.").arg(leftOut.join(", "));
     if (!empty.isEmpty()) notes << QStringLiteral("Left out, no numbers: %1.").arg(empty.join(", "));
     if (!other.isEmpty()) notes << QStringLiteral("Listed, not shown (not a spectrum's quantity): %1.").arg(other.join(", "));
-    if (!noUnit.isEmpty()) notes << QStringLiteral("Listed, not shown (no unit in the heading): %1.").arg(noUnit.join(", "));
+    if (!noUnit.isEmpty()) notes << QStringLiteral("Listed, not shown (the heading names no absorbance or %T unit): %1.").arg(noUnit.join(", "));
     if (notesOut) *notesOut = notes;
     if (listedOut) *listedOut = other + noUnit;
     *outList = list;

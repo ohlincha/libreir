@@ -141,7 +141,7 @@ private slots:
         o = opened(d, "cm-1,Sample,Film B\n4000,0.1,0.2\n3990,0.2,0.3\n");   // the first's unit not said
         QCOMPARE(o.shown.size(), 1);
         QCOMPARE(o.listed, QStringList{"Film B"});
-        QVERIFY2(o.text().contains("Listed, not shown (no unit in the heading): Film B."), qPrintable(o.text()));
+        QVERIFY2(o.text().contains("Listed, not shown (the heading names no absorbance or %T unit): Film B."), qPrintable(o.text()));
         o = opened(d, "cm-1,Absorbance,Film B\n4000,0.1,300\n3990,0.2,310\n");   // 300 is no absorbance
         QCOMPARE(o.shown.size(), 1);
         QCOMPARE(o.listed, QStringList{"Film B"});
