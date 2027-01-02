@@ -2,6 +2,14 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
+## 0.11.11 (2 January 2027)
+
+- The usage log (logs/usage.csv) saved again by a spreadsheet is read: semicolons or tabs between the columns,
+  Windows-1252 text, dates written back as "2027-01-02 09:00" (before, such a log was kept but not read).
+- A usage log that can't be read for certain (a column the program does not write, a row of another width, a quote
+  left open, a date that can't be read) is still never changed; the reason is now given at sign-in, without blocking
+  remote control, and in the admin window. Export CSV says so, too.
+
 ## 0.11.10 (2 January 2027)
 
 Reading files (checked with made-up files in every layout):
