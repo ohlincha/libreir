@@ -2,14 +2,14 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
-## Not released
+## 0.11.10 (2 January 2027)
 
 Reading files (checked with made-up files in every layout):
 
 - Text files in any encoding: UTF-8 with or without a byte order mark, UTF-16 (little or big endian, with or without a mark), Latin-1; line ends `\n`, `\r\n` or `\r`. A JCAMP-DX file with a byte order mark or in UTF-16 was read as a table before (ordinate lost); titles in UTF-8 came back garbled.
 - CSV and text tables: decimal commas with `;` or tabs between the columns ("3000,5;0,25" was read as 3000 and 5); an empty cell is a missing value (the next column was taken instead); a wavelength column in nm or µm is turned into wavenumbers (it was read as cm-1), a wavelength without a unit is refused; "Transmittance", "%T" and "Reflectance" headers are recognised (they were read as absorbance), a transmittance without % is read as a fraction when no value is above 2 and the note says so; only the line just above the numbers names the columns.
 - JCAMP-DX: a file whose `##NPOINTS` disagrees with its data is refused with both counts (points were cut or put at the wrong wavenumbers); an abscissa other than wavenumbers or a wavelength is refused; reflectance and Kubelka-Munk are shown as they are, labelled (they were shown as a single channel); a file with several spectra opens the first and says how many there are.
-- The usage log is never replaced when it can't be read (a spreadsheet saved it with semicolons): the new row is refused with the reason.
+- The usage log is never replaced when it can't be read in full (a spreadsheet saved it with semicolons, rewrote the dates, or the file can't be read): the new row is refused with the reason.
 - The day's `log.csv` quotes names with a comma, so the columns stay.
 
 ## 0.11.9 (2 January 2027)
