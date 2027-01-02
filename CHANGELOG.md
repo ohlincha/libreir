@@ -12,7 +12,10 @@ Newest first. "The simulator" means LibreIR's own simulator of the bench.
   "%T"); a column without a unit takes the first one's only when that was stated and the values fit; other quantities
   (temperature, a wavelength column) are listed, not shown. Quoted headings keep commas, quotes and line breaks. The window, `LibreIRCLI open` and `--remote open` give the same
   notes. Compare's "+ Open files…" and `compare add=FILE` take every column, too. LibreIR's comparison CSV opens again
-  with each spectrum on its own axis and in the unit it was saved in; titles with commas are quoted.
+  with each spectrum on its own axis and in the unit it was saved in; titles with commas are quoted. Only the unit
+  after a spectrum's name is read there (a title may say "4 cm-1" or "std"), and processed spectra keep their label.
+  An SD or label column first, with an empty or text cell on the first row, no longer hides the data; an inch mark
+  (2") in a line above the table no longer stops the file from opening; "%T(sample)" reads as %T again.
 - LibreIR's own CSV opens with its title, measurement time and every setting it wrote (resolution, scans, zero filling,
   apodization, the bench settings ...), so a reopened file looks like a fresh measurement; settings objects are now
   written as JSON. A spectrum is shown as "title (file name)", so repeats differ (Result title, Compare, saved comparison).

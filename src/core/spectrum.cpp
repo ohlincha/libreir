@@ -453,6 +453,7 @@ Q headingQ(const QString& name) {
     static const QRegularExpression sp(R"([\s_]+)");
     static const QStringList symbolWord{"a", "abs", "abs.", "%t", "t%", "%r", "r%", "k-m"};
     const QStringList words = h.split(sp, Qt::SkipEmptyParts);
+    if (words.isEmpty()) return Q::None;   // only blanks and underscores: no words, no unit
     if (symbolWord.contains(words.last())) return symbolQ(words.last());   // its last word: "film A"
     // the units in brackets, the last first: "Film (%T)", "Temperature (K)", "Film (%T) (mix.csv)"
     static const QRegularExpression br(R"(\(([^()]*)\)|\[([^\[\]]*)\])");
@@ -465,6 +466,8 @@ Q headingQ(const QString& name) {
         if (const Q q = symbolQ(u); q != Q::None) return q;
     if (const Q q = symbolQ(h); q != Q::None) return q;   // the heading a unit itself: "A", "%T", "K"
     if (symbolWord.contains(words.first())) return symbolQ(words.first());   // "%T film"
+    static const QRegularExpression lead(R"(^(%t|t%|%r|r%)[(\[])");   // "%T(sample)", as read before
+    if (const auto m = lead.match(h); m.hasMatch()) return symbolQ(m.captured(1));
     return wordsQ(h);
 }
 // the column's quantity given to its spectrum (Q::None: the default, absorbance)
@@ -522,11 +525,56 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
     QString header;   // the text line just above the numbers: the column names
     QVector<QStringList> rows;
     bool own = false, comparison = false, first = true;
+    static const QRegularExpression wnName(QString::fromUtf8(R"(cm-1|cm\^-1|cm⁻¹|1/cm|wavenumber)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression nm(R"((^|[^a-z])nm([^a-z]|$)|nanomet)");
+    static const QRegularExpression um(QString::fromUtf8(R"((^|[^a-z])(um|µm|μm)([^a-z]|$)|micromet|micron)"));
+    auto axisText = [&](const QString& name) {
+        const QString n = name.trimmed().toLower();
+        return wnName.match(n).hasMatch() || nm.match(n).hasMatch() || um.match(n).hasMatch() || n.contains("wavelength") || n.contains("lambda");
+    };
+    QList<int> headerAxes;   // the heading's axis columns (named so): a row is data when one of them holds a number
+    int headerSize = 0;
+    auto setHeader = [&](const QString& l) {
+        header = l;
+        const QStringList h = headerCells(l);
+        headerSize = h.size();
+        headerAxes.clear();
+        for (int k = 0; k < h.size(); ++k)
+            if (axisText(h[k])) headerAxes << k;
+    };
+    auto finiteAt = [](const QStringList& c, int k) {
+        bool ok = false;
+        const double v = c.value(k).toDouble(&ok);
+        return ok && std::isfinite(v);
+    };
+    // a row that looks like numbers: at least two, more numbers than text, as many cells as the heading
+    auto mostlyNumbers = [&](const QStringList& c) {
+        int n = 0, t = 0;
+        for (int k = 0; k < c.size(); ++k)
+            if (!c[k].trimmed().isEmpty()) ++(finiteAt(c, k) ? n : t);
+        return n >= 2 && n > t && int(c.size()) == headerSize;
+    };
+    bool loose = false;   // the rows so far began without a number in the first column or an axis column
     const QStringList lines = decodeText(f.readAll()).split(eol);
+    static const QRegularExpression opensQuote(R"(^\s*"|[,;\t]\s*")");
     for (int li = 0; li < lines.size(); ++li) {
         QString line = lines[li];
-        if (rows.isEmpty() && !line.trimmed().startsWith('#'))   // a quoted heading may hold line breaks: on until its quotes close
-            while (line.count('"') % 2 == 1 && li + 1 < lines.size()) line += "\n" + lines[++li];
+        // a quoted heading may hold line breaks: on until its quotes close, only when the line opens a quoted cell and
+        // a few lines close it (an inch mark, 2" wafer, never takes the file with it)
+        if (rows.isEmpty() && !line.trimmed().startsWith('#') && line.count('"') % 2 == 1 && line.contains(opensQuote)) {
+            QString joined = line;
+            int j = li;
+            while (joined.count('"') % 2 == 1 && j + 1 < lines.size() && j - li < 8) {
+                const QString next = lines[j + 1];
+                if (!next.contains('"') && splitCells(next).size() >= 2 && finiteAt(splitCells(next), 0)) break;   // the numbers
+                joined += "\n" + next;
+                ++j;
+            }
+            if (joined.count('"') % 2 == 0) {
+                line = joined;
+                li = j;
+            }
+        }
         const QString l = line.trimmed();
         if (l.isEmpty()) continue;
         if (first) {
@@ -548,13 +596,25 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
         const QStringList c = splitCells(line);   // (untrimmed: a trailing tab is an empty cell)
         bool a = false;
         const double x = c.value(0).toDouble(&a);
-        if (!a) {
-            if (rows.isEmpty()) header = l;
-            else if (std::any_of(c.begin() + 1, c.end(), [](const QString& v) { bool ok; v.toDouble(&ok); return ok; }))
-                rows << c;   // a comparison's shorter first spectrum: the others go on
+        if (a && !std::isfinite(x)) continue;
+        // data: a number in the first column (as always), else in an axis column of the heading (an SD or a label
+        // first), else a row of numbers under a heading of as many cells (an empty first cell)
+        bool byRule = false;
+        const bool data = a || std::any_of(headerAxes.begin(), headerAxes.end(), [&](int k) { return finiteAt(c, k); }) ||
+                          (byRule = !header.isEmpty() && mostlyNumbers(c));
+        if (!data) {
+            const bool anyNumber = std::any_of(c.begin(), c.end(), [](const QString& v) { bool ok; v.toDouble(&ok); return ok; });
+            if (rows.isEmpty()) setHeader(l);
+            else if (anyNumber) rows << c;   // a comparison's shorter first spectrum: the others go on
+            else if (loose) {   // a text line after rows read only by the last rule: those were no data, this is the heading
+                rows.clear();
+                setHeader(l);
+                loose = false;
+            }
             continue;
         }
-        if (!std::isfinite(x)) continue;
+        if (rows.isEmpty()) loose = byRule;
+        else if (!byRule) loose = false;
         rows << c;
     }
     if (rows.isEmpty()) return fail(error, "no data in " + path);
@@ -562,9 +622,6 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
     auto name = [&](int k) { return names.value(k).trimmed(); };
     int columns = 2;
     for (const QStringList& r : rows) columns = std::max(columns, int(r.size()));
-    static const QRegularExpression wnName(QString::fromUtf8(R"(cm-1|cm\^-1|cm⁻¹|1/cm|wavenumber)"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression nm(R"((^|[^a-z])nm([^a-z]|$)|nanomet)");
-    static const QRegularExpression um(QString::fromUtf8(R"((^|[^a-z])(um|µm|μm)([^a-z]|$)|micromet|micron)"));
     auto monotonic = [&](int k) {
         QVector<double> v;
         for (const QStringList& r : rows) {
@@ -576,27 +633,42 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
         for (int i = 1; i < v.size(); ++i) { up = up && v[i] > v[i - 1]; down = down && v[i] < v[i - 1]; }
         return up || down;
     };
-    auto axisNamed = [&](int k) {
-        const QString n = name(k).toLower();
-        return wnName.match(n).hasMatch() || nm.match(n).hasMatch() || um.match(n).hasMatch() || n.contains("wavelength") || n.contains("lambda");
-    };
+    auto axisNamed = [&](int k) { return axisText(name(k)); };
     // deviations and errors first: never an axis, never a spectrum (a file's only second column is read all the same)
+    // LibreIR's comparison: "name cm-1,name unit" pairs, split into title and unit first; only the unit is read
+    // (a title may say "4 cm-1", "std" or "(%T)")
+    QVector<bool> pairX(columns, false), pairY(columns, false);
+    QStringList titleOf, unitOf;
+    for (int k = 0; k < columns; ++k) {
+        titleOf << QString();
+        unitOf << name(k);
+    }
+    if (comparison)
+        for (int k = 0; k + 1 < columns; ++k) {
+            const QString xn = name(k);
+            if (!xn.endsWith(" cm-1") || !name(k + 1).startsWith(xn.chopped(5) + ' ')) continue;
+            pairX[k] = pairY[k + 1] = true;
+            titleOf[k] = titleOf[k + 1] = xn.chopped(5);
+            unitOf[k] = QStringLiteral("cm-1");
+            unitOf[k + 1] = name(k + 1).mid(xn.size() - 4);
+            ++k;
+        }
     QVector<bool> sd(columns, false);
     if (columns > 2)
-        for (int k = 0; k < columns; ++k) sd[k] = notASpectrum(name(k));
+        for (int k = 0; k < columns; ++k) sd[k] = !pairX[k] && notASpectrum(unitOf[k]);
     // the axis: the first column that is one (a unit in its heading, or values in order); each further "... cm-1" in a
     // comparison gives the axis of the columns after it
     int axis = -1;
     for (int k = 0; k < columns && axis < 0; ++k)
-        if (!sd[k] && (axisNamed(k) || monotonic(k))) axis = k;
+        if (!sd[k] && !pairY[k] && (pairX[k] || axisNamed(k) || monotonic(k))) axis = k;
     for (int k = 0; k < columns && axis < 0; ++k)
-        if (!sd[k]) axis = k;
+        if (!sd[k] && !pairY[k]) axis = k;
     if (axis < 0) axis = 0;
     QVector<int> xOf(columns, axis);
     QVector<bool> isX(columns, false);
     isX[axis] = true;
     for (int k = axis + 1; k < columns; ++k) {
-        isX[k] = !sd[k] && k + 1 < columns && wnName.match(name(k)).hasMatch() && (comparison || monotonic(k));
+        isX[k] = pairX[k] || (!pairY[k] && !sd[k] && k + 1 < columns && wnName.match(name(k)).hasMatch() && (comparison || monotonic(k)));
         xOf[k] = isX[k] ? k : xOf[k - 1];
     }
     QList<int> data;
@@ -641,20 +713,25 @@ bool readCsvSpectra(const QString& path, QVector<Spectrum>* outList, QStringList
             c.meta["converted_from"] = toWavenumber > 1e6 ? "nm" : "µm";
         }
         // the quantity from the heading's unit; in a comparison ("film cm-1,film A") the unit after the spectrum's name
-        QString unit = colName, title;
-        if (comparison || isX.count(true) > 1) {
+        QString unit = unitOf[k], title = titleOf[k];
+        if (!pairY[k] && isX.count(true) > 1) {
             const QString xn = name(xc);
             if (xn.endsWith(" cm-1") && colName.startsWith(xn.chopped(5) + ' ')) {
                 title = xn.chopped(5);
                 unit = colName.mid(title.size() + 1);
             }
         }
-        Q q = headingQ(unit);
+        Q q = Q::None;
+        if (pairY[k]) {   // as LibreIR wrote it: its ordinate, else the label of a processed spectrum, kept as written
+            if (unit == kAbs) q = Q::Abs;
+            else if (unit == kPercentT) q = Q::PctT;
+            else if (unit == kSingleChannel) q = Q::Single;
+            else {
+                q = Q::Processed;
+                if (unit != kProcessed) c.meta["y_label"] = unit;
+            }
+        } else q = headingQ(unit);
         const bool fromHeading = q != Q::None;
-        if (comparison && q == Q::None && !title.isEmpty() && !unit.isEmpty()) {   // a processed spectrum: its label as written
-            q = Q::Processed;
-            c.meta["y_label"] = unit;
-        }
         if (!spectral(q) && spectraColumns > 1) { other << colName; continue; }   // a temperature, a second axis: listed
         if (list.isEmpty()) {
             if (q == Q::None)   // the first column names nothing: the words of the whole line (the text above the numbers)
@@ -770,7 +847,7 @@ bool openSpectra(const QString& path, OpenedSpectra* out, QString* error, const 
             c.y << y;
         }
         c.ordinate = target;
-        c.meta["converted_from"] = s.ordinate;
+        c.meta["converted_ordinate_from"] = s.ordinate;   // (converted_from keeps a wavelength axis: nm, µm)
         c.meta.remove("y_label");
         if (dropped) nonPositive << QStringLiteral("%1 point%2 of %3").arg(dropped).arg(dropped == 1 ? "" : "s", s.title);
         if (finite == 0) {   // nothing left to plot

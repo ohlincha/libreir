@@ -194,6 +194,95 @@ private slots:
         QVERIFY(same9(o.shown[1].y[0], 1));
         QVERIFY2(o.text().contains("Converted to absorbance (A = 2 − log10 %T): %T."), qPrintable(o.text()));
     }
+    // agy 01-02 (1): a heading of underscores only has no words and no unit
+    void underscoreHeading() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,_\n4000,0.5\n3990,0.4\n");
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.shown[0].ordinate, kAbs);
+        QCOMPARE(opened(d, "cm-1,A,___\n4000,0.5,0.1\n3990,0.4,0.2\n").shown.size(), 2);   // no unit: the first one's
+    }
+    // agy 01-02 (2): an inch mark in a text line above the table never takes the numbers with it
+    void inchMarkInPreamble() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "Sample: 2\" Si wafer\nWavenumber (cm-1),Absorbance\n4000,0.5\n3996,0.4\n");
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.shown[0].size(), 2);
+        QVERIFY(same9(o.shown[0].y[1], 0.4));
+        // a vendor file read exactly as before: the preamble, then the heading, then the numbers
+        Spectrum s = csv(d, "Title,\"2\" window\nResolution,4\nWavenumber (cm-1),%T\n4000,90\n3996,80\n");
+        QCOMPARE(s.size(), 2);
+        QCOMPARE(s.ordinate, kPercentT);
+        QVERIFY(same9(s.y[1], 80));
+        s = csv(d, "\"unclosed heading\nwavenumber,absorbance\n4000,0.5\n3996,0.4\n");   // a quote opened, never closed
+        QCOMPARE(s.size(), 2);
+        QCOMPARE(s.ordinate, kAbs);
+    }
+    // agy 01-02 (3): an SD or label column first, empty or text on the first row: the rows are data, the heading stays
+    void textOrEmptyFirstCell() {
+        QTemporaryDir d;
+        OpenedSpectra o = opened(d, "SD,cm-1,Film A\n,4000,0.5\n0.01,3996,0.4\n");
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.shown[0].size(), 2);
+        QVERIFY(same9(o.shown[0].x[0], 4000) && same9(o.shown[0].y[0], 0.5));
+        QVERIFY2(o.text().contains("Left out, not spectra: SD."), qPrintable(o.text()));
+        o = opened(d, "Point,cm-1,Film A\np1,4000,0.5\np2,3996,0.4\n");
+        QVERIFY(!o.shown.isEmpty());
+        QCOMPARE(o.shown[0].size(), 2);
+        QVERIFY(same9(o.shown[0].y[1], 0.4));
+        o = opened(d, "Err,X,Film A\n,4000,0.5\n,3996,0.4\n");   // no axis named: a row of numbers under the heading
+        QVERIFY(!o.shown.isEmpty());
+        QVERIFY(same9(o.shown[0].x[1], 3996) && same9(o.shown[0].y[1], 0.4));
+    }
+    // agy 01-02 (4), (5): a comparison's title may say "4 cm-1" or "std": only the unit after it is read
+    void comparisonTitlesWithUnitWords() {
+        QTemporaryDir d;
+        OpenedSpectra o = opened(d, "# LibreIR 1.0 comparison\nPolystyrene 4 cm-1 cm-1,Polystyrene 4 cm-1 A,Polystyrene 2 cm-1 cm-1,Polystyrene 2 cm-1 A\n"
+                                    "4000,0.1,4000,0.2\n3990,0.2,3990,0.3\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[0].title, QString("Polystyrene 4 cm-1"));
+        QCOMPARE(o.shown[1].title, QString("Polystyrene 2 cm-1"));
+        QVERIFY(same9(o.shown[1].y[1], 0.3));
+        o = opened(d, "# LibreIR 1.0 comparison\nPolystyrene std cm-1,Polystyrene std A,Sample cm-1,Sample A\n4000,0.1,4000,0.2\n3990,0.2,3990,0.3\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[0].title, QString("Polystyrene std"));
+        QVERIFY(same9(o.shown[0].y[0], 0.1));
+        QVERIFY2(o.notes.isEmpty(), qPrintable(o.text()));
+    }
+    // agy 01-02 (6): "%T(sample)" and the other forms read before are %T
+    void legacyTransmittanceHeadings() {
+        QTemporaryDir d;
+        for (const char* h : {"%T(sample)", "%T", "T%", "%T sample", "%t(film 1)", "transmittance_percent", "Transmittance (%)"}) {
+            const Spectrum s = csv(d, QByteArray("cm-1,") + h + "\n4000,95.0\n3996,94.0\n");
+            QVERIFY2(s.ordinate == kPercentT, h);
+            QVERIFY2(same9(s.y[0], 95), h);
+        }
+        for (const char* h : {"%R(sample)", "R%"}) QVERIFY2(csv(d, QByteArray("cm-1,") + h + "\n4000,95.0\n3996,94.0\n").ordinate == kProcessed, h);
+    }
+    // agy 01-02 (7): processed spectra in a comparison keep their label and are shown
+    void comparisonProcessedKeepsLabel() {
+        QTemporaryDir d;
+        OpenedSpectra o = opened(d, "# LibreIR 1.0 comparison\nfilm cm-1,film dA/d(cm-1),ref cm-1,ref A\n4000,0.01,4000,0.2\n3990,0.02,3990,0.3\n");
+        QVERIFY(!o.shown.isEmpty());
+        QCOMPARE(o.shown[0].title, QString("film"));
+        QCOMPARE(o.shown[0].ordinate, kProcessed);
+        QCOMPARE(o.shown[0].meta["y_label"].toString(), QString("dA/d(cm-1)"));
+        o = opened(d, "# LibreIR 1.0 comparison\nfilm cm-1,film Absorbance (smoothed),ref cm-1,ref Absorbance (smoothed)\n4000,0.01,4000,0.2\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].ordinate, kProcessed);
+        QCOMPARE(o.shown[1].meta["y_label"].toString(), QString("Absorbance (smoothed)"));
+        QVERIFY2(o.notes.isEmpty(), qPrintable(o.text()));
+    }
+    // agy 01-02 (8): a wavelength axis stays recorded when the ordinate is converted as well
+    void wavelengthProvenanceKept() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "Wavelength (nm),Film (%T)\n2500,50.0\n5000,80.0\n", kAbs);
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.shown[0].ordinate, kAbs);
+        QCOMPARE(o.shown[0].meta["converted_from"].toString(), QString("nm"));
+        QCOMPARE(o.shown[0].meta["converted_ordinate_from"].toString(), kPercentT);
+        QVERIFY(same9(o.shown[0].x[0], 4000));
+    }
     // LibreIR's comparison file: each spectrum on its own axis, named as it was
     void comparisonFileReadBack() {
         QTemporaryDir d;
