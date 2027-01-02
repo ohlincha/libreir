@@ -2606,7 +2606,8 @@ void MainWindow::signIn(const User& user, bool admin) {
     if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) {   // not modal: remote control goes on
         auto* box = new QMessageBox(QMessageBox::Warning, "Usage log", e, QMessageBox::Ok, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
-        box->open();
+        box->setWindowModality(Qt::NonModal);
+        box->show();
     }
     m_lastInput = QDateTime::currentDateTime();
     showPage(m_main);
