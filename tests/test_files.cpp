@@ -394,8 +394,9 @@ private slots:
         QFile f(usage::csvFile(d.path()));
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), semi);
+        f.close();   // (Windows: an open file can't be removed)
         // an empty or missing log is simply started
-        QFile::remove(usage::csvFile(d.path()));
+        QVERIFY(QFile::remove(usage::csvFile(d.path())));
         QVERIFY2(usage::upsert(d.path(), b, &e), qPrintable(e));
         QCOMPARE(usage::read(d.path()).size(), 1);
         // a date a spreadsheet rewrote: the file is kept, the row refused
