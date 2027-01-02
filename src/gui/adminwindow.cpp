@@ -220,7 +220,7 @@ QWidget* AdminWindow::buildUsage() {
 
 void AdminWindow::reload() {
     const QString root = m_session->dataRoot();
-    m_rows = usage::read(root);
+    m_rows = usage::read(root, &m_usageReadable);
     std::reverse(m_rows.begin(), m_rows.end());
     const Theme& th = Theme::current();
     QColor flag("#E5484D");
@@ -303,7 +303,7 @@ void AdminWindow::filterUsage() {
         m_usage->setRowHidden(i, !show);
         if (show) ++n, minutes += r.minutes();
     }
-    m_usageTotal->setText(QStringLiteral("%1 session%2 · %3 signed in").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
+    m_usageTotal->setText(m_usageReadable ? QStringLiteral("%1 session%2 · %3 signed in").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)) : usage::unreadableText(m_session->dataRoot()));
 }
 
 void AdminWindow::openSession(const UsageRow& r) {

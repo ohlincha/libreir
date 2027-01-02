@@ -2603,7 +2603,11 @@ void MainWindow::signIn(const User& user, bool admin) {
     m_session.setUser(user.name, user.slug, admin);
     if (!resumed) m_session.loadDefaults();   // every session starts from the defaults, unless resumed
     QString e;
-    if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) QMessageBox::warning(this, "Usage log", e);
+    if (!m_recorder->signIn(user.name, user.slug, user.group, admin, &e)) {   // not modal: remote control goes on
+        auto* box = new QMessageBox(QMessageBox::Warning, "Usage log", e, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    }
     m_lastInput = QDateTime::currentDateTime();
     showPage(m_main);
     message(resumed ? QStringLiteral("Signed in again: the settings and the background are as you left them.") : QString());

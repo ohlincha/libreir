@@ -1,3 +1,5 @@
+#include <QFile>
+#include <QDir>
 // Reading spectra: JCAMP-DX (our own files and compressed X++(Y..Y)), the vendor software's single channels.
 #include "core/specfile.h"
 #include "core/spectrum.h"
@@ -382,9 +384,8 @@ private slots:
         QCOMPARE(v.size(), 1);
         QCOMPARE(v[0].user, QString("user one"));
         QCOMPARE(v[0].notes.size(), 2);
-        // a log the program can't read (semicolons): not overwritten with the new row alone
-        QByteArray semi = usage::toCsv({a});
-        semi.replace(',', ';');
+        // a log the program can't read (not its columns): not overwritten with the new row alone
+        const QByteArray semi = "Date;Who\n02/01/2027;X\n";
         put(d, "logs/usage.csv", semi);
         UsageRow b = a;
         b.log = "b.jsonl";
@@ -457,6 +458,50 @@ private slots:
                 QVERIFY(std::abs(r.x[i] - res.x[i]) < 1e-4);
                 QVERIFY(std::isnan(res.y[i]) ? std::isnan(r.y[i]) : std::abs(r.y[i] - res.y[i]) <= 1e-7 * std::max(1.0, std::abs(res.y[i])));
             }
+        }
+    }
+    void usageLogSemicolons() {   // saved again by a spreadsheet: ';', Windows-1252, dates with a space; read, and the next row added
+        QTemporaryDir tmp;
+        QDir().mkpath(ir::usage::logsDir(tmp.path()));
+        QFile f(ir::usage::csvFile(tmp.path()));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("start;end;user;folder;group;errors;ended;log\r\n"
+                "2027-01-02 09:00;2027-01-02 10:00;G\xf6ran;goran;\"lab; a\";0;signed out;a.jsonl\r\n");
+        f.close();
+        bool readable = false;
+        QVector<ir::UsageRow> r = ir::usage::read(tmp.path(), &readable);
+        QVERIFY(readable);
+        QCOMPARE(int(r.size()), 1);
+        QCOMPARE(r[0].user, QStringLiteral("G\u00f6ran"));
+        QCOMPARE(r[0].group, QStringLiteral("lab; a"));
+        QCOMPARE(r[0].start, QDateTime(QDate(2027, 1, 2), QTime(9, 0)));
+        ir::UsageRow b = r[0];
+        b.log = "b.jsonl";
+        QVERIFY(ir::usage::upsert(tmp.path(), b));
+        QCOMPARE(int(ir::usage::read(tmp.path()).size()), 2);
+    }
+    void usageLogUnreadableKept() {   // a log that can't be read is never overwritten
+        QTemporaryDir tmp;
+        QDir().mkpath(ir::usage::logsDir(tmp.path()));
+        const QList<QByteArray> bad = {"Date;Who\n02/01/2027;X\n",
+                                       "start,end,user,folder,log\n02/01/2027 09:00,,X,x,a.jsonl\n"};
+        for (const QByteArray& b : bad) {
+            QFile f(ir::usage::csvFile(tmp.path()));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(b);
+            f.close();
+            ir::UsageRow n;
+            n.start = n.end = QDateTime(QDate(2027, 1, 3), QTime(8, 0));
+            n.log = "n.jsonl";
+            QString e;
+            QVERIFY(!ir::usage::upsert(tmp.path(), n, &e));
+            QVERIFY(e.contains("kept as it is"));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), b);
+            f.close();
+            bool readable = true;
+            ir::usage::read(tmp.path(), &readable);
+            QVERIFY(!readable);
         }
     }
 };

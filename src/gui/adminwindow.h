@@ -59,6 +59,7 @@ private:
     QSettings* m_settings;
     Hooks m_hooks;
     QVector<ir::UsageRow> m_rows;   // newest first
+    bool m_usageReadable = true;   // logs/usage.csv could be read
     QVector<ir::UsageRow> m_problemRows;
     QButtonGroup* m_tabGroup = nullptr;
     QPushButton* m_problemsTab = nullptr;
