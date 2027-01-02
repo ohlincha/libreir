@@ -2,7 +2,7 @@
 
 Newest first. "The simulator" means LibreIR's own simulator of the bench.
 
-## Not released
+## 0.11.12 (2 January 2027)
 
 - A CSV with several data columns opens every column as its own spectrum, named from its heading, all overlaid on
   Compare (before, only the first column was read). Deviation and error columns (SD, std, error, uncertainty, ±) are left
