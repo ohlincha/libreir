@@ -1133,11 +1133,15 @@ bool Session::save(const QString& kind, const QString& name, const QByteArray& s
     const bool fresh = !log.exists();
     if (log.open(QIODevice::Append)) {
         if (fresh) log.write("time,name,kind,file,operator,resolution,scans,aperture_mm,background\n");
+        auto cell = [](QString v) {   // a comma or quote in a name or the operator: quoted, so the columns stay
+            v.replace('\n', ' ').replace('\r', ' ');
+            return v.contains(',') || v.contains('"') ? '"' + v.replace('"', "\"\"") + '"' : v;
+        };
         log.write(QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9\n")
-                      .arg(data.time.toString(Qt::ISODate), name, kind, name + ".csv", m_operator)
+                      .arg(data.time.toString(Qt::ISODate), cell(name), kind, cell(name + ".csv"), cell(m_operator))
                       .arg(st.resolution).arg(sc.meta["scans_asked"].toInt() > 0 ? QStringLiteral("%1 of %2").arg(sc.meta["scans"].toInt()).arg(sc.meta["scans_asked"].toInt())
                                                                       : QString::number(sc.meta["scans"].toInt(st.scans))).arg(st.apertureUm > 0 ? QString::number(st.apertureUm / 1000.0) : QString())
-                      .arg(result.isEmpty() ? QString() : result.meta["background"].toString()).toUtf8());
+                      .arg(result.isEmpty() ? QString() : cell(result.meta["background"].toString())).toUtf8());
     }
     if (row) *row = side;
     return true;

@@ -2,6 +2,7 @@
 #include "core/specfile.h"
 #include "core/spectrum.h"
 #include "core/usage.h"
+#include "core/session.h"
 
 #include <QStringEncoder>
 #include <QTemporaryDir>
@@ -365,6 +366,54 @@ private slots:
         QFile::remove(usage::csvFile(d.path()));
         QVERIFY2(usage::upsert(d.path(), b, &e), qPrintable(e));
         QCOMPARE(usage::read(d.path()).size(), 1);
+    }
+
+    void savedMeasurementAndDayLog() {   // a measurement on the simulator: its files read back; the day log keeps its columns
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setSimTimeScale(0.01);
+        s.setPollInterval(0);
+        auto job = [&](const QJsonObject& r) {
+            const QJsonObject a = s.handle(r);
+            return a["ok"].toBool() && s.waitIdle(60000) && s.state()["last_ok"].toBool();
+        };
+        QVERIFY(s.handle({{"cmd", "operator"}, {"name", "lab, course"}})["ok"].toBool());
+        QVERIFY(job({{"cmd", "connect"}, {"host", "sim"}}));
+        QVERIFY(job({{"cmd", "background"}}));
+        QVERIFY(job({{"cmd", "measure"}, {"name", "polystyrene, 25 um"}}));
+        const Spectrum res = s.result();
+        QString folder;
+        for (const QFileInfo& fi : QDir(dir.path()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            for (const QFileInfo& day : QDir(fi.absoluteFilePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+                if (QFile::exists(day.absoluteFilePath() + "/log.csv")) folder = day.absoluteFilePath();
+        QVERIFY(!folder.isEmpty());
+        QFile log(folder + "/log.csv");
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = log.readAll().trimmed().split('\n');
+        QVERIFY(lines.size() >= 3);
+        for (const QByteArray& l : lines) {   // nine columns, commas inside quotes
+            int cols = 1;
+            bool q = false;
+            for (char c : l) {
+                if (c == '"') q = !q;
+                else if (c == ',' && !q) ++cols;
+            }
+            QVERIFY2(cols == 9, l.constData());
+        }
+        QVERIFY(lines.last().contains(",\"polystyrene,_25_um"));
+        for (const QString& ext : {".csv", ".jdx"}) {
+            const QStringList f = QDir(folder).entryList({"polystyrene*" + ext});
+            QVERIFY(!f.isEmpty());
+            Spectrum r;
+            QString e;
+            QVERIFY2(readSpectrumFile(folder + "/" + f.first(), &r, &e), qPrintable(e));
+            QCOMPARE(r.size(), res.size());
+            QCOMPARE(r.ordinate, res.ordinate);
+            for (int i = 0; i < r.size(); i += 97) {
+                QVERIFY(std::abs(r.x[i] - res.x[i]) < 1e-4);
+                QVERIFY(std::isnan(res.y[i]) ? std::isnan(r.y[i]) : std::abs(r.y[i] - res.y[i]) <= 1e-7 * std::max(1.0, std::abs(res.y[i])));
+            }
+        }
     }
 };
 
