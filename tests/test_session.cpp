@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 // The session end to end on the simulator: connect, background, sample, autosave, settings, vacuum, stop.
 #include "core/session.h"
+#include "core/spectrum.h"
 
 #include <QJsonArray>
 #include <QTemporaryDir>
@@ -52,6 +53,51 @@ private slots:
         static const QRegularExpression words("^Stopped after [0-9]+ of 64 scans\\. [A-Z]");
         QVERIFY2(text.contains(words), qPrintable(text + " / " + st["last_error"].toString()));
         qInfo() << text;
+    }
+    // codex 01-02 (3, 1, 4): a CSV opened shows and saves what the reply says (one conversion, into the chosen ordinate);
+    // Compare saved and added again stays as exported, titles with commas too
+    void openedAsShown() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setPollInterval(0);
+        const QString mix = dir.filePath("mix.csv");
+        {
+            QFile f(mix);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("cm-1,%T,A,\"film, dry (%T)\"\n4000,50,1,10\n3990,10,2,100\n");
+        }
+        QJsonObject r = s.handle({{"cmd", "open"}, {"path", mix}});   // the chosen ordinate: A
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        QCOMPARE(r["spectrum"].toObject()["ordinate"].toString(), kAbs);
+        QVERIFY2(r["text"].toString().contains("Converted to absorbance (A = 2 − log10 %T): %T, film, dry (%T)."), qPrintable(r["text"].toString()));
+        const Spectrum shown = s.shown();
+        QCOMPARE(shown.ordinate, kAbs);
+        QVERIFY(std::abs(shown.y[0] - (2 - std::log10(50.0))) < 1e-9 && std::abs(shown.y[1] - 1) < 1e-9);
+        QVector<Spectrum> c = s.compared();
+        QCOMPARE(c.size(), 3);
+        QVERIFY(std::abs(c[1].y[0] - 1) < 1e-9 && std::abs(c[2].y[0] - 1) < 1e-9);
+        QVERIFY(s.handle({{"cmd", "save"}, {"path", dir.filePath("saved.csv")}})["ok"].toBool());
+        Spectrum back;
+        QString e;
+        QVERIFY2(readCsv(dir.filePath("saved.csv"), &back, &e), qPrintable(e));
+        QCOMPARE(back.ordinate, kAbs);
+        QVERIFY(std::abs(back.y[0] - shown.y[0]) < 1e-6);
+        // Compare saved, cleared, added again: the same values, no second conversion, the title with its comma
+        QVERIFY(s.handle({{"cmd", "compare"}, {"save", dir.filePath("cmp.csv")}})["ok"].toBool());
+        QVERIFY(s.handle({{"cmd", "compare"}, {"clear", true}})["ok"].toBool());
+        r = s.handle({{"cmd", "compare"}, {"add", dir.filePath("cmp.csv")}});
+        QVERIFY2(r["ok"].toBool(), qPrintable(r["error"].toString()));
+        c = s.compared();
+        QCOMPARE(c.size(), 3);
+        QCOMPARE(c[2].title, QString("film, dry (%T) (mix.csv)"));
+        for (int k = 0; k < 3; ++k) QCOMPARE(c[k].ordinate, kAbs);
+        QVERIFY2(std::abs(c[2].y[0] - 1) < 1e-6 && std::abs(c[1].y[0] - 1) < 1e-6, qPrintable(QString::number(c[2].y[0])));
+        QVERIFY(std::abs(c[0].y[0] - shown.y[0]) < 1e-6);
+        // in %T: opened into %T, the same values as shown
+        QVERIFY(s.handle({{"cmd", "set"}, {"ordinate", "%T"}})["ok"].toBool());
+        r = s.handle({{"cmd", "open"}, {"path", mix}});
+        QCOMPARE(r["spectrum"].toObject()["ordinate"].toString(), kPercentT);
+        QVERIFY(std::abs(s.shown().y[0] - 50) < 1e-9);
     }
     void stoppedEarly_data() {
         QTest::addColumn<QString>("bench");

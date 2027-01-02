@@ -57,12 +57,12 @@ private slots:
         QCOMPARE(o.shown[1].ordinate, kAbs);
         QCOMPARE(o.shown[1].size(), 3);   // %T 0: no absorbance, left out
         QVERIFY(std::abs(o.shown[1].y[0] - 1.0) < 1e-12 && std::abs(o.shown[1].y[1]) < 1e-12 && std::abs(o.shown[1].y[2] - 2.0) < 1e-12);
-        QCOMPARE(o.listed, QStringList{"Reflectance (Reflectance)"});
+        QCOMPARE(o.listed, QStringList{"Reflectance (reflectance)"});
         QCOMPARE(o.message, QString("Opened 3 spectra from mix.csv, 2 shown."));
         const QString t = o.text();
         QVERIFY2(t.contains("Left out, not spectra: SD.") && t.contains("Converted to absorbance (A = 2 − log10 %T): Film B (%T).") &&
                  t.contains("Left out (%T ≤ 0 has no absorbance): 1 point of Film B (%T).") &&
-                 t.contains("Listed, not shown (one plot, one quantity: absorbance): Reflectance (Reflectance)."), qPrintable(t));
+                 t.contains("Listed, not shown (one plot, one quantity: absorbance): Reflectance (reflectance)."), qPrintable(t));
         QCOMPARE(displayName(o.shown[1]), QString("Film B (%T) (mix.csv)"));
         // the first column %T: absorbance converted into it
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -81,6 +81,118 @@ private slots:
         QCOMPARE(o.shown.size(), 1);
         QVERIFY(o.text().isEmpty());
         QCOMPARE(o.shown[0].title, QString("mix"));
+    }
+    static OpenedSpectra opened(QTemporaryDir& d, const QByteArray& text, const QString& into = QString()) {
+        OpenedSpectra o;
+        QString e;
+        const bool ok = openSpectra(put(d, "mix.csv", text), &o, &e, nullptr, into);
+        if (!ok) qWarning() << e;
+        return o;
+    }
+    static bool same9(double a, double b) { return std::abs(a - b) < 1e-9; }
+    // codex 01-02 (2): an uncertainty column is never the axis; the columns after it keep the wavenumbers
+    void uncertaintyIsNoAxis() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,A,SD (cm-1),B\n4000,0.1,0.01,0.2\n3990,0.2,0.02,0.3\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].title, QString("B"));
+        QVERIFY(same9(o.shown[1].x[0], 4000) && same9(o.shown[1].x[1], 3990));
+        QVERIFY2(o.text().contains("Left out, not spectra: SD (cm-1)."), qPrintable(o.text()));
+        // an SD column first: the axis is the first column that is one
+        const OpenedSpectra p = opened(d, "SD,cm-1,A\n0.01,4000,0.1\n0.02,3990,0.2\n");
+        QCOMPARE(p.shown.size(), 1);
+        QVERIFY(same9(p.shown[0].x[0], 4000) && same9(p.shown[0].y[1], 0.2));
+    }
+    // codex 01-02 (4): quoted headings keep their commas, doubled quotes and line breaks, and their unit
+    void quotedHeadings() {
+        QTemporaryDir d;
+        OpenedSpectra o = opened(d, "cm-1,A,\"film, dry (%T)\"\n4000,0.1,10\n3990,0.2,100\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].title, QString("film, dry (%T)"));
+        QVERIFY(same9(o.shown[1].y[0], 1) && same9(o.shown[1].y[1], 0));
+        o = opened(d, "cm-1,A,\"film \"\"x\"\"\nsecond line (%T)\"\n4000,0.1,10\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].title, QString("film \"x\"\nsecond line (%T)"));
+        QVERIFY(same9(o.shown[1].y[0], 1));
+        // written and read again: a title with a line break, a heading with a comma
+        Spectrum s;
+        s.title = "two\nlines, \"quoted\"";
+        s.meta["y_column"] = "film, dry (A)";
+        s.x = {4000, 3990};
+        s.y = {0.1, 0.2};
+        const QByteArray b = toCsv(s);
+        QVERIFY2(b.contains("wavenumber_cm-1,\"film, dry (A)\"\n"), b.constData());
+        QString e;
+        OpenedSpectra r;
+        QVERIFY2(openSpectra(put(d, "own.csv", b), &r, &e), qPrintable(e));
+        QCOMPARE(r.shown.size(), 1);
+        QCOMPARE(r.shown[0].title, s.title);
+        QVERIFY(same9(r.shown[0].y[1], 0.2) && r.shown[0].ordinate == kAbs);
+        QCOMPARE(csvField("a, \"b\""), QString("\"a, \"\"b\"\"\""));
+    }
+    // codex 01-02 (5): one reading of units for every column; a column without one takes the first one's quantity only
+    // when the first's came from its heading and the values fit
+    void columnsWithoutUnit() {
+        QTemporaryDir d;
+        OpenedSpectra o = opened(d, "cm-1,Film (%T),Film B\n4000,50,25\n3990,40,20\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].ordinate, kPercentT);
+        QVERIFY(same9(o.shown[1].y[0], 25));
+        o = opened(d, "cm-1,Sample,Film B\n4000,0.1,0.2\n3990,0.2,0.3\n");   // the first's unit not said
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.listed, QStringList{"Film B"});
+        QVERIFY2(o.text().contains("Listed, not shown (no unit in the heading): Film B."), qPrintable(o.text()));
+        o = opened(d, "cm-1,Absorbance,Film B\n4000,0.1,300\n3990,0.2,310\n");   // 300 is no absorbance
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.listed, QStringList{"Film B"});
+    }
+    // codex 01-02 (6): other physical quantities are listed, never plotted as absorbance
+    void otherQuantitiesListed() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,Absorbance,Temperature (K),Wavelength (nm)\n4000,0.1,300,2500\n3990,0.2,301,2506\n");
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.shown[0].title, QString("Absorbance"));
+        QCOMPARE(o.listed, (QStringList{"Temperature (K)", "Wavelength (nm)"}));
+        QVERIFY2(o.text().contains("Listed, not shown (not a spectrum's quantity): Temperature (K), Wavelength (nm)."), qPrintable(o.text()));
+    }
+    // codex 01-02 (7): two reflectance spectra of different films are one quantity
+    void reflectanceOfTwoFilms() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,Film 1 Reflectance,Film 2 Reflectance\n4000,0.1,0.2\n3990,0.2,0.3\n");
+        QCOMPARE(o.shown.size(), 2);
+        QVERIFY(o.listed.isEmpty());
+        QVERIFY(same9(o.shown[1].y[0], 0.2));
+    }
+    // codex 01-02 (8): a spectrum with no point left after the conversion is listed, not shown
+    void nothingLeftIsListed() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,A,%T\n4000,0.1,0\n3990,0.2,\n");
+        QCOMPARE(o.shown.size(), 1);
+        QCOMPARE(o.listed, QStringList{"%T (%T)"});
+        const QString t = o.text();
+        QVERIFY2(t.contains("Left out (%T ≤ 0 has no absorbance): 1 point of %T.") &&
+                 t.contains("Listed, not shown (no point converts to absorbance): %T (%T)."), qPrintable(t));
+    }
+    // codex 01-02 (1): a comparison's unit is the one after the name, never a "(%T)" inside the title
+    void comparisonUnitIsAuthoritative() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "# LibreIR 0.11.11 comparison\nA (mix.csv) cm-1,A (mix.csv) A,Film (%T) (mix.csv) cm-1,Film (%T) (mix.csv) A\n"
+                                          "4000,0.1,4000,1\n3990,0.2,3990,0.5\n");
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[1].title, QString("Film (%T) (mix.csv)"));
+        QCOMPARE(o.shown[1].ordinate, kAbs);
+        QVERIFY(same9(o.shown[1].y[0], 1) && same9(o.shown[1].y[1], 0.5));
+        QVERIFY(o.notes.isEmpty());
+    }
+    // codex 01-02 (3): one conversion, in openSpectra: into the window's ordinate when given
+    void openedIntoTheWindowsOrdinate() {
+        QTemporaryDir d;
+        const OpenedSpectra o = opened(d, "cm-1,%T,A\n4000,50,1\n3990,10,2\n", kAbs);
+        QCOMPARE(o.shown.size(), 2);
+        QCOMPARE(o.shown[0].ordinate, kAbs);
+        QVERIFY(std::abs(o.shown[0].y[0] - (2 - std::log10(50.0))) < 1e-12 && same9(o.shown[0].y[1], 1));
+        QVERIFY(same9(o.shown[1].y[0], 1));
+        QVERIFY2(o.text().contains("Converted to absorbance (A = 2 − log10 %T): %T."), qPrintable(o.text()));
     }
     // LibreIR's comparison file: each spectrum on its own axis, named as it was
     void comparisonFileReadBack() {
